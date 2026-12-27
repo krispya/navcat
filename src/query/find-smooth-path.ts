@@ -188,12 +188,13 @@ export const findSmoothPath = (
         const steerPos = steerTarget.steerPos;
         const delta = vec3.subtract(_findSmoothPath_delta, steerPos, iterPos);
 
-        let len = vec3.length(delta);
+        const len = vec3.length(delta);
 
         // always move to the steer target, but limit each step to stepSize
-        len = Math.min(stepSize, len) / len;
+        // the length is zero when already standing on the start of an off-mesh connection
+        const scale = len > 0 ? Math.min(stepSize, len) / len : 0;
 
-        const moveTarget = vec3.scaleAndAdd(_findSmoothPath_moveTarget, iterPos, delta, len);
+        const moveTarget = vec3.scaleAndAdd(_findSmoothPath_moveTarget, iterPos, delta, scale);
 
         // move along surface
         const moveAlongSurfaceResult = moveAlongSurface(navMesh, polys[0], iterPos, moveTarget, queryFilter);

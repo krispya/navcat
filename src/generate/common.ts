@@ -53,8 +53,9 @@ export const MAX_LAYERS = NOT_CONNECTED - 1;
 /**
  * A flag that indicates that an entity links to an external enttity.
  * (E.g. A polygon edge is a portal that links to another polygon.)
+ * This is a high bit, so that it doesn't overlap with the poly indices of large tiles.
  */
-export const POLY_NEIS_FLAG_EXT_LINK = 0x8000;
+export const POLY_NEIS_FLAG_EXT_LINK = 0x40000000;
 
 /**
  * A mask for the direction of an external link.

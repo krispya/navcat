@@ -936,10 +936,10 @@ function rasterizationFilledShape(
     }
     const inverseCellSize = 1.0 / heightfield.cellSize;
     const inverseCellHeight = 1.0 / heightfield.cellHeight;
-    const xMin = Math.round((bounds[0] - heightfield.bounds[0]) * inverseCellSize);
-    const zMin = Math.round((bounds[2] - heightfield.bounds[2]) * inverseCellSize);
-    const xMax = Math.min(heightfield.width - 1, Math.round((bounds[3] - heightfield.bounds[0]) * inverseCellSize));
-    const zMax = Math.min(heightfield.height - 1, Math.round((bounds[5] - heightfield.bounds[2]) * inverseCellSize));
+    const xMin = Math.floor((bounds[0] - heightfield.bounds[0]) * inverseCellSize);
+    const zMin = Math.floor((bounds[2] - heightfield.bounds[2]) * inverseCellSize);
+    const xMax = Math.min(heightfield.width - 1, Math.floor((bounds[3] - heightfield.bounds[0]) * inverseCellSize));
+    const zMax = Math.min(heightfield.height - 1, Math.floor((bounds[5] - heightfield.bounds[2]) * inverseCellSize));
     const cellFootprint = _rasterizationFilledShape_cellFootprint;
     cellFootprint[4] = heightfield.bounds[1];
     for (let x = xMin; x <= xMax; x++) {
@@ -949,7 +949,8 @@ function rasterizationFilledShape(
             cellFootprint[2] = cellFootprint[0] + heightfield.cellSize;
             cellFootprint[3] = cellFootprint[1] + heightfield.cellSize;
             const h = intersection(cellFootprint);
-            if (h !== undefined) {
+            // skip cells where the shape is entirely below the heightfield
+            if (h !== undefined && h[1] >= heightfield.bounds[1]) {
                 const smin = Math.floor((h[0] - heightfield.bounds[1]) * inverseCellHeight);
                 const smax = Math.ceil((h[1] - heightfield.bounds[1]) * inverseCellHeight);
                 if (smin !== smax) {
@@ -993,11 +994,14 @@ function intersectSphere(cellFootprint: CellRect, center: Vec3, radiusSqr: numbe
 }
 
 function mergeIntersections(ySpan1: Vec2 | undefined, ySpan2: Vec2 | undefined): Vec2 | undefined {
-    if (ySpan1 === undefined) {
-        return ySpan2;
-    }
     if (ySpan2 === undefined) {
         return ySpan1;
+    }
+    if (ySpan1 === undefined) {
+        // ySpan2 is a shared result buffer that the next intersection test overwrites, so copy it
+        _mergeIntersections_result[0] = ySpan2[0];
+        _mergeIntersections_result[1] = ySpan2[1];
+        return _mergeIntersections_result;
     }
     _mergeIntersections_result[0] = Math.min(ySpan1[0], ySpan2[0]);
     _mergeIntersections_result[1] = Math.max(ySpan1[1], ySpan2[1]);

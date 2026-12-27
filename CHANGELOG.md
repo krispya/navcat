@@ -1,5 +1,28 @@
 # CHANGELOG
 
+## Unreleased
+
+- fix(buildPolyMeshDetail): don't loop forever when `sampleDist` is 0, triangulate the polygon outlines without adding samples
+- fix: `rasterizeSphere`, `rasterizeCapsule`, `rasterizeCylinder`, `rasterizeBox` and `rasterizeConvex` no longer miss the first row and column of cells when a shape starts past the middle of a cell
+- fix: the shape rasterizers no longer add spans at the bottom of the heightfield for parts of a shape below it
+- fix: tiles with more than 32767 polys no longer get wrong poly neighbours. `POLY_NEIS_FLAG_EXT_LINK` changed from `0x8000` to `0x40000000`, so nav meshes serialized with an earlier version need to be rebuilt
+- fix: `buildRegionsMonotone` and `buildLayerRegions` no longer throw when overlapping floors split a row into more runs than it has cells
+- fix: `rasterizeCapsule` and `rasterizeCylinder` no longer produce spans that are too thin for shapes that aren't upright
+- fix: `findPath`, `findNodePath` and `findSmoothPath` with `raycastDistance`, and sliced searches with `ANY_ANGLE`, include the polys crossed by raycast shortcuts in the node path. The path had gaps before, so the straight path along it stopped early
+  - a shortcut is only taken when the ray ends in the expected poly, not on a surface above or below it
+- fix: `findNodePath` and `updateSlicedFindNodePath` call `getCost` as a method of the query filter, so it can use `this`
+- fix: with `raycastDistance` or `ANY_ANGLE`, `getCost` gets `undefined` instead of `-1` when there is no previous node. `raycastWithCosts` accepts `undefined` for `prevRef`
+- fix(findSmoothPath): don't stop at the first point when starting exactly on an off-mesh connection
+- fix(findStraightPath): don't return more than `maxPoints` points when the node path is disconnected, and set `MAX_POINTS_REACHED`
+- fix(crowd): agents stop after `resetMoveTarget`, instead of walking on to the old target
+- fix(crowd): agents follow the partial path while the full path is being computed, as documented. New agents waited in place before, and agents with a new target kept walking to the old one
+- fix(crowd): agents no longer get stuck when an off-mesh connection is the closest they can get to an unreachable target
+- fix(crowd): agents on different floors no longer push or avoid each other
+- fix(crowd): obstacle avoidance considers the nearest agents when more than 32 are in range, instead of an arbitrary 32
+- fix(crowd): agents land on the end of an off-mesh connection. They landed short of it before, by up to one update's worth of movement
+- fix(crowd): `addAgent` copies the given position, instead of moving the caller's array
+- fix(crowd): `isAgentAtTarget` stays `true` once the agent has arrived. It returned `false` again when the agent was within 0.01 of its target
+
 ## 0.5.0
 
 - feat: replace `mathcat` dependency with the mostly API-compatible `math` package (`^0.2.0`)

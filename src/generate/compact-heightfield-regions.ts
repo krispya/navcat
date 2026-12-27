@@ -1171,6 +1171,8 @@ export const buildRegionsMonotone = (
 
                 if (!previd) {
                     previd = rid++;
+                    // with overlapping floors, a row can have more sweeps than cells
+                    if (previd === sweeps.length) sweeps.push({ rid: 0, id: 0, ns: 0, nei: 0 });
                     sweeps[previd].rid = previd;
                     sweeps[previd].ns = 0;
                     sweeps[previd].nei = 0;
@@ -1510,6 +1512,8 @@ export const buildLayerRegions = (
 
                 if (!previd) {
                     previd = rid++;
+                    // with overlapping floors, a row can have more sweeps than cells
+                    if (previd === sweeps.length) sweeps.push({ rid: 0, id: 0, ns: 0, nei: 0 });
                     sweeps[previd].rid = previd;
                     sweeps[previd].ns = 0;
                     sweeps[previd].nei = 0;

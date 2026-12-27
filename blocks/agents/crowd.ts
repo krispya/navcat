@@ -7,6 +7,7 @@ import {
     finalizeSlicedFindNodePathPartial,
     findNearestPoly,
     getClosestPointOnPoly,
+    getNodeRefType,
     INVALID_NODE_REF,
     initSlicedFindNodePath,
     isValidNodeRef,
@@ -312,7 +313,7 @@ export const addAgent = (crowd: Crowd, navMesh: NavMesh, position: Vec3, agentPa
 
         corners: [],
 
-        position,
+        position: vec3.clone(position),
         desiredSpeed: 0,
         desiredVelocity: [0, 0, 0],
         newVelocity: [0, 0, 0],
@@ -550,6 +551,17 @@ const checkPathValidity = (crowd: Crowd, navMesh: NavMesh, deltaTime: number): v
     }
 };
 
+/**
+ * Removes off-mesh connections from the end of a partial path.
+ * A partial path ends at the node closest to the target, which can be an off-mesh connection. A corridor can't end on
+ * one, there is no polygon to stand on.
+ */
+const trimTrailingOffMeshConnections = (path: NodeRef[]): void => {
+    while (path.length > 1 && getNodeRefType(path[path.length - 1]) === NodeType.OFFMESH) {
+        path.pop();
+    }
+};
+
 const updateMoveRequests = (crowd: Crowd, navMesh: NavMesh, deltaTime: number): void => {
     // first, update pathfinding time for all agents in WAITING_FOR_PATH state
     for (const agentId in crowd.agents) {
@@ -595,6 +607,7 @@ const updateMoveRequests = (crowd: Crowd, navMesh: NavMesh, deltaTime: number): 
                 : finalizeSlicedFindNodePath(navMesh, agent.slicedQuery);
 
             const reqPath = partialResult.path;
+            trimTrailingOffMeshConnections(reqPath);
             const reqPathCount = reqPath.length;
             let reqPos = vec3.clone(agent.targetPosition);
 
@@ -701,6 +714,7 @@ const updateMoveRequests = (crowd: Crowd, navMesh: NavMesh, deltaTime: number): 
 
             const result = finalizeSlicedFindNodePath(navMesh, agent.slicedQuery);
             const newPath = result.path;
+            trimTrailingOffMeshConnections(newPath);
 
             const currentPath = agent.corridor.path;
             const currentPathCount = currentPath.length;
@@ -881,8 +895,11 @@ const updateNeighbours = (crowd: Crowd): void => {
 
                     const other = crowd.agents[otherAgentId];
 
-                    const dx = agent.position[0] - other.position[0];
+                    // skip agents above or below, e.g. on another floor
                     const dy = agent.position[1] - other.position[1];
+                    if (Math.abs(dy) >= (agent.height + other.height) / 2) continue;
+
+                    const dx = agent.position[0] - other.position[0];
                     const dz = agent.position[2] - other.position[2];
                     const distSqr = dx * dx + dy * dy + dz * dz;
 
@@ -928,19 +945,18 @@ const updateCorners = (crowd: Crowd, navMesh: NavMesh): void => {
             agent.targetState === AgentTargetState.NONE ||
             agent.targetState === AgentTargetState.VELOCITY
         ) {
-            vec3.set(agent.desiredVelocity, 0, 0, 0);
-            continue;
-        }
-
-        if (agent.state !== AgentState.WALKING || agent.targetState !== AgentTargetState.VALID) {
+            // forget the old corners, otherwise the agent keeps steering towards them
+            agent.corners = [];
             vec3.set(agent.desiredVelocity, 0, 0, 0);
             continue;
         }
 
         // get corridor corners for steering
+        // while the full path is still being computed, the corridor is the partial path from the quick search
         const corners = pathCorridor.findCorners(agent.corridor, navMesh, 3);
 
         if (!corners) {
+            agent.corners = [];
             vec3.set(agent.desiredVelocity, 0, 0, 0);
             continue;
         }
@@ -1013,6 +1029,20 @@ const updateOffMeshConnectionTriggers = (crowd: Crowd, navMesh: NavMesh): void =
     }
 };
 
+const finishOffMeshAnimation = (agent: Agent, endPosition: Vec3): void => {
+    vec3.copy(agent.position, endPosition);
+
+    // update velocity - set to zero during off-mesh connection
+    vec3.set(agent.velocity, 0, 0, 0);
+    vec3.set(agent.desiredVelocity, 0, 0, 0);
+
+    // finish animation
+    agent.offMeshAnimation = null;
+
+    // prepare agent for walking
+    agent.state = AgentState.WALKING;
+};
+
 /**
  * Manually completes an off-mesh connection for an agent.
  * This should be called after custom off-mesh animation is complete.
@@ -1029,17 +1059,7 @@ export const completeOffMeshConnection = (crowd: Crowd, agentId: string): boolea
 
     if (!agent.offMeshAnimation) return false;
 
-    vec3.copy(agent.position, agent.offMeshAnimation.endPosition);
-
-    // update velocity - set to zero during off-mesh connection
-    vec3.set(agent.velocity, 0, 0, 0);
-    vec3.set(agent.desiredVelocity, 0, 0, 0);
-
-    // finish animation
-    agent.offMeshAnimation = null;
-
-    // prepare agent for walking
-    agent.state = AgentState.WALKING;
+    finishOffMeshAnimation(agent, agent.offMeshAnimation.endPosition);
 
     return true;
 };
@@ -1207,6 +1227,11 @@ const updateVelocityPlanning = (crowd: Crowd): void => {
         if (agent.updateFlags & CrowdUpdateFlags.OBSTACLE_AVOIDANCE) {
             // reset obstacle query
             obstacleAvoidance.resetObstacleAvoidanceQuery(agent.obstacleAvoidanceQuery);
+
+            // there is limited space for obstacles, make sure the nearest neighbours get it
+            if (agent.neis.length > agent.obstacleAvoidanceQuery.maxCircles) {
+                agent.neis.sort((a, b) => a.dist - b.dist);
+            }
 
             // add neighboring agents as circular obstacles
             for (const neighbor of agent.neis) {
@@ -1401,12 +1426,7 @@ const offMeshConnectionUpdate = (crowd: Crowd, deltaTime: number): void => {
         anim.t += deltaTime;
 
         if (anim.t >= anim.duration) {
-            // finish animation
-            agent.offMeshAnimation = null;
-
-            // prepare agent for walking
-            agent.state = AgentState.WALKING;
-
+            finishOffMeshAnimation(agent, anim.endPosition);
             continue;
         }
 
@@ -1532,17 +1552,21 @@ export const isAgentAtTarget = (crowd: Crowd, agentId: string, threshold: number
     // must have a valid target
     if (agent.targetState !== AgentTargetState.VALID) return false;
 
-    // check if we have corners and the last corner is marked as END
-    if (agent.corners.length === 0) return false;
+    let endPosition = agent.corridor.target;
 
-    const endPosition = agent.corners[agent.corners.length - 1];
-    const isEndOfPath = (endPosition.flags & StraightPathPointFlags.END) !== 0;
-
-    if (!isEndOfPath) return false;
+    if (agent.corners.length > 0) {
+        // the last corner is only the end of the path if it is marked as END
+        const lastCorner = agent.corners[agent.corners.length - 1];
+        if ((lastCorner.flags & StraightPathPointFlags.END) === 0) return false;
+        endPosition = lastCorner.position;
+    } else if (agent.state !== AgentState.WALKING) {
+        return false;
+    }
+    // a walking agent without corners is right at the end of its path: corners that are too close are left out
 
     // check distance to the end point
     const arrivalThreshold = threshold ?? agent.radius;
-    const dist = vec3.distance(agent.position, endPosition.position);
+    const dist = vec3.distance(agent.position, endPosition);
 
     return dist <= arrivalThreshold;
 };

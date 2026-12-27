@@ -1,11 +1,11 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`query regression > findNodePath search state 1`] = `"19246843/308643"`;
+exports[`query regression > findNodePath search state 1`] = `"41a52be1/309787"`;
 
 exports[`query regression > findPath 1`] = `
 {
-  "digest": "432a6981/18893",
-  "pathsWithCorners": 179,
+  "digest": "ff840583/23386",
+  "pathsWithCorners": 327,
 }
 `;
 

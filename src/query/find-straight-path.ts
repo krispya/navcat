@@ -279,20 +279,29 @@ export const findStraightPath = (
                         );
 
                     // append portals along the current straight path segment.
+                    let appendStatus: AppendVertexStatus = AppendVertexStatus.IN_PROGRESS;
                     if (straightPathOptions & (FindStraightPathOptions.AREA_CROSSINGS | FindStraightPathOptions.ALL_CROSSINGS)) {
-                        // ignore status return value as we're just about to return
-                        appendPortals(navMesh, apexIndex, i, endClamp, pathNodeRefs, path, straightPathOptions, maxPoints);
+                        appendStatus = appendPortals(
+                            navMesh,
+                            apexIndex,
+                            i,
+                            endClamp,
+                            pathNodeRefs,
+                            path,
+                            straightPathOptions,
+                            maxPoints,
+                        );
                     }
 
-                    const nodeType = getNodeRefType(pathNodeRefs[i]);
+                    // only append the clamped end if there is space left for it
+                    if (appendStatus === AppendVertexStatus.IN_PROGRESS) {
+                        const nodeType = getNodeRefType(pathNodeRefs[i]);
+                        appendStatus = appendVertex(endClamp, pathNodeRefs[i], 0, path, nodeType, maxPoints);
+                    }
 
-                    // ignore status return value as we're just about to return
-                    appendVertex(endClamp, pathNodeRefs[i], 0, path, nodeType, maxPoints);
-
-                    return makeFindStraightPathResult(
-                        FindStraightPathResultFlags.SUCCESS | FindStraightPathResultFlags.PARTIAL_PATH,
-                        path,
-                    );
+                    let flags = FindStraightPathResultFlags.SUCCESS | FindStraightPathResultFlags.PARTIAL_PATH;
+                    if (appendStatus & AppendVertexStatus.MAX_POINTS_REACHED) flags |= FindStraightPathResultFlags.MAX_POINTS_REACHED;
+                    return makeFindStraightPathResult(flags, path);
                 }
 
                 if (i === 0 && toType === NodeType.POLY) {

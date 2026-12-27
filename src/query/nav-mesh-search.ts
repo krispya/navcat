@@ -524,11 +524,11 @@ export const findNodePath = (
         );
 
         // assemble the path to the node
-        const path: NodeRef[] = [];
+        const pathNodes: SearchNode[] = [];
         let currentNode: SearchNode | undefined = lastBestNode;
 
         while (currentNode) {
-            path.push(currentNode.nodeRef);
+            pathNodes.push(currentNode);
 
             if (currentNode.parentNodeRef !== null && currentNode.parentState !== null) {
                 const key = searchNodeKey(currentNode.parentNodeRef, currentNode.parentState);
@@ -538,7 +538,9 @@ export const findNodePath = (
             }
         }
 
-        path.reverse();
+        pathNodes.reverse();
+
+        const path = expandSearchNodePath(navMesh, pathNodes, filter);
 
         // if the end node was not reached, return with the partial result status
         if (lastBestNode.nodeRef !== endNodeRef) {
@@ -558,6 +560,38 @@ export const findNodePath = (
     }
 };
 
+/** Whether a raycast to the portal between two nodes ended in one of them, rather than on another surface above or below. */
+const rayEndsNextTo = (ray: RaycastResult, bestNodeRef: NodeRef, neighbourNodeRef: NodeRef): boolean => {
+    const last = ray.path[ray.path.length - 1];
+    return last === bestNodeRef || last === neighbourNodeRef;
+};
+
+/**
+ * The node refs of a path of search nodes, ordered from start to end.
+ * A node whose parent is detached was reached with a raycast from its parent: the polys that ray crosses are filled in.
+ */
+const expandSearchNodePath = (navMesh: NavMesh, pathNodes: SearchNode[], filter: QueryFilter): NodeRef[] => {
+    const path: NodeRef[] = [];
+
+    for (let i = 0; i < pathNodes.length; i++) {
+        const current = pathNodes[i];
+        const next = i + 1 < pathNodes.length ? pathNodes[i + 1] : undefined;
+
+        if (next && next.flags & NODE_FLAG_PARENT_DETACHED) {
+            const ray = raycast(navMesh, current.nodeRef, current.position, next.position, filter);
+
+            for (let j = 0; j < ray.path.length; j++) path.push(ray.path[j]);
+
+            // the ray ends on a poly boundary, so it may include the next poly already
+            if (path.length > 0 && path[path.length - 1] === next.nodeRef) path.pop();
+        } else {
+            path.push(current.nodeRef);
+        }
+    }
+
+    return path;
+};
+
 /** The A* loop of findNodePath. Returns the node reached, or the one nearest the end. */
 const searchNodePath = (
     navMesh: NavMesh,
@@ -571,7 +605,6 @@ const searchNodePath = (
     filter: QueryFilter,
     raycastDistance: number,
 ): SearchNode => {
-    const getCost = filter.getCost;
     const links = navMesh.links;
     const endX = endPosition[0];
     const endY = endPosition[1];
@@ -708,11 +741,11 @@ const searchNodePath = (
                             grandparentNode.position,
                             neighbourSearchNode.position,
                             filter,
-                            grandparentNode.parentNodeRef ?? INVALID_NODE_REF, // pass the great-grandparent for accurate cost calculations
+                            grandparentNode.parentNodeRef ?? undefined, // pass the great-grandparent for accurate cost calculations
                         );
 
-                        // if the raycast didn't hit anything, we can take the shortcut
-                        if (rayResult.t >= 1.0) {
+                        // if the raycast didn't hit anything and stayed on the same surface, we can take the shortcut
+                        if (rayResult.t >= 1.0 && rayEndsNextTo(rayResult, bestNodeRef, neighbourNodeRef)) {
                             foundShortcut = true;
                             cost = grandparentNode.cost + rayResult.pathCost;
                         }
@@ -722,7 +755,7 @@ const searchNodePath = (
 
             if (!foundShortcut) {
                 // normal cost calculation
-                const curCost = getCost(
+                const curCost = filter.getCost(
                     bestSearchNode.position,
                     neighbourSearchNode.position,
                     navMesh,
@@ -735,7 +768,7 @@ const searchNodePath = (
 
             // special case for last node - add cost to reach end position
             if (neighbourNodeRef === endNodeRef) {
-                const endCost = getCost(
+                const endCost = filter.getCost(
                     neighbourSearchNode.position,
                     endPosition,
                     navMesh,
@@ -769,9 +802,11 @@ const searchNodePath = (
             if (foundShortcut) {
                 neighbourSearchNode.parentNodeRef = bestSearchNode.parentNodeRef;
                 neighbourSearchNode.parentState = bestSearchNode.parentState;
+                neighbourSearchNode.flags |= NODE_FLAG_PARENT_DETACHED;
             } else {
                 neighbourSearchNode.parentNodeRef = bestSearchNode.nodeRef;
                 neighbourSearchNode.parentState = bestSearchNode.state;
+                neighbourSearchNode.flags &= ~NODE_FLAG_PARENT_DETACHED;
             }
             neighbourSearchNode.nodeRef = neighbourNodeRef;
             neighbourSearchNode.flags = neighbourSearchNode.flags & ~NODE_FLAG_CLOSED;
@@ -967,8 +1002,6 @@ export const updateSlicedFindNodePath = (navMesh: NavMesh, query: SlicedNodePath
         return itersDone;
     }
 
-    const getCost = query.filter.getCost;
-
     while (itersDone < maxIterations && query.openList.length > 0) {
         itersDone++;
 
@@ -1053,11 +1086,11 @@ export const updateSlicedFindNodePath = (navMesh: NavMesh, query: SlicedNodePath
                             grandparentNode.position,
                             neighbourSearchNode.position,
                             query.filter,
-                            grandparentNode.parentNodeRef ?? INVALID_NODE_REF, // pass the great-grandparent for accurate cost calculations
+                            grandparentNode.parentNodeRef ?? undefined, // pass the great-grandparent for accurate cost calculations
                         );
 
-                        // if the raycast didn't hit anything, we can take the shortcut
-                        if (rayResult.t >= 1.0) {
+                        // if the raycast didn't hit anything and stayed on the same surface, we can take the shortcut
+                        if (rayResult.t >= 1.0 && rayEndsNextTo(rayResult, bestNodeRef, neighbourNodeRef)) {
                             foundShortcut = true;
                             cost = grandparentNode.cost + rayResult.pathCost;
                         }
@@ -1067,7 +1100,7 @@ export const updateSlicedFindNodePath = (navMesh: NavMesh, query: SlicedNodePath
 
             // normal cost calculation (if no shortcut found)
             if (!foundShortcut) {
-                const curCost = getCost(
+                const curCost = query.filter.getCost(
                     bestSearchNode.position,
                     neighbourSearchNode.position,
                     navMesh,
@@ -1080,7 +1113,7 @@ export const updateSlicedFindNodePath = (navMesh: NavMesh, query: SlicedNodePath
 
             // special case for last node - add cost to reach end position
             if (neighbourNodeRef === query.endNodeRef) {
-                const endCost = getCost(
+                const endCost = query.filter.getCost(
                     neighbourSearchNode.position,
                     query.endPosition,
                     navMesh,
@@ -1189,14 +1222,12 @@ export const finalizeSlicedFindNodePath = (
         query.status |= SlicedFindNodePathStatusFlags.PARTIAL_RESULT;
     }
 
-    // reverse the path by traversing parent chain and flipping detached parent flags
-    type PathNode = { node: SearchNode; wasDetached: boolean };
-    const reversedPath: PathNode[] = [];
+    // collect the path by traversing the parent chain
+    const pathNodes: SearchNode[] = [];
     let currentNode: SearchNode | null = query.lastBestNode;
 
     while (currentNode) {
-        const wasDetached = (currentNode.flags & NODE_FLAG_PARENT_DETACHED) !== 0;
-        reversedPath.push({ node: currentNode, wasDetached });
+        pathNodes.push(currentNode);
 
         if (currentNode.parentNodeRef !== null && currentNode.parentState !== null) {
             currentNode = getSearchNode(query.nodes, currentNode.parentNodeRef, currentNode.parentState) ?? null;
@@ -1206,45 +1237,9 @@ export const finalizeSlicedFindNodePath = (
     }
 
     // reverse to get forward order
-    reversedPath.reverse();
+    pathNodes.reverse();
 
-    // build final path, filling in raycast shortcuts if any-angle pathfinding was enabled
-    const finalPath: NodeRef[] = [];
-
-    if (query.raycastLimitSqr !== null) {
-        // any-angle pathfinding was enabled, need to fill in raycast shortcuts
-        for (let i = 0; i < reversedPath.length; i++) {
-            const current = reversedPath[i];
-            const next = i + 1 < reversedPath.length ? reversedPath[i + 1] : null;
-
-            // if this node has a detached parent, we need to raycast to fill the gap
-            if (next && current.wasDetached) {
-                // raycast from current position to next position to get intermediate polygons
-                const rayResult = raycast(navMesh, current.node.nodeRef, current.node.position, next.node.position, query.filter);
-
-                // add all polygons from the raycast
-                for (const polyRef of rayResult.path) {
-                    finalPath.push(polyRef);
-                }
-
-                // the raycast ends on a poly boundary and might include the next poly
-                // remove duplicate if the last poly in raycast matches the next node
-                if (finalPath.length > 0 && finalPath[finalPath.length - 1] === next.node.nodeRef) {
-                    finalPath.pop();
-                }
-            } else {
-                // normal adjacent connection, just add the node
-                finalPath.push(current.node.nodeRef);
-            }
-        }
-    } else {
-        // no any-angle pathfinding, just extract the node refs
-        for (let i = 0; i < reversedPath.length; i++) {
-            finalPath.push(reversedPath[i].node.nodeRef);
-        }
-    }
-
-    result.path = finalPath;
+    result.path = expandSearchNodePath(navMesh, pathNodes, query.filter);
     result.pathCount = result.path.length;
     result.status = SlicedFindNodePathStatusFlags.SUCCESS | (query.status & SlicedFindNodePathStatusFlags.PARTIAL_RESULT);
 
@@ -1320,14 +1315,12 @@ export const finalizeSlicedFindNodePathPartial = (
     // mark as partial result since we're working with an incomplete search
     query.status |= SlicedFindNodePathStatusFlags.PARTIAL_RESULT;
 
-    // reverse the path by traversing parent chain and flipping detached parent flags
-    type PathNode = { node: SearchNode; wasDetached: boolean };
-    const reversedPath: PathNode[] = [];
+    // collect the path by traversing the parent chain
+    const pathNodes: SearchNode[] = [];
     let currentNode: SearchNode | null = furthestNode;
 
     while (currentNode) {
-        const wasDetached = (currentNode.flags & NODE_FLAG_PARENT_DETACHED) !== 0;
-        reversedPath.push({ node: currentNode, wasDetached });
+        pathNodes.push(currentNode);
 
         if (currentNode.parentNodeRef !== null && currentNode.parentState !== null) {
             currentNode = getSearchNode(query.nodes, currentNode.parentNodeRef, currentNode.parentState) ?? null;
@@ -1337,45 +1330,9 @@ export const finalizeSlicedFindNodePathPartial = (
     }
 
     // reverse to get forward order
-    reversedPath.reverse();
+    pathNodes.reverse();
 
-    // build final path, filling in raycast shortcuts if any-angle pathfinding was enabled
-    const finalPath: NodeRef[] = [];
-
-    if (query.raycastLimitSqr !== null) {
-        // any-angle pathfinding was enabled, need to fill in raycast shortcuts
-        for (let i = 0; i < reversedPath.length; i++) {
-            const current = reversedPath[i];
-            const next = i + 1 < reversedPath.length ? reversedPath[i + 1] : null;
-
-            // if this node has a detached parent, we need to raycast to fill the gap
-            if (next && current.wasDetached) {
-                // raycast from current position to next position to get intermediate polygons
-                const rayResult = raycast(navMesh, current.node.nodeRef, current.node.position, next.node.position, query.filter);
-
-                // add all polygons from the raycast
-                for (const polyRef of rayResult.path) {
-                    finalPath.push(polyRef);
-                }
-
-                // the raycast ends on a poly boundary and might include the next poly
-                // remove duplicate if the last poly in raycast matches the next node
-                if (finalPath.length > 0 && finalPath[finalPath.length - 1] === next.node.nodeRef) {
-                    finalPath.pop();
-                }
-            } else {
-                // normal adjacent connection, just add the node
-                finalPath.push(current.node.nodeRef);
-            }
-        }
-    } else {
-        // no any-angle pathfinding, just extract the node refs
-        for (let i = 0; i < reversedPath.length; i++) {
-            finalPath.push(reversedPath[i].node.nodeRef);
-        }
-    }
-
-    result.path = finalPath;
+    result.path = expandSearchNodePath(navMesh, pathNodes, query.filter);
     result.pathCount = result.path.length;
     result.status = SlicedFindNodePathStatusFlags.SUCCESS | SlicedFindNodePathStatusFlags.PARTIAL_RESULT;
 
@@ -1714,7 +1671,7 @@ export type RaycastResult = {
  * @param endPosition The ending position in world space.
  * @param filter The query filter to apply.
  * @param calculateCosts Whether to calculate and accumulate path costs across polygons.
- * @param prevRef The reference to the polygon we came from (for accurate cost calculations).
+ * @param prevRef The reference to the polygon we came from (for accurate cost calculations), or undefined if there is none.
  */
 const raycastBase = (
     navMesh: NavMesh,
@@ -1723,7 +1680,7 @@ const raycastBase = (
     endPosition: Vec3,
     filter: QueryFilter,
     calculateCosts: boolean,
-    prevRef: NodeRef,
+    prevRef: NodeRef | undefined,
 ): RaycastResult => {
     const result: RaycastResult = {
         t: 0,
@@ -1739,7 +1696,8 @@ const raycastBase = (
     }
 
     let curRef: NodeRef | null = startNodeRef;
-    let prevRefTracking: NodeRef = prevRef;
+    // filters get undefined when there is no previous node
+    let prevRefTracking: NodeRef | undefined = prevRef === INVALID_NODE_REF ? undefined : prevRef;
 
     const intersectSegmentPoly2DResult = _raycast_intersectSegmentPoly2DResult;
     const links = navMesh.links;
@@ -1955,7 +1913,7 @@ export const raycast = (
     endPosition: Vec3,
     filter: QueryFilter,
 ): RaycastResult => {
-    return raycastBase(navMesh, startNodeRef, startPosition, endPosition, filter, false, 0);
+    return raycastBase(navMesh, startNodeRef, startPosition, endPosition, filter, false, undefined);
 };
 
 /**
@@ -1970,7 +1928,7 @@ export const raycast = (
  * @param startPosition The starting position in world space.
  * @param endPosition The ending position in world space.
  * @param filter The query filter to apply.
- * @param prevRef The reference to the polygon we came from (for accurate cost calculations).
+ * @param prevRef The reference to the polygon we came from (for accurate cost calculations), or undefined if there is none.
  * @returns The raycast result with hit information, visited polygons, and accumulated path costs.
  */
 export const raycastWithCosts = (
@@ -1979,7 +1937,7 @@ export const raycastWithCosts = (
     startPosition: Vec3,
     endPosition: Vec3,
     filter: QueryFilter,
-    prevRef: NodeRef,
+    prevRef: NodeRef | undefined,
 ): RaycastResult => {
     return raycastBase(navMesh, startNodeRef, startPosition, endPosition, filter, true, prevRef);
 };
