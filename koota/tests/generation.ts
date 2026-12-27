@@ -1,0 +1,290 @@
+import type { World } from 'koota';
+import type { Vec3 } from 'math';
+import type { Box3 } from 'math/shapes';
+import type { Scene } from '../../rust/tests/parity/scenes';
+import { erodeWalkableArea } from '../src/generate/areas';
+import { WALKABLE_AREA } from '../src/generate/common';
+import { buildCompactHeightfield } from '../src/generate/compact-heightfield';
+import { buildContours, type ContourTessellation, VERTEX } from '../src/generate/contours';
+import { filterLedgeSpans, filterLowHangingWalkableObstacles, filterWalkableLowHeightSpans } from '../src/generate/filters';
+import { calculateGridSize, createHeightfield, sortSpans } from '../src/generate/heightfield';
+import { calculateMeshBounds, markWalkableTriangles } from '../src/generate/input-mesh';
+import { clearLogs } from '../src/generate/logs';
+import { buildPolyMesh } from '../src/generate/poly-mesh';
+import { buildPolyMeshDetail } from '../src/generate/poly-mesh-detail';
+import {
+    rasterizeBox,
+    rasterizeCapsule,
+    rasterizeConvex,
+    rasterizeCylinder,
+    rasterizeSphere,
+} from '../src/generate/rasterize-shapes';
+import { rasterizeTriangles } from '../src/generate/rasterize-triangles';
+import { buildDistanceField, buildLayerRegions, buildRegions, buildRegionsMonotone } from '../src/generate/regions';
+import { polyMeshDetailToTileDetail, polyMeshToTilePolys } from '../src/generate/tile-polys';
+import {
+    BuildLog,
+    Cell,
+    CompactHeightfield,
+    Contour,
+    ContourSet,
+    ContourVertex,
+    DetailMesh,
+    DetailTriangle,
+    DetailVertex,
+    Heightfield,
+    MeshPoly,
+    MeshPolyVertex,
+    MeshVertex,
+    OpenSpan,
+    PolyMesh,
+    PolyMeshDetail,
+    RawVertex,
+    SolidSpan,
+} from '../src/generate/traits';
+import { addTile, createNavMesh } from '../src/nav-mesh/nav-mesh';
+import { createTile, type TileData } from '../src/nav-mesh/tile';
+import { columnsOf } from '../src/shared/tables';
+import type { Sections } from './parity';
+import { recordNavMesh } from './queries';
+
+export type Options = {
+    cellSize: number;
+    cellHeight: number;
+    radius: number;
+    climb: number;
+    height: number;
+    slope: number;
+    borderSize: number;
+    minRegionArea: number;
+    mergeRegionArea: number;
+    maxError: number;
+    maxEdgeLength: number;
+    maxVertices: number;
+    sampleDistance: number;
+    sampleMaxError: number;
+    partition: 'watershed' | 'monotone' | 'layers';
+    tessellation: ContourTessellation;
+    /** 0 for a single tile */
+    tileSize: number;
+    editSolid?: (world: World) => void;
+    edit?: (world: World, bounds: Box3) => void;
+};
+
+const DEFAULTS: Options = {
+    cellSize: 0.15,
+    cellHeight: 0.15,
+    radius: 1,
+    climb: 4,
+    height: 2,
+    slope: 45,
+    borderSize: 0,
+    minRegionArea: 8,
+    mergeRegionArea: 20,
+    maxError: 1.3,
+    maxEdgeLength: 12,
+    maxVertices: 5,
+    sampleDistance: 0.9,
+    sampleMaxError: 0.15,
+    partition: 'watershed',
+    tessellation: { wallEdges: true, areaEdges: false },
+    tileSize: 0,
+};
+
+/** Generates a nav mesh step by step, and records what every step returns. */
+export function generate(out: Sections, world: World, scene: Scene, overrides: Partial<Options> = {}) {
+    const o = { ...DEFAULTS, ...overrides };
+    const { tileSize, cellSize } = o;
+    const b = calculateMeshBounds([0, 0, 0, 0, 0, 0], scene.positions, scene.indices);
+    const [width, height] = calculateGridSize(b, cellSize);
+    out.add('bounds', ...b, width, height);
+    if (tileSize === 0) {
+        const tile = buildTile(out, world, scene, o, b, width, height, 0, 0);
+        const { bounds } = tile;
+        createNavMesh(world, [bounds[0], bounds[1], bounds[2]], bounds[3] - bounds[0], bounds[5] - bounds[2]);
+        addTile(world, tile);
+    } else {
+        const size = tileSize * cellSize;
+        const border = o.borderSize * cellSize;
+        const cells = tileSize + o.borderSize * 2;
+        createNavMesh(world, [b[0], b[1], b[2]], size, size);
+        for (let x = 0; x < Math.ceil(width / tileSize); x++) {
+            for (let y = 0; y < Math.ceil(height / tileSize); y++) {
+                const bounds: Box3 = [
+                    b[0] + x * size - border,
+                    b[1],
+                    b[2] + y * size - border,
+                    b[0] + (x + 1) * size + border,
+                    b[4],
+                    b[2] + (y + 1) * size + border,
+                ];
+                const tile = buildTile(out, world, scene, o, bounds, cells, cells, x, y);
+                if (tile.polyCount > 0) addTile(world, tile);
+            }
+        }
+    }
+    recordNavMesh(out, 'nav-mesh', world);
+}
+
+function buildTile(
+    out: Sections,
+    world: World,
+    { positions, indices }: Scene,
+    o: Options,
+    bounds: Box3,
+    width: number,
+    height: number,
+    x: number,
+    y: number,
+): TileData {
+    clearLogs(world);
+    const triangleAreas = new Uint8Array(indices.length / 3);
+    markWalkableTriangles(positions, indices, triangleAreas, o.slope);
+    out.addAll('triangle-areas', triangleAreas);
+
+    createHeightfield(world, width, height, bounds, o.cellSize, o.cellHeight);
+    rasterizeTriangles(world, positions, indices, triangleAreas, o.climb);
+    o.editSolid?.(world);
+    sortSpans(world);
+    recordSolid(out.at('heightfield'), world);
+    filterLowHangingWalkableObstacles(world, o.climb);
+    recordSolid(out.at('filter-low-hanging'), world);
+    filterLedgeSpans(world, o.height, o.climb);
+    recordSolid(out.at('filter-ledges'), world);
+    filterWalkableLowHeightSpans(world, o.height);
+    recordSolid(out.at('filter-low-height'), world);
+
+    // Span 0 stands for a missing neighbour here, so that all indices are one higher than in the recording.
+    buildCompactHeightfield(world, o.height, o.climb);
+    const { spanCount } = world.get(CompactHeightfield)!;
+    const spans = columnsOf(world, OpenSpan);
+    const { open: cells } = columnsOf(world, Cell);
+    for (let cell = 0; cell < width * height; cell++) {
+        out.add('compact', cells[cell + 1] - cells[cell]);
+        for (let i = cells[cell]; i < cells[cell + 1]; i++) {
+            out.add('compact', spans.y[i], spans.h[i], spans.area[i]);
+            for (let dir = 0; dir < 4; dir++) out.add('compact', spans.neighbours[i * 4 + dir] - 1);
+        }
+    }
+    erodeWalkableArea(world, o.radius);
+    out.addAll('erode', spans.area.subarray(1, spanCount));
+    o.edit?.(world, bounds);
+    out.addAll('areas', spans.area.subarray(1, spanCount));
+    if (o.partition === 'watershed') {
+        buildDistanceField(world);
+        out.add('distances', world.get(CompactHeightfield)!.maxDistance);
+        out.addAll('distances', spans.distance.subarray(1, spanCount));
+        buildRegions(world, o.borderSize, o.minRegionArea, o.mergeRegionArea);
+    } else if (o.partition === 'monotone') {
+        buildRegionsMonotone(world, o.borderSize, o.minRegionArea, o.mergeRegionArea);
+    } else {
+        buildLayerRegions(world, o.borderSize, o.minRegionArea);
+    }
+    out.add('regions', world.get(CompactHeightfield)!.maxRegions);
+    out.addAll('regions', spans.region.subarray(1, spanCount));
+
+    buildContours(world, o.maxError, o.maxEdgeLength, o.tessellation);
+    recordContours(out, world);
+
+    buildPolyMesh(world, o.maxVertices);
+    const mesh = world.get(PolyMesh)!;
+    const { vertexCount, polyCount } = mesh;
+    const polyColumns = columnsOf(world, MeshPoly);
+    for (let i = 0; i < polyCount; i++) {
+        if (polyColumns.area[i] === WALKABLE_AREA) polyColumns.area[i] = 0;
+        // Some polygons can be excluded by the query filter.
+        polyColumns.flags[i] = i % 11 === 10 ? 2 : 1;
+    }
+    out.add('poly-mesh', vertexCount, polyCount, ...mesh.bounds);
+    out.addAll('poly-mesh', columnsOf(world, MeshVertex).position, vertexCount * 3);
+    out.addAll('poly-mesh', columnsOf(world, MeshPolyVertex).vertex, polyCount * o.maxVertices);
+    out.addAll('poly-mesh', polyColumns.region, polyCount);
+    out.addAll('poly-mesh', polyColumns.area, polyCount);
+
+    buildPolyMeshDetail(world, o.sampleDistance, o.sampleMaxError);
+    const detail = world.get(PolyMeshDetail)!;
+    out.addAll('detail', columnsOf(world, DetailMesh).range, polyCount * 4);
+    out.addAll('detail', columnsOf(world, DetailVertex).position, detail.vertexCount * 3);
+    out.addAll('detail', columnsOf(world, DetailTriangle).corners, detail.triangleCount * 4);
+
+    const polys = polyMeshToTilePolys(world);
+    out.addAll('tile', polys.vertices);
+    for (let i = 0; i < polyCount; i++) {
+        const [start, end] = [polys.starts[i], polys.starts[i + 1]];
+        out.add('tile', end - start);
+        out.addAll('tile', polys.indices.subarray(start, end));
+        out.addAll('tile', polys.neis.subarray(start, end));
+    }
+    const tileDetail = polyMeshDetailToTileDetail(world, polys);
+    out.addAll('tile', tileDetail.meshes);
+    out.addAll('tile', tileDetail.vertices);
+    out.add('log-count', world.query(BuildLog).length);
+
+    return createTile(world, {
+        x,
+        y,
+        layer: 0,
+        bounds: mesh.bounds,
+        polys,
+        detail: tileDetail,
+        cellSize: o.cellSize,
+        cellHeight: o.cellHeight,
+        walkableHeight: o.height * o.cellHeight,
+        walkableRadius: o.radius * o.cellSize,
+        walkableClimb: o.climb * o.cellHeight,
+    });
+}
+
+function recordSolid(out: number[], world: World) {
+    const { width, height } = world.get(Heightfield)!;
+    const { solid: cells } = columnsOf(world, Cell);
+    const { min, max, area } = columnsOf(world, SolidSpan);
+    for (let cell = 0; cell < width * height; cell++) {
+        for (let i = cells[cell]; i < cells[cell + 1]; i++) out.push(min[i], max[i], area[i]);
+        out.push(-1);
+    }
+}
+
+function recordContours(out: Sections, world: World) {
+    const { contourCount, width, height, bounds } = world.get(ContourSet)!;
+    out.add('contours', contourCount, width, height, ...bounds);
+    for (let i = 0; i < contourCount; i++) {
+        const { region, area, start, count, rawStart, rawCount } = columnsOf(world, Contour);
+        out.add('contours', region[i], area[i], count[i], rawCount[i]);
+        out.addAll('contours', columnsOf(world, ContourVertex).point.subarray(start[i] * VERTEX, (start[i] + count[i]) * VERTEX));
+        out.addAll(
+            'contours',
+            columnsOf(world, RawVertex).point.subarray(rawStart[i] * VERTEX, (rawStart[i] + rawCount[i]) * VERTEX),
+        );
+    }
+}
+
+/** Rasterizes random shapes. */
+export function addShapes(world: World, rand: () => number) {
+    const point = (): Vec3 => [rand() * 20 - 10, rand() * 3 - 1.2, rand() * 20 - 10];
+    const offset = (size: number): Vec3 => [(rand() - 0.5) * size, (rand() - 0.5) * size, (rand() - 0.5) * size];
+    const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+    for (let i = 0; i < 6; i++) {
+        rasterizeSphere(world, point(), 0.2 + rand(), 1, 4);
+        let a = point();
+        rasterizeCapsule(world, a, add(a, offset(5)), 0.2 + rand() * 0.6, 0, 4);
+        a = point();
+        rasterizeCylinder(world, a, add(a, i % 2 ? [0, 1.5, 0] : offset(5)), 0.2 + rand() * 0.6, 1, 4);
+        const [x, y, z] = offset(1);
+        const s = 0.3 + rand();
+        rasterizeBox(
+            world,
+            point(),
+            [
+                [s, y, 0],
+                [-y * 0.5, s * 0.5, 0],
+                [0, 0, 0.4 + x * 0.3 + z * 0.1],
+            ],
+            1,
+            4,
+        );
+        const v = point();
+        const vertices = [v, add(v, offset(4)), add(v, offset(4)), add(v, offset(4))];
+        rasterizeConvex(world, vertices, [0, 1, 2, 0, 2, 3, 0, 3, 1, 1, 3, 2], 1, 4);
+    }
+}

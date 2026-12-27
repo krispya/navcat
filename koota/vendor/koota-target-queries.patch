@@ -1,0 +1,1002 @@
+diff --git a/packages/core/src/archetype/graph.ts b/packages/core/src/archetype/graph.ts
+index c3a47e2b..8c4f7ee8 100644
+--- a/packages/core/src/archetype/graph.ts
++++ b/packages/core/src/archetype/graph.ts
+@@ -40,17 +40,26 @@ export function createArchetypeGraph(space: ArchetypeSpace, pageLimit: number):
+  * again after a listener came or went, which is a call.
+  */
+ export /* @inline */ function isArchetypeQuiet(archetype: Archetype): boolean {
+-  return archetype.quietAt === listeners.revision ? archetype.quiet : findArchetypeQuiet(archetype);
++  if (archetype.quietAt !== listeners.revision) findArchetypeQuiet(archetype);
++  return archetype.quiet;
+ }
+ 
+-/** Exported so the inline check above can expand in other modules. */
+-export function findArchetypeQuiet(archetype: Archetype): boolean {
++/** Whether an entity can come or go with the archetype's traits without telling anyone. */
++export /* @inline */ function passesArchetypeQuietly(archetype: Archetype): boolean {
++  if (archetype.quietAt !== listeners.revision) findArchetypeQuiet(archetype);
++  return archetype.passesQuietly;
++}
++
++/** Exported so the inline checks above can expand in other modules. */
++export function findArchetypeQuiet(archetype: Archetype) {
+   archetype.quietAt = listeners.revision;
+   archetype.readerSlots = undefined;
+   const instances = archetype.instances;
+-  let quiet = true;
+-  for (let i = 0; i < instances.length && quiet; i++) quiet = isTraitQuiet(instances[i]);
+-  return (archetype.quiet = quiet);
++  archetype.quiet = archetype.passesQuietly = true;
++  for (let i = 0; i < instances.length; i++) {
++    if (!instances[i].quiet) archetype.quiet = false;
++    if (!instances[i].passesQuietly) archetype.passesQuietly = false;
++  }
+ }
+ 
+ /** Whether a trait has no subscriber, no query that is told of changes and no tracker. */
+@@ -62,7 +71,7 @@ export /* @inline */ function isTraitQuiet(instance: TraitInstance): boolean {
+ function hasNoListeners(instance: TraitInstance) {
+   return (
+     instance.queries.length === 0 &&
+-    instance.anchorRelations.length === 0 &&
++    !instance.anchorsKept &&
+     instance.addHook.count === 0 &&
+     instance.removeHook.count === 0 &&
+     instance.changeHook.count === 0
+@@ -78,7 +87,7 @@ function collectReaders(archetype: Archetype): number[] | null {
+   const slots: number[] = [];
+   for (let i = 0; i < instances.length; i++) {
+     const instance = instances[i];
+-    if (instance.quiet) continue;
++    if (instance.passesQuietly) continue;
+     const queries = instance.trackingQueries;
+     if (queries.length === 0 || !hasNoListeners(instance)) return null;
+     // A query met under an earlier trait is found by looking, since a table has few readers.
+@@ -93,7 +102,7 @@ function collectReaders(archetype: Archetype): number[] | null {
+   return slots;
+ }
+ 
+-/** Check after isArchetypeQuiet. A reader can gain a subscriber without changing slots. */
++/** Check after passesArchetypeQuietly. A reader can gain a subscriber without changing slots. */
+ export function trackingReaderSlots(archetype: Archetype): number[] | null {
+   if (archetype.readerSlots === undefined) archetype.readerSlots = collectReaders(archetype);
+   const slots = archetype.readerSlots;
+@@ -106,7 +115,8 @@ export function trackingReaderSlots(archetype: Archetype): number[] | null {
+ 
+ /** Recomputes quietness and write-watch state after a query or hook joins or leaves the trait. */
+ export function syncTraitQuiet(instance: TraitInstance) {
+-  instance.quiet = instance.trackingQueries.length === 0 && hasNoListeners(instance);
++  instance.passesQuietly = instance.trackingQueries.length === 0 && hasNoListeners(instance);
++  instance.quiet = instance.passesQuietly && instance.anchorRelations.length === 0;
+   instance.watched =
+     instance.changedStamps !== null ||
+     instance.valueQueries !== null ||
+diff --git a/packages/core/src/archetype/move.ts b/packages/core/src/archetype/move.ts
+index 0b69018e..f503f866 100644
+--- a/packages/core/src/archetype/move.ts
++++ b/packages/core/src/archetype/move.ts
+@@ -22,7 +22,7 @@ import type { ConfigurableTrait, Trait, TraitInstance, TraitTuple } from '../tra
+ import type { WorldContext } from '../world/types';
+ import {
+   isArchetypeQuiet,
+-  isTraitQuiet,
++  passesArchetypeQuietly,
+   jumpArchetype,
+   stepArchetype,
+   trackingReaderSlots,
+@@ -415,7 +415,7 @@ export /* @inline */ function placeWithTraits(
+   if (write !== undefined) write(ctx.archetypes, entity, eid, configs, check);
+   else placeTraitRecords(ctx, entity, eid, placement, configs, check);
+   const heard = archetype.instances.length !== instances.length && holdSparseTraits(eid, instances);
+-  return (heard || !isArchetypeQuiet(archetype)) && !stampPlacement(ctx, entity, placement);
++  return (heard || !passesArchetypeQuietly(archetype)) && !stampPlacement(ctx, entity, placement);
+ }
+ 
+ /**
+@@ -480,7 +480,7 @@ function holdSparseTraits(eid: number, instances: TraitInstance[]): boolean {
+     const instance = instances[i];
+     if (instance.splits) continue;
+     holdEntityMembership(eid, instance);
+-    if (!isTraitQuiet(instance)) heard = true;
++    if (!instance.passesQuietly) heard = true;
+   }
+   return heard;
+ }
+diff --git a/packages/core/src/archetype/space.ts b/packages/core/src/archetype/space.ts
+index 5b7d5d0f..9e78b89f 100644
+--- a/packages/core/src/archetype/space.ts
++++ b/packages/core/src/archetype/space.ts
+@@ -16,6 +16,7 @@ export function createArchetype(id: number, words: number[], instances: TraitIns
+     edges: [],
+     instances,
+     quiet: false,
++    passesQuietly: false,
+     quietAt: -1,
+     readerSlots: undefined,
+     columns: createColumnSet(instances),
+diff --git a/packages/core/src/archetype/types.ts b/packages/core/src/archetype/types.ts
+index 2f82195b..1e13723a 100644
+--- a/packages/core/src/archetype/types.ts
++++ b/packages/core/src/archetype/types.ts
+@@ -28,6 +28,8 @@ export type Archetype = {
+    * to tell.
+    */
+   quiet: boolean;
++  /** The same for an entity that comes or goes with all of its traits. */
++  passesQuietly: boolean;
+   quietAt: number;
+   /** Each distinct tracking query by instance and slot, valid at the same listener revision. */
+   readerSlots: number[] | null | undefined;
+diff --git a/packages/core/src/entity/destroy-batch.ts b/packages/core/src/entity/destroy-batch.ts
+index b16e5407..5cc88d1b 100644
+--- a/packages/core/src/entity/destroy-batch.ts
++++ b/packages/core/src/entity/destroy-batch.ts
+@@ -1,4 +1,4 @@
+-import { isArchetypeQuiet } from '../archetype/graph';
++import { passesArchetypeQuietly } from '../archetype/graph';
+ import { releaseRows } from '../archetype/rows';
+ import type { Archetype } from '../archetype/types';
+ import { needsNotification } from '../command/settled';
+@@ -84,7 +84,7 @@ export function destroyArchetypeEntities(
+     const archetype = archetypes[n];
+     const entities = archetype.entities;
+     if (entities.length <= first) continue;
+-    if (!isArchetypeQuiet(archetype)) return false;
++    if (!passesArchetypeQuietly(archetype)) return false;
+     if (!targeted && !loud) continue;
+     for (let i = first; i < entities.length; i++) {
+       const eid = getEntityId(entities[i]);
+diff --git a/packages/core/src/entity/destroy.ts b/packages/core/src/entity/destroy.ts
+index f8ac3146..9adaf9a2 100644
+--- a/packages/core/src/entity/destroy.ts
++++ b/packages/core/src/entity/destroy.ts
+@@ -1,4 +1,4 @@
+-import { isArchetypeQuiet, trackingReaderSlots } from '../archetype/graph';
++import { passesArchetypeQuietly, trackingReaderSlots } from '../archetype/graph';
+ import { getArchetype, holdDyingRow, releaseDyingRow, releaseRow } from '../archetype/rows';
+ import type { Archetype } from '../archetype/types';
+ import { assertsEnabled } from '../build-flags';
+@@ -13,6 +13,7 @@ import { dropTargetQueries } from '../query/registry';
+ import { batchQueryUpdates } from '../query/updates';
+ import { AWAITING_BIT, queueOwnedTargets, releaseDependents } from '../relation/cascade';
+ import { removeDyingPairs } from '../relation/pairs';
++import { stampDyingSources } from '../relation/targets';
+ import { noop } from '../storage/accessors';
+ import { clearEntitySubscriptions } from '../trait/hooks';
+ import {
+@@ -91,7 +92,7 @@ function destroyQuietEntity(ctx: WorldContext, entity: Entity): boolean {
+   const words = getRemovalWords(ctx);
+   const kept = words.length !== 0;
+   if (kept && !holdsQuietMembership(ctx, words, pageId, slot)) return false;
+-  if (!isArchetypeQuiet(archetype) && !releaseTrackedRow(archetype, entity)) return false;
++  if (!passesArchetypeQuietly(archetype) && !releaseTrackedRow(archetype, entity)) return false;
+   for (let i = 0; i < instances.length; i++) instances[i].version++;
+   if (kept) dropQuietMembership(ctx, entity, pageId, slot);
+   releaseRow(ctx.archetypes, archetype, eid);
+@@ -158,6 +159,9 @@ function destroyCascade(ctx: WorldContext, root: Entity) {
+       // The row stays readable by exit hooks, but walks step around it.
+       holdDyingRow(ctx.archetypes, entity, archetype);
+       leaving = dying;
++      for (let i = 0; i < count; i++) {
++        if (dying[i].sourcesRead) stampDyingSources(dying[i], entity);
++      }
+       if (ctx.dyingNeedsBatch) {
+         if (ctx.dyingOwnsTargets) queueOwnedTargets(ctx, entity, dying, count);
+         removeMixedTraits(ctx, entity, dying, count);
+diff --git a/packages/core/src/entity/spawn-many.ts b/packages/core/src/entity/spawn-many.ts
+index 131c8648..678ffbbd 100644
+--- a/packages/core/src/entity/spawn-many.ts
++++ b/packages/core/src/entity/spawn-many.ts
+@@ -1,4 +1,4 @@
+-import { isArchetypeQuiet } from '../archetype/graph';
++import { passesArchetypeQuietly } from '../archetype/graph';
+ import { appendRows } from '../archetype/rows';
+ import { fillDefaultRows } from '../storage/table';
+ import type { ConfigurableTrait } from '../trait/types';
+@@ -48,7 +48,7 @@ function fillRows(ctx: WorldContext, count: number, traits: ConfigurableTrait[])
+     parts !== undefined ||
+     archetype.instances.length !== instances.length ||
+     instances.length !== traits.length ||
+-    !isArchetypeQuiet(archetype)
++    !passesArchetypeQuietly(archetype)
+   ) {
+     return false;
+   }
+diff --git a/packages/core/src/entity/spawn.ts b/packages/core/src/entity/spawn.ts
+index 9a9eb2ef..9b921d3c 100644
+--- a/packages/core/src/entity/spawn.ts
++++ b/packages/core/src/entity/spawn.ts
+@@ -102,7 +102,7 @@ export function publishPlaced(ctx: WorldContext, entity: Entity, single?: TraitI
+   const batch = ctx.writeBatch;
+   if (
+     ctx.notQueries.length ||
+-    (single ? !single.quiet : batch.traitCount || batch.updateCount || batch.hookCount)
++    (single ? !single.passesQuietly : batch.traitCount || batch.updateCount || batch.hookCount)
+   ) {
+     publishSpawn(ctx, entity, single);
+   }
+diff --git a/packages/core/src/entity/spawner.ts b/packages/core/src/entity/spawner.ts
+index b5272a43..1712b8ee 100644
+--- a/packages/core/src/entity/spawner.ts
++++ b/packages/core/src/entity/spawner.ts
+@@ -1,4 +1,4 @@
+-import { isArchetypeQuiet } from '../archetype/graph';
++import { passesArchetypeQuietly } from '../archetype/graph';
+ import { holdPlacedTrait, stampPlacement } from '../archetype/move';
+ import { placeRow } from '../archetype/rows';
+ import { failDefer, settleWorld } from '../command/buffer';
+@@ -117,7 +117,7 @@ export function compileSpawner(ctx: WorldContext, site: SpawnSite) {
+ 
+ /** Whether anyone is to be told of the plain traits of an entity whose row is written. */
+ function isHeard(ctx: WorldContext, entity: Entity, plan: SpawnPlan) {
+-  return !isArchetypeQuiet(plan.archetype) && !stampPlacement(ctx, entity, plan);
++  return !passesArchetypeQuietly(plan.archetype) && !stampPlacement(ctx, entity, plan);
+ }
+ 
+ /**
+diff --git a/packages/core/src/query/membership.ts b/packages/core/src/query/membership.ts
+index 7e9989ad..8b5ccc9c 100644
+--- a/packages/core/src/query/membership.ts
++++ b/packages/core/src/query/membership.ts
+@@ -10,6 +10,8 @@ export function detachWalkedSet(query: QueryInstance) {
+ 
+ /** Clear the live length first so an open iterator keeps its array and its replacement starts empty. */
+ export function clearQueryResults(query: QueryInstance) {
++  // The relation can give the list to another target once this one is gone.
++  query.sources = null;
+   query.exposed.clear();
+   if (query.readers !== 0) detachWalkedSet(query);
+   if (query.isTracking) query.entities.clear();
+diff --git a/packages/core/src/query/reconciliation.ts b/packages/core/src/query/reconciliation.ts
+index aec2408c..0c5aed4c 100644
+--- a/packages/core/src/query/reconciliation.ts
++++ b/packages/core/src/query/reconciliation.ts
+@@ -540,24 +540,32 @@ function reconcileAnchoredQueries(
+   const relations = instance.anchorRelations;
+   const eid = getEntityId(entity);
+   for (let r = 0; r < relations.length; r++) {
++    // The entity can have no pair now and come back to its place among the sources of a target.
++    if (relations[r] !== instance) ctx.sourceTurns++;
+     const targets = relations[r].relationTargets?.[eid >>> 10]?.[eid & 1023];
+     if (targets === undefined) continue;
+     if (typeof targets === 'number') {
+-      reconcileTargetQueries(ctx, entity, targets as Entity, dying, seen);
++      reconcileTargetQueries(ctx, entity, instance, relations[r], targets as Entity, !dying, seen);
+     } else {
+       for (let i = 0; i < targets.length; i++) {
+-        reconcileTargetQueries(ctx, entity, targets[i], dying, seen);
++        reconcileTargetQueries(ctx, entity, instance, relations[r], targets[i], !dying, seen);
+       }
+     }
+   }
+ }
+ 
+-/** Re-evaluate an entity against the anchored queries that name a target. */
++/**
++ * Re-evaluate an entity against the anchored queries that name a target it has a pair with, or has
++ * just lost one. A query anchored to that very pair lets the entity go with the pair, and while the
++ * pair is held it only has the rest of its terms to match.
++ */
+ function reconcileTargetQueries(
+   ctx: WorldContext,
+   entity: Entity,
++  changed: TraitInstance,
++  relation: TraitInstance,
+   target: Entity,
+-  dying: boolean,
++  held: boolean,
+   seen: number
+ ) {
+   const targetId = getEntityId(target);
+@@ -565,13 +573,22 @@ function reconcileTargetQueries(
+   if (queries === undefined) return;
+   for (let i = queries.length - 1; i >= 0; i--) {
+     const query = queries[i];
+-    if (!query.anchored) continue;
++    if (query.anchor === null) continue;
++    if (query.sources !== null) {
++      // The relation has counted a pair that came or went.
++      if (held && changed !== relation) query.sources.version++;
++      continue;
++    }
+     if (seen !== 0) {
+       if (query.seenAt === seen) continue;
+       query.seenAt = seen;
+     }
+-    if (dying) removeEntityFromQuery(query, entity);
+-    else reconcileStaticQuery(ctx, entity, query);
++    const anchored = query.anchorRelation === relation && query.anchor.target === target;
++    if (anchored && !held) removeEntityFromQuery(query, entity);
++    else if (!anchored || !query.anchorOnly || ctx.queryRoot !== undefined) {
++      reconcileStaticQuery(ctx, entity, query);
++    } else if (matchesQuery(ctx, query, entity)) addEntityToQuery(query, entity);
++    else removeEntityFromQuery(query, entity);
+   }
+ }
+ 
+@@ -588,11 +605,7 @@ export /* @inline */ function reconcileRelationQueries(
+   trackingOnly: boolean
+ ): void {
+   // Most relations have no such query, so the check stays with the caller and the work is a call.
+-  if (
+-    instance.relationQueries.length !== 0 ||
+-    instance.anchorRelations.length !== 0 ||
+-    instance.relationQueryIdentifiers !== undefined
+-  ) {
++  if (instance.relationQueries.length !== 0 || instance.relationQueryIdentifiers !== undefined) {
+     reconcilePairQueries(ctx, instance, entity, target, eventType, trackingOnly);
+   }
+ }
+@@ -606,11 +619,6 @@ export function reconcilePairQueries(
+   eventType: EventType,
+   trackingOnly: boolean
+ ): void {
+-  if (!trackingOnly && instance.anchorRelations.length !== 0) {
+-    // The entity no longer lists a target it lost, so the queries of that target are named here.
+-    if (eventType === 'remove') reconcileTargetQueries(ctx, entity, target, false, 0);
+-    reconcileAnchoredQueries(ctx, entity, instance, false, 0);
+-  }
+   const queries = instance.relationQueries;
+   for (let i = 0; i < queries.length; i++) {
+     const query = queries[i];
+@@ -904,16 +912,16 @@ export function reconcileRelationMove(
+   if (instance.subscribedQueryCount && ctx.queryRoot === undefined) {
+     return batchQueryUpdates(ctx, entity, reconcileRelationMove, instance, previous, target, kept);
+   }
+-  if (previous !== undefined)
++  const anchors = instance.anchorRelations.length !== 0;
++  if (previous !== undefined) {
++    // The entity no longer lists a target it lost, so the queries of that target are named here.
++    if (anchors) reconcileTargetQueries(ctx, entity, instance, instance, previous, false, 0);
+     reconcileRelationQueries(ctx, instance, entity, previous, 'remove', false);
+-  if (target === undefined) {
+-    if (!kept) reconcileTraitQueries(ctx, entity, instance, 'remove');
+-    return;
+-  }
+-  // The pair check below also updates anchored queries.
+-  if (!kept && (instance.queries.length || instance.trackingQueries.length)) {
+-    reconcileTraitQueries(ctx, entity, instance, 'add');
+   }
++  // The queries anchored to a target the entity still lists are matched once, with its new pairs.
++  if (!kept) reconcileTraitQueries(ctx, entity, instance, target === undefined ? 'remove' : 'add');
++  else if (anchors) reconcileAnchoredQueries(ctx, entity, instance, false, 0);
++  if (target === undefined) return;
+   reconcileRelationQueries(ctx, instance, entity, target, 'add', false);
+   if (kept && instance.trackingQueries.length !== 0) {
+     reconcileTrackingQueries(ctx, entity, instance, 'add');
+diff --git a/packages/core/src/query/registry.ts b/packages/core/src/query/registry.ts
+index 952118c6..d53c0cbb 100644
+--- a/packages/core/src/query/registry.ts
++++ b/packages/core/src/query/registry.ts
+@@ -10,7 +10,11 @@ import { lookupAllIdentifierScopes } from '../identifier/lookup';
+ import type { IdentifierPair } from '../identifier/types';
+ import { $internal } from '../internal';
+ import { isRelationPair } from '../relation/relation';
+-import { getRelationSources } from '../relation/targets';
++import {
++  getRelationSources,
++  isLiveRelationTarget,
++  openRelationSources,
++} from '../relation/targets';
+ import type { Relation, RelationPair } from '../relation/types';
+ import { watchWrites } from '../trait/membership';
+ import { getTraitInstance } from '../trait/registry';
+@@ -19,7 +23,7 @@ import type { WorldContext } from '../world/types';
+ import { dropQuerySubscriptions, subscribeTargetQuery } from './hooks';
+ import { recheckQuery } from './updates';
+ import { matchesQuery, matchesQueryWithFilters } from './matching';
+-import { addEntityToQuery, clearQueryResults } from './membership';
++import { addEntityToQuery, clearQueryResults, detachWalkedSet } from './membership';
+ 
+ import {
+   createQueryHash,
+@@ -82,7 +86,13 @@ export function registerQuery<T extends QueryParameter[]>(
+     reader: null,
+     notIndex: -1,
+     inlineNodes: null,
+-    anchored: false,
++    anchor: null,
++    anchorRelation: null,
++    anchorOnly: false,
++    sources: null,
++    sourcesAt: -1,
++    overread: 0,
++    turnsAt: -1,
+     listSlots: [],
+     cleanup: null,
+ 
+@@ -126,6 +136,12 @@ export function registerQuery<T extends QueryParameter[]>(
+     findQuerySource(ctx, query);
+     return query;
+   }
++  if (!followSources(ctx, query)) keepQuery(ctx, query);
++  return query;
++}
++
++/** Has a query keep its entities as they change. */
++function keepQuery(ctx: WorldContext, query: QueryInstance) {
+   try {
+     const targetCandidates = registerQueryDependencies(ctx, query);
+     seedQuery(ctx, query, targetCandidates);
+@@ -133,7 +149,68 @@ export function registerQuery<T extends QueryParameter[]>(
+     dropQuery(ctx, query);
+     throw error;
+   }
+-  return query;
++}
++
++/**
++ * A query that names one target and otherwise only tests traits is read from the sources the
++ * relation keeps for that target. Pairs and entities come and go without telling it. Only a living
++ * source that gains or loses a trait it reads is announced, which moves the version of the sources.
++ */
++function followSources(ctx: WorldContext, query: QueryInstance): boolean {
++  const { filters } = query;
++  if (query.isTracking || filters === null || query.identifierFilters !== undefined) return false;
++  if (filters.pairs.length !== 1 || filters.orGroups.length !== 0 || filters.requiredValues !== null)
++    return false;
++  const anchor = filters.pairs[0];
++  if (anchor.term !== 1 || !isLiveRelationTarget(ctx, anchor.target)) return false;
++  const all = query.traitInstances;
++  for (let i = 0; i < all.length; i++) {
++    const { kind } = all[i].context;
++    if (kind !== 'trait' && kind !== 'relation') return false;
++  }
++  const relation = getTraitInstance(ctx.traitInstances, anchor.relation[$internal].trait)!;
++  query.listSlots = new Array<number>(all.length + 1).fill(-1);
++  query.exposed = query.entities;
++  bindAnchor(query, anchor, relation);
++  query.sources = openRelationSources(ctx, relation, anchor.target);
++  relation.sourcesRead = true;
++  for (let i = 0; i < all.length; i++) {
++    if (all[i] !== relation) addAnchorRelation(all[i], relation);
++  }
++  indexTargetQuery(ctx, query, anchor.target);
++  return true;
++}
++
++function bindAnchor(query: QueryInstance, anchor: ResolvedRelationFilter, relation: TraitInstance) {
++  const { pairs, orGroups, requiredValues } = query.filters!;
++  query.anchor = anchor;
++  query.anchorRelation = relation;
++  query.anchorOnly = pairs.length === 1 && orGroups.length === 0 && requiredValues === null;
++}
++
++/** An entity that gains or loses the trait has the queries anchored to its targets told. */
++function addAnchorRelation(instance: TraitInstance, relation: TraitInstance) {
++  if (instance.anchorRelations.includes(relation)) return;
++  instance.anchorRelations.push(relation);
++  instance.quiet = false;
++  listeners.revision++;
++}
++
++/** The same for an anchored query that is told of every entity that comes or goes. */
++function keepAnchorRelation(instance: TraitInstance, relation: TraitInstance) {
++  addAnchorRelation(instance, relation);
++  if (instance.anchorsKept) return;
++  instance.anchorsKept = true;
++  instance.passesQuietly = false;
++  listeners.revision++;
++}
++
++/** A query is indexed by every target it names, so it can be dropped once that target is gone. */
++function indexTargetQuery(ctx: WorldContext, query: QueryInstance, target: Entity) {
++  const eid = getEntityId(target);
++  const page = (ctx.targetQueries[eid >>> 10] ??= []);
++  const targetQueries = (page[eid & 1023] ??= []);
++  if (!targetQueries.includes(query)) targetQueries.push(query);
+ }
+ 
+ /**
+@@ -169,6 +246,10 @@ export function watchQuery(ctx: WorldContext, query: QueryInstance) {
+     }
+     return;
+   }
++  if (query.sources !== null) {
++    keepSources(ctx, query);
++    return;
++  }
+   if (query.listed) return;
+   // Events move the version from here on. A reader of an older sequence learns of what changed
+   // since it was gathered.
+@@ -178,7 +259,7 @@ export function watchQuery(ctx: WorldContext, query: QueryInstance) {
+   for (let i = 0; i < all.length; i++) {
+     if (all.indexOf(all[i]) === i) {
+       joinList(all[i].queries, query, i);
+-      all[i].quiet = false;
++      all[i].quiet = all[i].passesQuietly = false;
+     }
+   }
+   // Spawn and destroy tell a query that an entity without traits satisfies.
+@@ -188,6 +269,26 @@ export function watchQuery(ctx: WorldContext, query: QueryInstance) {
+   }
+ }
+ 
++/**
++ * Has a query of a target's sources told of every change from here on. It starts from what it holds
++ * now, and its version moves only when that was out of date.
++ */
++function keepSources(ctx: WorldContext, query: QueryInstance) {
++  const { entities, version } = query;
++  const held = entities.toArray();
++  query.sources = null;
++  entities.clear();
++  if (query.readers !== 0) detachWalkedSet(query);
++  keepQuery(ctx, query);
++  query.version = sameEntities(held, entities) ? version : version + 1;
++}
++
++function sameEntities(held: number[], { dense, length }: SparseSet): boolean {
++  if (held.length !== length) return false;
++  for (let i = 0; i < length; i++) if (held[i] !== dense[i]) return false;
++  return true;
++}
++
+ /**
+  * A static query that filters by key leaves the trait's query list for a list under its key.
+  * Assigning or releasing a key then reconciles the queries for that key alone, however many
+@@ -235,7 +336,7 @@ function registerQueryDependencies(ctx: WorldContext, query: QueryInstance) {
+       : relationFilters.find((filter) => filter.term === 1 && typeof filter.target === 'number');
+   const anchorRelation =
+     anchor && getTraitInstance(ctx.traitInstances, anchor.relation[$internal].trait)!;
+-  query.anchored = anchorRelation !== undefined;
++  if (anchorRelation !== undefined) bindAnchor(query, anchor!, anchorRelation);
+   for (let i = 0; i < all.length; i++) {
+     const instance = all[i];
+     if (all.indexOf(instance) !== i) continue;
+@@ -243,13 +344,9 @@ function registerQueryDependencies(ctx: WorldContext, query: QueryInstance) {
+     if (keyFilters?.some((pair) => pair.identifier.id === instance.trait.id)) continue;
+     if (anchorRelation === undefined) {
+       joinList(getQueryList(query, instance), query, i);
+-      instance.quiet = false;
++      instance.quiet = instance.passesQuietly = false;
+       if (!query.isTracking) instance.keptQueryCount++;
+-    } else if (!instance.anchorRelations.includes(anchorRelation)) {
+-      instance.anchorRelations.push(anchorRelation);
+-      instance.quiet = false;
+-      listeners.revision++;
+-    }
++    } else keepAnchorRelation(instance, anchorRelation);
+   }
+   if (keyFilters !== undefined) for (const pair of keyFilters) joinKeyQueries(ctx, query, pair);
+ 
+@@ -308,11 +405,7 @@ function registerQueryDependencies(ctx: WorldContext, query: QueryInstance) {
+     const relationTrait = pair.relation[$internal].trait;
+     const relationTraitInstance = getTraitInstance(ctx.traitInstances, relationTrait);
+     if (relationTraitInstance && anchorRelation !== undefined) {
+-      if (!relationTraitInstance.anchorRelations.includes(anchorRelation)) {
+-        relationTraitInstance.anchorRelations.push(anchorRelation);
+-        relationTraitInstance.quiet = false;
+-        listeners.revision++;
+-      }
++      keepAnchorRelation(relationTraitInstance, anchorRelation);
+     } else if (
+       relationTraitInstance &&
+       getRelationSlot(query, relationTraitInstance) === all.length + k
+@@ -330,11 +423,7 @@ function registerQueryDependencies(ctx: WorldContext, query: QueryInstance) {
+     }
+ 
+     if (typeof pair.target === 'number') {
+-      // A query is indexed by every target it names, so it can be dropped once that target is gone.
+-      const eid = getEntityId(pair.target);
+-      const page = (ctx.targetQueries[eid >>> 10] ??= []);
+-      const targetQueries = (page[eid & 1023] ??= []);
+-      if (!targetQueries.includes(query)) targetQueries.push(query);
++      indexTargetQuery(ctx, query, pair.target);
+       // Only a required pair narrows the candidates.
+       const sources = getRelationSources(ctx, pair.relation, pair.target);
+       if (
+diff --git a/packages/core/src/query/sources.ts b/packages/core/src/query/sources.ts
+index 74248cb9..9578017e 100644
+--- a/packages/core/src/query/sources.ts
++++ b/packages/core/src/query/sources.ts
+@@ -3,6 +3,7 @@ import { appendArchetypeEntities } from '../archetype/rows';
+ import type { Archetype, MarkReaders, MarkTest } from '../archetype/types';
+ import { isEntityAlive } from '../entity/entity-index';
+ import type { Entity } from '../entity/types';
++import type { RelationSources } from '../relation/types';
+ import type { TraitInstance } from '../trait/types';
+ import type { EntitySource } from '../view/types';
+ import type { WorldContext } from '../world/types';
+@@ -13,7 +14,8 @@ import {
+   retireQueryLookups,
+   stampArchetypes,
+ } from './archetypes';
+-import { matchesQuery } from './matching';
++import { matchesQuery, matchesQueryWithFilters } from './matching';
++import { watchQuery } from './registry';
+ import type { QueryInstance } from './types';
+ 
+ /**
+@@ -145,13 +147,80 @@ export function requiresTrait(masks: number[], instance: TraitInstance): boolean
+  * carries it on from the last stamp of the source the query had before a trait changed storage.
+  */
+ export function stampMembership(query: QueryInstance): number {
+-  if (query.listed) return query.version;
++  if (query.listed) {
++    refreshSources(query);
++    return query.version;
++  }
+   let stamp = query.stampBase + stampArchetypes(query.nodes!);
+   const sparse = query.sparseTerms;
+   for (let i = 0; i < sparse.length; i++) stamp += sparse[i].membership;
+   return stamp;
+ }
+ 
++/**
++ * Brings the entities of a query that names a target up to date with the sources the relation keeps
++ * for it. An open iterator keeps the array it walks. The version only moves when an entity came or
++ * went, so the readers of a sequence made from it have nothing to do for any other change.
++ */
++export /* @inline */ function refreshSources(query: QueryInstance) {
++  const sources = query.sources;
++  if (sources !== null && query.sourcesAt !== sources.version) readSources(query, sources);
++}
++
++/** Exported so the inline check above can expand in other modules. */
++export function readSources(query: QueryInstance, sources: RelationSources) {
++  const changes = sources.version - query.sourcesAt;
++  fillFromSources(query, sources);
++  // Filling in reads every source, and being told of a change costs about as much as reading some
++  // of them. What was read beyond that adds up, and a query that is read after every few changes to
++  // a long list is told of them once it has spent what it takes to start.
++  query.overread = Math.max(0, query.overread + sources.length - changes * SOURCES_PER_CHANGE);
++  if (query.overread > sources.length * 8 + 1024 && query.sourcesAt !== -1) {
++    watchQuery(query.ctx, query);
++  }
++}
++
++/** How many sources can be read in the time it takes to tell a query of one change. */
++const SOURCES_PER_CHANGE = 32;
++
++/**
++ * Most sources are where they were when only a few came or went. One that was a match there still
++ * is, unless an entity has gained or lost a trait that queries like this one read.
++ */
++function fillFromSources(query: QueryInstance, sources: RelationSources) {
++  const { ctx, entities: set } = query;
++  const { leaving } = ctx.archetypes;
++  if (query.readers !== 0) {
++    set.detach();
++    query.readers = 0;
++  }
++  const { dense } = set;
++  const count = sources.length;
++  const known = query.turnsAt === ctx.sourceTurns && leaving === undefined ? set.length : 0;
++  let length = 0;
++  let changed = false;
++  while (dense.length < count) dense.push(0);
++  for (let i = 0; i < count; i++) {
++    const entity = sources[i];
++    const kept = dense[length] === entity;
++    if (kept && length < known) {
++      length++;
++      continue;
++    }
++    if (entity === leaving || !matchesQuery(ctx, query, entity)) continue;
++    if (!kept) {
++      dense[length] = entity;
++      changed = true;
++    }
++    length++;
++  }
++  if (changed || length !== set.length) query.version++;
++  set.length = length;
++  query.turnsAt = ctx.sourceTurns;
++  // An entity on its way out is still among the sources, which tell of it when it has left.
++  query.sourcesAt = leaving === undefined ? sources.version : -1;
++}
++
+ /**
+  * The query's entities as a list, gathered from its rows. Whoever asks owns the list, and the
+  * query keeps none. A caller may hand over a list of its own to be filled again. The list is made as long as it will be, so the writes never extend it. A
+@@ -230,7 +299,10 @@ export function countMarkedRows(query: QueryInstance): number {
+ 
+ /** The entities of a query as a sequence: its own list when it keeps one, or a new one. */
+ export function readQueryEntities(query: QueryInstance): EntitySource {
+-  if (query.listed) return query.exposed;
++  if (query.listed) {
++    refreshSources(query);
++    return query.exposed;
++  }
+   const dense = gatherQuery(query);
+   return { dense, length: dense.length };
+ }
+@@ -249,15 +321,18 @@ export function readQueryVersion(query: QueryInstance): number {
+       query.version++;
+     }
+   }
++  refreshSources(query);
+   return query.version;
+ }
+ 
+ /** Whether a living entity is in the query now. */
+ export function holdsEntity(ctx: WorldContext, query: QueryInstance, entity: Entity): boolean {
+-  if (query.listed) return query.entities.has(entity);
++  if (query.listed && query.sources === null) return query.entities.has(entity);
+   return (
+     entity !== ctx.archetypes.leaving &&
+     isEntityAlive(ctx.entityIndex, entity) &&
+-    matchesQuery(ctx, query, entity)
++    (query.sources === null
++      ? matchesQuery(ctx, query, entity)
++      : matchesQueryWithFilters(ctx, query, entity))
+   );
+ }
+diff --git a/packages/core/src/query/types.ts b/packages/core/src/query/types.ts
+index 0f0a5b52..0ec3c526 100644
+--- a/packages/core/src/query/types.ts
++++ b/packages/core/src/query/types.ts
+@@ -3,7 +3,7 @@ import type { DefinitionMeta } from '../meta';
+ import type { SparseSet } from '@koota/collections';
+ import type { Entity } from '../entity/types';
+ import type { Identifier, IdentifierKey, IdentifierPair } from '../identifier/types';
+-import type { Relation, RelationPair } from '../relation/types';
++import type { Relation, RelationPair, RelationSources } from '../relation/types';
+ import type { ReadonlyStore } from '../storage/types';
+ import type { Archetype, MarkReaders, MarkTest } from '../archetype/types';
+ import type {
+@@ -356,10 +356,26 @@ export type QueryInstance<T extends QueryParameter[] = QueryParameter[]> = {
+   /** Inline tree entries to prune when a concrete relation target destroys this query. */
+   inlineNodes: InlineQueryNode[] | null;
+   /**
+-   * Requires a pair with a concrete target, so it can only hold sources of that target. It joins
+-   * no trait list and is reconciled through the targets of the entity an event concerns.
++   * The required pair with a concrete target that bounds the query to the sources of that target.
++   * Such a query joins no trait list and is reconciled through the targets of the entity an event
++   * concerns.
+    */
+-  anchored: boolean;
++  anchor: ResolvedRelationFilter | null;
++  /** The relation of the anchor. */
++  anchorRelation: TraitInstance | null;
++  /**
++   * The relation's own list of the anchor's sources, for a query that is told of nothing. Its
++   * entities are filled in again when they are read and the list has a new version.
++   */
++  sources: RelationSources | null;
++  /** The version of the sources the entities were filled in at. */
++  sourcesAt: number;
++  /** The sources read again that being told of the changes would have spared. */
++  overread: number;
++  /** The world's sourceTurns the entities were filled in at. */
++  turnsAt: number;
++  /** The anchor is the only filter, so a source of its target is matched by the traits it holds. */
++  anchorOnly: boolean;
+   /** Position in each trait list the query joined, trait lists first, then one per relation filter. */
+   listSlots: number[];
+   cleanup: QueryUnsubscriber[] | null;
+diff --git a/packages/core/src/query/view.ts b/packages/core/src/query/view.ts
+index b4df8737..67540002 100644
+--- a/packages/core/src/query/view.ts
++++ b/packages/core/src/query/view.ts
+@@ -59,6 +59,7 @@ import {
+   holdsEntity,
+   readMarkedRows,
+   readQueryEntities,
++  refreshSources,
+   stampMembership,
+ } from './sources';
+ import { IsExcluded } from './terms';
+@@ -101,19 +102,34 @@ class View implements QueryView<any> {
+     this.pool = binding;
+     this.query = query;
+     this.lookupState = undefined;
+-    this.get = createLookup(this);
++    // Targets come and go and each has views of its own, whose get is rarely asked for, so it is
++    // compiled when it is first called.
++    this.get =
++      query.sources === null
++        ? createLookup(this)
++        : (entity) => (this.get = createLookup(this))(entity);
+   }
+ 
+   get length() {
+-    return this.source.length;
++    return this.getSource().length;
++  }
++
++  /** The list of a query that names a target is brought up to date when it is read. */
++  getSource(): EntitySource {
++    refreshSources(this.query);
++    return this.source;
+   }
+ 
+   getRevision(): number {
++    refreshSources(this.query);
+     return this.query.version;
+   }
+ 
+   has(entity: Entity) {
+-    return this.query.exposed.has(entity);
++    const { query } = this;
++    return query.sources === null
++      ? query.exposed.has(entity)
++      : holdsEntity(this.ctx, query, entity);
+   }
+ 
+   sort(compare: EntityComparator, deps: readonly Trait[] = []) {
+diff --git a/packages/core/src/relation/targets.ts b/packages/core/src/relation/targets.ts
+index 568adcff..c2af8c19 100644
+--- a/packages/core/src/relation/targets.ts
++++ b/packages/core/src/relation/targets.ts
+@@ -89,13 +89,24 @@ export /* @inline */ function openRelationSources(
+   let bucket = buckets[targetId];
+   if (bucket === undefined) {
+     // A bucket outlives its entity, so the id keeps the flag that sends destroy to its sources.
+-    bucket = buckets[targetId] = [];
++    bucket = buckets[targetId] = Object.assign([], { target, version: 0 });
+     flagTarget(ctx, targetId);
+   }
+   bucket.target = target;
+   return bucket;
+ }
+ 
++/**
++ * A dying entity is in no query from here on, while its targets still list it. Their lists are
++ * told, so a query that reads one of them only has to compare its version.
++ */
++export function stampDyingSources(traitData: TraitInstance, entity: Entity) {
++  const targets = getStoredRelationTargets(traitData, entity);
++  const buckets = traitData.relationSourcesByTarget!;
++  if (typeof targets === 'number') buckets[getEntityId(targets)].version++;
++  else for (let i = 0; i < targets.length; i++) buckets[getEntityId(targets[i])].version++;
++}
++
+ export /* @inline */ function addRelationSource(
+   traitData: TraitInstance,
+   bucket: RelationSources,
+@@ -103,6 +114,7 @@ export /* @inline */ function addRelationSource(
+   target: Entity
+ ) {
+   bucket.push(entity);
++  bucket.version++;
+   if (traitData.relationSlots !== undefined) {
+     recordRelationSlot(traitData, entity, target, bucket.length - 1);
+   }
+@@ -133,7 +145,7 @@ function indexRelationSources(traitData: TraitInstance): void {
+     const bucket = buckets[targetId];
+     if (bucket === undefined) continue;
+     for (let slot = 0; slot < bucket.length; slot++) {
+-      recordRelationSlot(traitData, bucket[slot], bucket.target!, slot);
++      recordRelationSlot(traitData, bucket[slot], bucket.target, slot);
+     }
+   }
+ }
+@@ -166,7 +178,7 @@ export function removeFromRelationSources(
+   targetIndex: number
+ ): void {
+   const bucket: RelationSources =
+-    traitData.relationSourcesByTarget?.[getEntityId(target)] ?? (EMPTY_ENTITY_ARRAY as Entity[]);
++    traitData.relationSourcesByTarget?.[getEntityId(target)] ?? (EMPTY_ENTITY_ARRAY as RelationSources);
+   const last = bucket.length - 1;
+   let slot: number;
+   // A dying target walks its sources from the end, so the last slot is checked first.
+@@ -187,6 +199,7 @@ export function removeFromRelationSources(
+     if (traitData.relationSlots !== undefined) recordRelationSlot(traitData, moved, target, slot);
+   }
+   bucket.pop();
++  bucket.version++;
+ }
+ 
+ /**
+diff --git a/packages/core/src/relation/types.ts b/packages/core/src/relation/types.ts
+index 8150ab0d..04efe791 100644
+--- a/packages/core/src/relation/types.ts
++++ b/packages/core/src/relation/types.ts
+@@ -156,5 +156,8 @@ export interface PairRecordAccessors {
+   clear(store: any, eid: number): void;
+ }
+ 
+-/** The sources of one target, tagged with the handle of that target. */
+-export type RelationSources = Entity[] & { target?: Entity };
++/**
++ * The sources of one target, tagged with the handle of that target. The version counts the sources
++ * that came and went, and those that gained or lost a trait a query of the target's sources reads.
++ */
++export type RelationSources = Entity[] & { target: Entity; version: number };
+diff --git a/packages/core/src/trait/hooks.ts b/packages/core/src/trait/hooks.ts
+index c71de2fe..57a642c8 100644
+--- a/packages/core/src/trait/hooks.ts
++++ b/packages/core/src/trait/hooks.ts
+@@ -321,7 +321,7 @@ function subscribeTrait(
+       entity === undefined
+         ? subscribeAll(instance[event], resolved)
+         : subscribeEntity(instance[event], ctx.entityIndex, entity, resolved);
+-    instance.quiet = false;
++    instance.quiet = instance.passesQuietly = false;
+     if (event === 'changeHook') watchWrites(ctx, instance);
+     if (event === 'changeHook' || !isRelationPair(input) || !input.targetQuery) {
+       return () => {
+diff --git a/packages/core/src/trait/membership.ts b/packages/core/src/trait/membership.ts
+index c0602ae0..02147eee 100644
+--- a/packages/core/src/trait/membership.ts
++++ b/packages/core/src/trait/membership.ts
+@@ -1,4 +1,3 @@
+-import { isTraitQuiet } from '../archetype/graph';
+ import { markRow, unmarkRow } from '../archetype/marks';
+ import { readArchetypeId } from '../archetype/row-pages';
+ import { getEntityId } from '../entity/handle';
+@@ -131,7 +130,7 @@ function collectRemovalWords(ctx: WorldContext): number[] {
+       const { context } = instance;
+       if (!instance.splits) {
+         kept = true;
+-        if (!isTraitQuiet(instance) || context.isQuiet?.(instance) === false) {
++        if (!instance.passesQuietly || context.isQuiet?.(instance) === false) {
+           loud |= instance.bitflag;
+         }
+         if (context.release !== undefined || context.remove !== noop || instance.sorted) {
+diff --git a/packages/core/src/trait/registry.ts b/packages/core/src/trait/registry.ts
+index d0012a22..14feec72 100644
+--- a/packages/core/src/trait/registry.ts
++++ b/packages/core/src/trait/registry.ts
+@@ -70,6 +70,7 @@ export function registerTrait(ctx: WorldContext, trait: Trait): TraitInstance {
+     generationId,
+     edge: generationId * 31 + (slot % 31),
+     quiet: true,
++    passesQuietly: true,
+     watched: false,
+     sorted: false,
+     splits: table !== undefined,
+@@ -98,6 +99,8 @@ export function registerTrait(ctx: WorldContext, trait: Trait): TraitInstance {
+     relationQueries: [],
+     relationQueryIdentifiers: undefined,
+     anchorRelations: [],
++    anchorsKept: false,
++    sourcesRead: false,
+     schema: trait.schema,
+     changeHook: createHook(),
+     addHook: createHook(),
+diff --git a/packages/core/src/trait/types.ts b/packages/core/src/trait/types.ts
+index 64faf9d3..aece2e14 100644
+--- a/packages/core/src/trait/types.ts
++++ b/packages/core/src/trait/types.ts
+@@ -293,6 +293,11 @@ export interface TraitInstance<T extends Trait = Trait, S extends Schema = Extra
+   edge: number;
+   /** Whether the trait has no subscriber, listed query, anchor relation, or tracking query. */
+   quiet: boolean;
++  /**
++   * Whether entities can come and go with the trait without telling anyone. A query of a target's
++   * sources learns of them from the relation, so the traits it reads keep this and are not quiet.
++   */
++  passesQuietly: boolean;
+   /** Whether a write has a reader: a Changed query, a value filter or a change subscriber. */
+   watched: boolean;
+   /** Whether a view sorts by the trait, so a destroyed holder has to advance its version. */
+@@ -352,6 +357,10 @@ export interface TraitInstance<T extends Trait = Trait, S extends Schema = Extra
+   relationQueryIdentifiers: Identifier[] | undefined;
+   /** Relations whose targets lead to the anchored queries that read this trait. */
+   anchorRelations: TraitInstance[];
++  /** Whether one of those queries is told of changes, which one that reads the sources is not. */
++  anchorsKept: boolean;
++  /** Whether a query reads the sources this relation keeps, so a dying source has to stamp them. */
++  sourcesRead: boolean;
+   schema: S;
+   changeHook: Hook;
+   addHook: Hook;
+diff --git a/packages/core/src/world/types.ts b/packages/core/src/world/types.ts
+index 5cd09a94..46be8910 100644
+--- a/packages/core/src/world/types.ts
++++ b/packages/core/src/world/types.ts
+@@ -87,6 +87,8 @@ export type WorldContext = {
+   /** Counts the moves of several traits and the destroys, so a query is told of each once. */
+   moveId: number;
+   destroyId: number;
++  /** Counts the traits living entities gained or lost that a query of a target's sources reads. */
++  sourceTurns: number;
+   /** The bits a move of several traits flipped, by mask generation. */
+   moveFlips: number[];
+   /** What the entity being destroyed held when its destroy began, by mask generation. */
+diff --git a/packages/core/src/world/world.ts b/packages/core/src/world/world.ts
+index f1bc9fba..6d2d40f1 100644
+--- a/packages/core/src/world/world.ts
++++ b/packages/core/src/world/world.ts
+@@ -127,6 +127,7 @@ function createWorldContext(allocator: PageAllocator): WorldContext {
+     tableHandles: [],
+     moveId: 0,
+     destroyId: 0,
++    sourceTurns: 0,
+     moveFlips: [],
+     dyingHeld: [],
+     dyingTraits: [],

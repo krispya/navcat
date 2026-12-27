@@ -1,0 +1,195 @@
+import type { World } from 'koota';
+import type { Box3 } from 'math/shapes';
+import { addTile, createNavMesh } from '../nav-mesh/nav-mesh';
+import { createTile, type TileData } from '../nav-mesh/tile';
+import { columnsOf, reserveColumns } from '../shared/tables';
+import { erodeWalkableArea } from './areas';
+import { buildChunks, forEachChunkInRect } from './chunky-tri-mesh';
+import { NULL_AREA, WALKABLE_AREA } from './common';
+import { buildCompactHeightfield } from './compact-heightfield';
+import { buildContours } from './contours';
+import { filterLedgeSpans, filterLowHangingWalkableObstacles, filterWalkableLowHeightSpans } from './filters';
+import { calculateGridSize, createHeightfield, sortSpans } from './heightfield';
+import { calculateMeshBounds, markWalkableTriangles } from './input-mesh';
+import { clearLogs } from './logs';
+import { buildPolyMesh } from './poly-mesh';
+import { buildPolyMeshDetail } from './poly-mesh-detail';
+import { rasterizeTriangles } from './rasterize-triangles';
+import { buildDistanceField, buildRegions } from './regions';
+import { polyMeshDetailToTileDetail, polyMeshToTilePolys } from './tile-polys';
+import { ChunkTriangle, InputTriangle, MeshPoly, PolyMesh } from './traits';
+
+/** Options for `generateSoloNavMesh` and `generateTiledNavMesh`. Distances are in world units, unless noted otherwise. */
+export type NavMeshOptions = {
+    /**
+     * The size of a voxel on the xz plane. Smaller is more precise and slower. A third to half of the agent radius is a good
+     * start.
+     */
+    cellSize: number;
+    /** The height of a voxel. */
+    cellHeight: number;
+    /** The radius of the agent: how far the nav mesh stays away from walls. */
+    walkableRadius: number;
+    /** How high a step the agent can climb. */
+    walkableClimb: number;
+    /** How much space the agent needs above the floor. */
+    walkableHeight: number;
+    /** The steepest slope the agent can walk on, in degrees. */
+    walkableSlopeAngle: number;
+    /** Regions with fewer voxels than this are left out, when they aren't connected to others. */
+    minRegionArea: number;
+    /** Regions with fewer voxels than this are merged with others where possible. */
+    mergeRegionArea: number;
+    /** How far simplified outlines can be from the original, in voxels. */
+    maxSimplificationError: number;
+    /** The longest edge along the outside of the nav mesh, in voxels. 0 for no limit. */
+    maxEdgeLength: number;
+    maxVerticesPerPoly: number;
+    /** The distance between height samples. 0 to only triangulate the polygons. */
+    detailSampleDistance: number;
+    /** How far the height of the surface can be from the voxels. */
+    detailSampleMaxError: number;
+};
+
+export type TiledNavMeshOptions = NavMeshOptions & {
+    /** The size of a tile along both axes, in voxels. */
+    tileSize: number;
+};
+
+/**
+ * Generates a nav mesh with a single tile. Fine for small scenes.
+ *
+ * `positions` has 3 numbers per vertex, and `indices` has 3 vertices per triangle. The nav mesh becomes the one of the world. What
+ * was left on the way stays in the traits of `generate/traits.ts`, until the next build in the same world uses that memory again.
+ */
+export function generateSoloNavMesh(
+    world: World,
+    positions: ArrayLike<number>,
+    indices: ArrayLike<number>,
+    options: NavMeshOptions,
+) {
+    clearLogs(world);
+    if (indices.length === 0) return createNavMesh(world, [0, 0, 0], 0, 0);
+    const bounds = calculateMeshBounds([0, 0, 0, 0, 0, 0], positions, indices);
+    const [width, height] = calculateGridSize(bounds, options.cellSize);
+    createHeightfield(world, width, height, bounds, options.cellSize, options.cellHeight);
+    const areas = markInputTriangles(world, positions, indices, indices.length / 3, options.walkableSlopeAngle);
+    rasterizeTriangles(world, positions, indices, areas, toVoxels(options).climb);
+
+    const tile = buildTile(world, 0, 0, 0, options);
+    const b = tile ? tile.bounds : bounds;
+    createNavMesh(world, [b[0], b[1], b[2]], b[3] - b[0], b[5] - b[2]);
+    if (tile) addTile(world, tile);
+}
+
+/** Generates a nav mesh with several tiles. This is the better choice for large scenes, and for scenes that change. */
+export function generateTiledNavMesh(
+    world: World,
+    positions: ArrayLike<number>,
+    indices: ArrayLike<number>,
+    options: TiledNavMeshOptions,
+) {
+    clearLogs(world);
+    const { tileSize, cellSize, cellHeight } = options;
+    const size = tileSize * cellSize;
+    if (indices.length === 0) return createNavMesh(world, [0, 0, 0], size, size);
+    const b = calculateMeshBounds([0, 0, 0, 0, 0, 0], positions, indices);
+    const [width, height] = calculateGridSize(b, cellSize);
+    createNavMesh(world, [b[0], b[1], b[2]], size, size);
+
+    buildChunks(world, positions, indices);
+    const { corners } = columnsOf(world, ChunkTriangle);
+    const areas = markInputTriangles(world, positions, corners, Math.floor(indices.length / 3), options.walkableSlopeAngle);
+
+    // Tiles need to know about walls next to them, with some space for the outlines to be simplified the same way.
+    const voxels = toVoxels(options);
+    const borderSize = voxels.radius + 3;
+    const border = borderSize * cellSize;
+    const cells = tileSize + borderSize * 2;
+    for (let x = 0; x < Math.ceil(width / tileSize); x++) {
+        for (let y = 0; y < Math.ceil(height / tileSize); y++) {
+            const bounds: Box3 = [
+                b[0] + x * size - border,
+                b[1],
+                b[2] + y * size - border,
+                b[0] + (x + 1) * size + border,
+                b[4],
+                b[2] + (y + 1) * size + border,
+            ];
+            createHeightfield(world, cells, cells, bounds, cellSize, cellHeight);
+            forEachChunkInRect(world, bounds[0], bounds[2], bounds[3], bounds[5], (first, end) => {
+                rasterizeTriangles(
+                    world,
+                    positions,
+                    corners.subarray(first * 3, end * 3),
+                    areas.subarray(first, end),
+                    voxels.climb,
+                );
+            });
+            const tile = buildTile(world, borderSize, x, y, options);
+            if (tile) addTile(world, tile);
+        }
+    }
+}
+
+/** Finds out which triangles can be walked on. Returns the areas of all of them. */
+function markInputTriangles(
+    world: World,
+    positions: ArrayLike<number>,
+    indices: ArrayLike<number>,
+    count: number,
+    walkableSlopeAngle: number,
+): Uint8Array {
+    const areas = reserveColumns(world, count, InputTriangle).area.subarray(0, count);
+    areas.fill(NULL_AREA);
+    markWalkableTriangles(positions, indices, areas, walkableSlopeAngle);
+    return areas;
+}
+
+function toVoxels({ walkableRadius, walkableClimb, walkableHeight, cellSize, cellHeight }: NavMeshOptions) {
+    return {
+        radius: Math.ceil(walkableRadius / cellSize),
+        climb: Math.ceil(walkableClimb / cellHeight),
+        height: Math.ceil(walkableHeight / cellHeight),
+    };
+}
+
+/** Turns the heightfield into a tile. Returns null when there is no space to walk. */
+function buildTile(world: World, borderSize: number, x: number, y: number, options: NavMeshOptions): TileData | null {
+    const { radius, climb, height } = toVoxels(options);
+    sortSpans(world);
+    filterLowHangingWalkableObstacles(world, climb);
+    filterLedgeSpans(world, height, climb);
+    filterWalkableLowHeightSpans(world, height);
+
+    buildCompactHeightfield(world, height, climb);
+    erodeWalkableArea(world, radius);
+    buildDistanceField(world);
+    buildRegions(world, borderSize, options.minRegionArea, options.mergeRegionArea);
+
+    buildContours(world, options.maxSimplificationError, options.maxEdgeLength);
+    buildPolyMesh(world, options.maxVerticesPerPoly);
+    const { polyCount, bounds } = world.get(PolyMesh)!;
+    if (polyCount === 0) return null;
+    const { area, flags } = columnsOf(world, MeshPoly);
+    for (let poly = 0; poly < polyCount; poly++) {
+        if (area[poly] === WALKABLE_AREA) area[poly] = NULL_AREA;
+        if (area[poly] === NULL_AREA) flags[poly] = 1;
+    }
+    buildPolyMeshDetail(world, options.detailSampleDistance, options.detailSampleMaxError);
+
+    const polys = polyMeshToTilePolys(world);
+    return createTile(world, {
+        x,
+        y,
+        layer: 0,
+        bounds,
+        polys,
+        detail: polyMeshDetailToTileDetail(world, polys),
+        cellSize: options.cellSize,
+        cellHeight: options.cellHeight,
+        walkableHeight: options.walkableHeight,
+        walkableRadius: options.walkableRadius,
+        walkableClimb: options.walkableClimb,
+    });
+}
