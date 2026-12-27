@@ -1,0 +1,24 @@
+[package]
+name = "navcat"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Rust port of navcat: navigation mesh generation and querying"
+license = "MIT"
+repository = "https://github.com/isaac-mason/navcat"
+publish = false
+
+[dependencies]
+
+[lints.clippy]
+# queries take a nav mesh, two positions with their polygons and a filter
+too_many_arguments = "allow"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+[[bench]]
+name = "compare"
+harness = false
