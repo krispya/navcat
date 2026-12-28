@@ -3,7 +3,7 @@ import type { int } from '../shared/integers';
 import { overTables } from '../shared/tables';
 import { DIR_X, DIR_Z, MULTIPLE_REGIONS } from './common';
 import { warn } from './logs';
-import { Cell, HeightPatch, HeightSeed, MeshPolyVertex, MeshVertex, OpenSpan, PatchCell } from './traits';
+import { Cells, HeightPatch, HeightSeeds, MeshPolyVertices, MeshVertices, OpenSpans, PatchCells } from './traits';
 
 export const UNSET_HEIGHT = 0xffff;
 
@@ -23,11 +23,11 @@ const NEARBY = [
     [-1, 0],
 ];
 
-/** How far the neighbours of a cell are in `PatchCell`. */
+/** How far the neighbours of a cell are in `PatchCells`. */
 const OFFSETS = [-1, 0, 1, 0];
 
 /** The traits that `heightPatch` needs, for loops that call it. */
-export const PATCH_TRAITS = [Cell, OpenSpan, MeshVertex, MeshPolyVertex, HeightPatch, PatchCell, HeightSeed] as const;
+export const PATCH_TRAITS = [Cells, OpenSpans, MeshVertices, MeshPolyVertices, HeightPatch, PatchCells, HeightSeeds] as const;
 
 /** The heights around one polygon. */
 export const heightPatch = overTables(
@@ -42,7 +42,7 @@ export const heightPatch = overTables(
         { cell: seedCells, span: seedSpans },
         world: World,
     ) => {
-        /** Gets the heights around the polygon that has `count` vertices from `start` on in `MeshPolyVertex`. */
+        /** Gets the heights around the polygon that has `count` vertices from `start` on in `MeshPolyVertices`. */
         function fillPatch(start: int, count: int, region: int, { gridWidth, gridHeight, borderSize }: PatchSource) {
             let minX = gridWidth;
             let maxX = 0;
@@ -84,7 +84,7 @@ export const heightPatch = overTables(
             }
         }
 
-        /** The index of a cell in `PatchCell`. */
+        /** The index of a cell in `PatchCells`. */
         function indexOf(x: int, z: int): number {
             return x + 1 + (z + 1) * (patch.width[0] + 2);
         }
@@ -98,7 +98,7 @@ export const heightPatch = overTables(
             const width = patch.width[0];
             const height = patch.height[0];
             const stride = width + 2;
-            // Where the row starts in `Cell` and in `PatchCell`. These, and where the cell is in both, count up with the
+            // Where the row starts in `Cells` and in `PatchCells`. These, and where the cell is in both, count up with the
             // loops: that is less to do per cell than to work them out from x and z.
             let rowStart = patch.x[0] + borderSize + (patch.z[0] + borderSize) * gridWidth;
             let rowIndex = indexOf(0, 0);

@@ -3,7 +3,7 @@ import type { Vec3 } from 'math';
 import { nodeLoops } from '../nav-mesh/nodes';
 import { loopsOf, navMeshOf } from '../nav-mesh/tables';
 import { nodesOf } from '../nav-mesh/tiles';
-import { Link, Links, NodeRef, RowsInUse, Search, TileSource, Visit } from '../nav-mesh/traits';
+import { Links, NodeLinks, NodeRef, RowsInUse, Search, TileSource, Visits } from '../nav-mesh/traits';
 import { overTables } from '../shared/tables';
 import { CLOSED, MAIN_SEARCH, searchLoops } from './search';
 
@@ -19,7 +19,7 @@ export type FloodFill = {
 
 /** Following all links, as a loop over the columns of a world. */
 export const floodLoops = overTables(
-    [NodeRef, Links, Link, Search, Visit, TileSource],
+    [NodeRef, NodeLinks, Links, Search, Visits, TileSource],
     ({ ref: refs }, { range: ranges }, { to: ends }, { count: counts }, { node: visited }, { data: sources }, world) => {
         const { hasNode } = nodeLoops(world);
         const { resetSearch, addVisit, wasVisited } = searchLoops(world);

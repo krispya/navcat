@@ -17,7 +17,7 @@ import {
     SearchState,
     Unreachable,
     Unused,
-    Visit,
+    Visits,
 } from '../nav-mesh/traits';
 import type { int } from '../shared/integers';
 import { isFiniteVec3, type RefList } from '../shared/lists';
@@ -54,7 +54,7 @@ export function releaseSlicedSearch(search: Entity) {
 
 /** The steps of a search that is spread out over time, as loops over the columns of a world. */
 export const slicedLoops = overTables(
-    [PathGoal, Search, Visit],
+    [PathGoal, Search, Visits],
     (
         { startRef: startRefs, endRef: endRefs, end: goals, filter: filters, isAnyAngle: anyAngles },
         { first: firsts, count: counts, openCount: openCounts, best: bests, iterations: iterationCounts },

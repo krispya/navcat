@@ -1,10 +1,10 @@
-import type { Columns, World } from 'koota';
+import type { World } from 'koota';
 import type { int } from '../shared/integers';
-import { columnsOf, overTables, reserveRows, rowsOf } from '../shared/tables';
+import { type ColumnsOf, overTables } from '../shared/tables';
 import { BORDER_REGION, NULL_AREA } from './common';
 import { ROWS_PER_CALL, spreadDistancesBackwards } from './compact-heightfield';
 import { logError, warn } from './logs';
-import { Cell, CompactHeightfield, DistanceLevel, OpenSpan, Region, RegionCount, SpanScratch } from './traits';
+import { Cells, CompactHeightfield, DistanceLevels, OpenSpans, RegionCounts, Regions, SpanScratch } from './traits';
 
 /** Region ids have 16 bits. */
 const MAX_REGIONS = 0x10000;
@@ -12,10 +12,10 @@ const MAX_REGIONS = 0x10000;
 /** Computes how far each span is from the border of its area, for `buildRegions`. */
 export function buildDistanceField(world: World) {
     const { width, height } = world.get(CompactHeightfield)!;
-    const { open: cells } = columnsOf(world, Cell);
+    const { open: cells } = world.get(Cells)!.columns;
     const { forwards, blur } = distanceLoops(world);
     // A missing neighbour is far away from everything.
-    columnsOf(world, SpanScratch).value[0] = 0xffff;
+    world.get(SpanScratch)!.columns.value[0] = 0xffff;
     // Several rows per call. A span at the start of a row has no span to its left, so it doesn't use what the row before
     // left in `previous`.
     for (let z = 0; z < height; z += ROWS_PER_CALL) {
@@ -29,7 +29,7 @@ export function buildDistanceField(world: World) {
     world.set(CompactHeightfield, { maxDistance: max });
 }
 
-const distanceLoops = overTables([OpenSpan, SpanScratch], ({ area: areas, neighbours, distance: target }, { value: source }) => {
+const distanceLoops = overTables([OpenSpans, SpanScratch], ({ area: areas, neighbours, distance: target }, { value: source }) => {
     /**
      * The first pass for the distances to the edge of an area, from the first span to the last.
      *
@@ -104,7 +104,7 @@ const DISTANCE_SHIFT = 16;
 
 /** Partitions the walkable space into regions with watershed partitioning. */
 export function buildRegions(world: World, borderSize: number, minRegionArea: number, mergeRegionArea: number) {
-    const { width, height, maxDistance, spanCount } = world.get(CompactHeightfield)!;
+    const { width, height, maxDistance } = world.get(CompactHeightfield)!;
 
     // Sort the spans without a region by level, which is half of their distance. The spans of a level are the ones from
     // `starts[level + 1]` to `starts[level]` at the start of `queue`, so that the highest level comes first.
@@ -112,14 +112,16 @@ export function buildRegions(world: World, borderSize: number, minRegionArea: nu
     // The first level includes the spans with the maximum distance.
     const lastLevel = Math.max(0, firstLevel);
     // There are few levels, so this makes space for more than needed.
-    reserveRows(world, Math.max(MIN_LEVELS, lastLevel + 2), DistanceLevel);
+    world.add(DistanceLevels);
+    const levels = world.get(DistanceLevels)!;
+    levels.resize(0);
+    levels.resize(Math.max(MIN_LEVELS, lastLevel + 2));
     const loops = watershedLoops(world);
-    const { open: cells } = columnsOf(world, Cell);
-    const { label: labels, queue } = columnsOf(world, SpanScratch);
-    const { start: starts, next } = columnsOf(world, DistanceLevel);
-    labels.fill(0, 0, spanCount);
+    const { open: cells } = world.get(Cells)!.columns;
+    const { label: labels, queue } = world.get(SpanScratch)!.columns;
+    const { start: starts, next } = levels.columns;
+    labels.fill(0, 0, world.get(OpenSpans)!.count);
     let nextRegion = paintBorders(world, borderSize, labels);
-    starts.fill(0, 0, lastLevel + 2);
     for (let z = 0; z < height; z += ROWS_PER_CALL) {
         loops.countLevels(cells[z * width], cells[Math.min(height, z + ROWS_PER_CALL) * width], lastLevel);
     }
@@ -130,7 +132,7 @@ export function buildRegions(world: World, borderSize: number, minRegionArea: nu
     }
 
     // The other two lists in `queue`: the spans that are being worked on, and the ones that didn't get a region before.
-    const capacity = rowsOf(world, SpanScratch);
+    const capacity = world.get(SpanScratch)!.count;
     let open = capacity;
     let leftover = capacity * 2;
     let leftoverLength = 0;
@@ -166,7 +168,7 @@ const NO_LIMIT = 0x7fffffff;
 const TOO_MANY_REGIONS = -1;
 
 const watershedLoops = overTables(
-    [OpenSpan, SpanScratch, DistanceLevel],
+    [OpenSpans, SpanScratch, DistanceLevels],
     (
         { area: areas, region: regions, distance: distances, neighbours },
         { label: labels, queue, changes, stack },
@@ -323,8 +325,8 @@ function overflow(world: World): Error {
 function paintBorders(world: World, borderSize: number, target: Int32Array | Uint16Array): number {
     if (borderSize === 0) return 1;
     const { width, height } = world.get(CompactHeightfield)!;
-    const { open: cells } = columnsOf(world, Cell);
-    const { area: areas } = columnsOf(world, OpenSpan);
+    const { open: cells } = world.get(Cells)!.columns;
+    const { area: areas } = world.get(OpenSpans)!.columns;
     const paint = (x0: number, x1: number, z0: number, z1: number, region: number) => {
         for (let z = z0; z < z1; z++) {
             for (let i = cells[x0 + z * width]; i < cells[x1 + z * width]; i++) {
@@ -341,24 +343,18 @@ function paintBorders(world: World, borderSize: number, target: Int32Array | Uin
     return 5;
 }
 
-type Regions = Columns<typeof Region>;
+type RegionColumns = ColumnsOf<typeof Regions>;
 
 /** Forgets the regions of the last build, and starts with `count` ones. */
-function resetRegions(world: World, count: number): Regions {
-    reserveRows(world, count, Region);
-    const regions = columnsOf(world, Region);
-    const { id, connections, floors } = regions;
-    for (let r = 0; r < count; r++) {
-        id[r] = r;
-        // Setting the length of a list to 0 is a call into V8, and it gives up the memory of the list as well. A new list is
-        // cheaper.
-        connections[r] = [];
-        floors[r] = [];
-    }
-    for (const column of [regions.spanCount, regions.area, regions.isVisited, regions.overlaps, regions.touchesBorder]) {
-        column.fill(0, 0, count);
-    }
-    return regions;
+function resetRegions(world: World, count: number): RegionColumns {
+    world.add(Regions, RegionCounts);
+    world.get(RegionCounts)!.resize(MAX_REGIONS);
+    const regions = world.get(Regions)!;
+    regions.resize(0);
+    regions.resize(count);
+    const { id } = regions.columns;
+    for (let r = 0; r < count; r++) id[r] = r;
+    return regions.columns;
 }
 
 function addFloor(floors: number[], region: number) {
@@ -367,18 +363,18 @@ function addFloor(floors: number[], region: number) {
     floors.push(region);
 }
 
-function isMergeable({ id, overlaps }: Regions, r: number): boolean {
+function isMergeable({ id, overlaps }: RegionColumns, r: number): boolean {
     return id[r] !== 0 && (id[r] & BORDER_REGION) === 0 && overlaps[r] === 0;
 }
 
-function canMergeWith({ id, area, connections, floors }: Regions, r: number, other: number): boolean {
+function canMergeWith({ id, area, connections, floors }: RegionColumns, r: number, other: number): boolean {
     if (area[r] !== area[other]) return false;
     let count = 0;
     for (const connection of connections[r]) if (connection === id[other]) count++;
     return count <= 1 && !floors[r].includes(id[other]);
 }
 
-function replaceNeighbour(regions: Regions, r: number, old: number, replacement: number) {
+function replaceNeighbour(regions: RegionColumns, r: number, old: number, replacement: number) {
     const connections = regions.connections[r];
     const floors = regions.floors[r];
     let hasChanged = false;
@@ -392,7 +388,7 @@ function replaceNeighbour(regions: Regions, r: number, old: number, replacement:
 }
 
 /** Gives a region the neighbours, floors and spans of another one. Returns false when they don't touch. */
-function mergeRegion({ id, spanCount, connections, floors }: Regions, r: number, other: number): boolean {
+function mergeRegion({ id, spanCount, connections, floors }: RegionColumns, r: number, other: number): boolean {
     const contour = connections[r];
     const otherContour = connections[other];
     const a = contour.indexOf(id[other]);
@@ -439,13 +435,12 @@ function mergeAndFilterRegions(world: World, minRegionArea: number, mergeRegionA
 }
 
 /** Finds the size, the neighbours and the floors of each region. */
-function findConnections(world: World, regions: Regions, count: number) {
+function findConnections(world: World, regions: RegionColumns, count: number) {
     const { width, height } = world.get(CompactHeightfield)!;
-    reserveRows(world, MAX_REGIONS, RegionCount);
     const { scanRegions, findStacks, walkContour, findFloors } = connectionLoops(world);
-    const { open: cells } = columnsOf(world, Cell);
-    const { area: areas } = columnsOf(world, OpenSpan);
-    const { spans: regionCounts, start: regionStarts } = columnsOf(world, RegionCount);
+    const { open: cells } = world.get(Cells)!.columns;
+    const { area: areas } = world.get(OpenSpans)!.columns;
+    const { spans: regionCounts, start: regionStarts } = world.get(RegionCounts)!.columns;
     regionCounts.fill(0, 0, count);
     regionStarts.fill(0, 0, count);
     // Spans without a region have no outline.
@@ -469,7 +464,7 @@ function findConnections(world: World, regions: Regions, count: number) {
 }
 
 const connectionLoops = overTables(
-    [Cell, OpenSpan, SpanScratch, RegionCount],
+    [Cells, OpenSpans, SpanScratch, RegionCounts],
     (
         { open: cells },
         { region: regions, neighbours },
@@ -479,7 +474,7 @@ const connectionLoops = overTables(
     ) => {
         /**
          * Counts the spans of each region, and finds a span and a direction where each region ends: 1 plus 4 times the span plus
-         * the direction, in `RegionCount.start`.
+         * the direction, in `RegionCounts.start`.
          */
         function scanRegions(start: int, end: int) {
             // Spans next to each other mostly have the same region. Adding 1 to its count in memory for each of them would make
@@ -527,7 +522,7 @@ const connectionLoops = overTables(
         }
 
         /**
-         * Counts the spans of each region and stores the last span of each in `RegionCount.start`. Appends the spans that have another
+         * Counts the spans of each region and stores the last span of each in `RegionCounts.start`. Appends the spans that have another
          * region next to them to the `count` ones at the start of `queue`. Returns the new count.
          */
         function findRegionEdges(start: int, end: int, count: int): number {
@@ -549,7 +544,7 @@ const connectionLoops = overTables(
             return count;
         }
 
-        /** Replaces the regions that aren't borders with the ones in `RegionCount.newId`. */
+        /** Replaces the regions that aren't borders with the ones in `RegionCounts.newId`. */
         function replaceRegions(start: int, end: int) {
             for (let i = start; i < end; i++) {
                 const region = regions[i];
@@ -631,7 +626,7 @@ const connectionLoops = overTables(
 );
 
 /** Removes groups of connected regions that are too small. */
-function removeSmallRegions({ id, spanCount, isVisited, connections }: Regions, count: number, minRegionArea: number) {
+function removeSmallRegions({ id, spanCount, isVisited, connections }: RegionColumns, count: number, minRegionArea: number) {
     const stack: number[] = [];
     const group: number[] = [];
     for (let start = 0; start < count; start++) {
@@ -663,7 +658,7 @@ function removeSmallRegions({ id, spanCount, isVisited, connections }: Regions, 
     }
 }
 
-function mergeSmallRegions(regions: Regions, count: number, mergeRegionArea: number) {
+function mergeSmallRegions(regions: RegionColumns, count: number, mergeRegionArea: number) {
     // `members` has the regions that were merged into a region, and `referrers` the ones that have it as a neighbour or floor.
     // A merge only has to update those.
     const { id, spanCount, connections, floors, members, referrers } = regions;
@@ -678,10 +673,7 @@ function mergeSmallRegions(regions: Regions, count: number, mergeRegionArea: num
         for (const other of connections[region]) addReferrer(other, region);
         for (const other of floors[region]) addReferrer(other, region);
     };
-    for (let r = 0; r < count; r++) {
-        members[r] = [r];
-        referrers[r] = [];
-    }
+    for (let r = 0; r < count; r++) members[r].push(r);
     for (let r = 0; r < count; r++) addReferrers(r);
 
     let hasMerged = true;
@@ -723,10 +715,10 @@ function mergeSmallRegions(regions: Regions, count: number, mergeRegionArea: num
 }
 
 /** Renumbers the regions without gaps, and gives the spans the new ids. */
-function compressRegionIds(world: World, { id }: Regions, count: number) {
+function compressRegionIds(world: World, { id }: RegionColumns, count: number) {
     const { width, height } = world.get(CompactHeightfield)!;
-    const { open: cells } = columnsOf(world, Cell);
-    const { spans: newIds, newId: regionIds } = columnsOf(world, RegionCount);
+    const { open: cells } = world.get(Cells)!.columns;
+    const { spans: newIds, newId: regionIds } = world.get(RegionCounts)!.columns;
     newIds.fill(0, 0, count);
     let last = 0;
     for (let r = 0; r < count; r++) {
@@ -751,12 +743,14 @@ const SEVERAL = 0xffff;
  * region has no other run below it.
  */
 function sweepRows(world: World, borderSize: number) {
-    const { width, height, spanCount } = world.get(CompactHeightfield)!;
-    reserveRows(world, MAX_REGIONS, RegionCount);
+    const { width, height } = world.get(CompactHeightfield)!;
+    world.add(RegionCounts);
+    world.get(RegionCounts)!.resize(MAX_REGIONS);
     const { sweepRow } = sweepLoops(world);
-    const { open: cells } = columnsOf(world, Cell);
-    const { region: regions } = columnsOf(world, OpenSpan);
-    regions.fill(0, 0, spanCount);
+    const { open: cells } = world.get(Cells)!.columns;
+    const spans = world.get(OpenSpans)!;
+    const { region: regions } = spans.columns;
+    regions.fill(0, 0, spans.count);
     let nextRegion = paintBorders(world, borderSize, regions);
 
     if (width > borderSize * 2) {
@@ -769,7 +763,7 @@ function sweepRows(world: World, borderSize: number) {
 }
 
 const sweepLoops = overTables(
-    [OpenSpan, SpanScratch, RegionCount],
+    [OpenSpans, SpanScratch, RegionCounts],
     ({ region: regions, area: areas, neighbours }, { queue, stack }, { spans: samplesBelow }) => {
         // For each run of a row the region above it, and how many of its spans touch that. The first run has number 1.
         const regionAbove = queue;
@@ -882,7 +876,7 @@ export function buildLayerRegions(world: World, borderSize: number, minRegionAre
     }
 
     // Remove small layers.
-    const { newId: isRemoved } = columnsOf(world, RegionCount);
+    const { newId: isRemoved } = world.get(RegionCounts)!.columns;
     isRemoved.fill(0, 0, nextLayer);
     for (let r = 0; r < count; r++) {
         if (spanCount[r] > 0 && spanCount[r] < minRegionArea && touchesBorder[r] === 0) isRemoved[id[r]] = 1;
@@ -892,15 +886,15 @@ export function buildLayerRegions(world: World, borderSize: number, minRegionAre
 }
 
 /** Finds the size, the neighbours and the floors of each region. */
-function findLayerConnections(world: World, regions: Regions, count: number) {
+function findLayerConnections(world: World, regions: RegionColumns, count: number) {
     const { width, height } = world.get(CompactHeightfield)!;
     const { findRegionEdges, findStacks } = connectionLoops(world);
-    const { open: cells } = columnsOf(world, Cell);
-    const { area: areas, region: ids, neighbours } = columnsOf(world, OpenSpan);
-    const { queue } = columnsOf(world, SpanScratch);
-    const { spans: regionCounts, start: regionStarts } = columnsOf(world, RegionCount);
+    const { open: cells } = world.get(Cells)!.columns;
+    const { area: areas, region: ids, neighbours } = world.get(OpenSpans)!.columns;
+    const { queue } = world.get(SpanScratch)!.columns;
+    const { spans: regionCounts, start: regionStarts } = world.get(RegionCounts)!.columns;
     const { connections, floors, touchesBorder } = regions;
-    const capacity = rowsOf(world, SpanScratch);
+    const capacity = world.get(SpanScratch)!.count;
     regionCounts.fill(0, 0, count);
     let edges = 0;
     let stacks = 0;

@@ -1,7 +1,6 @@
 import type { World } from 'koota';
 import { reserveSort, type Sort, sorter } from '../shared/sort';
-import { columnsOf } from '../shared/tables';
-import { BvItem } from './traits';
+import { BvItems } from './traits';
 
 /**
  * Integers per node in `TileData.bvTree`. Bounds are whole numbers of 15 bits, with two of them in every integer: the minimum x
@@ -27,14 +26,15 @@ export function pack(low: number, high: number): number {
 }
 
 /**
- * Builds a bounding volume tree over the boxes in the first rows of `BvItem`, in traversal order.
+ * Builds a bounding volume tree over the boxes in `BvItems`, in traversal order.
  *
  * Queries round their box to whole numbers, so rounding the bounds of the nodes doesn't change what overlaps.
  */
-export function buildBvTree(world: World, count: number): Int32Array {
+export function buildBvTree(world: World): Int32Array {
+    const { count, columns } = world.get(BvItems)!;
     if (count === 0) return new Int32Array(0);
     const nodes = new Int32Array((count * 2 - 1) * BV);
-    const { bounds, order } = columnsOf(world, BvItem);
+    const { bounds, order } = columns;
     for (let i = 0; i < count; i++) order[i] = i;
     reserveSort(world, count);
     if (count === 1) writeLeaf(nodes, 0, bounds, 0);

@@ -3,7 +3,7 @@ import type { int } from '../shared/integers';
 import { overTables } from '../shared/tables';
 import { logError, warn } from './logs';
 import { previous } from './planar';
-import { DetailDraft, DetailPoint, DraftEdge, DraftTriangle, OutlinePoint } from './traits';
+import { DetailDraft, DetailPoints, DraftEdges, DraftTriangles, OutlinePoints } from './traits';
 
 /** No triangle was found on this side of the edge yet. */
 const UNDEFINED = -1;
@@ -17,7 +17,7 @@ const NO_POINT = 0xff;
 export const EDGES_PER_POINT = 10;
 
 /** The traits that `delaunay` needs, for loops that call it. */
-export const DELAUNAY_TRAITS = [DetailPoint, OutlinePoint, DraftEdge, DraftTriangle, DetailDraft] as const;
+export const DELAUNAY_TRAITS = [DetailPoints, OutlinePoints, DraftEdges, DraftTriangles, DetailDraft] as const;
 
 /** Delaunay triangulation on the xz plane that keeps the edges of the outline. */
 export const delaunay = overTables(

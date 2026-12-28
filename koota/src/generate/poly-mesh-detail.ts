@@ -1,9 +1,8 @@
 import type { World } from 'koota';
 import { DETAIL_EDGE_BOUNDARY } from '../nav-mesh/tile';
 import { distanceToSegmentSqr } from '../shared/geometry';
-import { growingColumns } from '../shared/growing';
 import type { int } from '../shared/integers';
-import { columnsOf, overTables, reserveRows } from '../shared/tables';
+import { overTables, reserve } from '../shared/tables';
 import { DELAUNAY_TRAITS, delaunay, EDGES_PER_POINT } from './delaunay';
 import { heightPatch, PATCH_TRAITS, type PatchSource } from './height-patch';
 import { warn } from './logs';
@@ -12,23 +11,22 @@ import { countVertices } from './poly-mesh';
 import {
     CompactHeightfield,
     DetailDraft,
-    DetailMesh,
-    DetailPoint,
-    DetailTriangle,
-    DetailVertex,
-    DraftEdge,
-    DraftTriangle,
-    EdgeSample,
+    DetailMeshes,
+    DetailPoints,
+    DetailTriangles,
+    DetailVertices,
+    DraftEdges,
+    DraftTriangles,
+    EdgeSamples,
     HeightPatch,
-    HeightSample,
-    HeightSeed,
-    MeshPoly,
-    MeshPolyVertex,
-    MeshVertex,
-    OutlinePoint,
-    PatchCell,
+    HeightSamples,
+    HeightSeeds,
+    MeshPolys,
+    MeshPolyVertices,
+    MeshVertices,
+    OutlinePoints,
+    PatchCells,
     PolyMesh,
-    PolyMeshDetail,
 } from './traits';
 
 const MAX_VERTICES = 127;
@@ -55,7 +53,8 @@ type DetailSettings = PatchSource & {
  * of the samples. With a distance of 0 the polygons are only triangulated.
  */
 export function buildPolyMeshDetail(world: World, sampleDistance: number, sampleMaxError: number) {
-    const { polyCount, maxVerticesPerPoly, bounds, cellSize, cellHeight, borderSize, maxEdgeError } = world.get(PolyMesh)!;
+    const { maxVerticesPerPoly, bounds, cellSize, cellHeight, borderSize, maxEdgeError } = world.get(PolyMesh)!;
+    const { count: polyCount } = world.get(MeshPolys)!;
     const grid = world.get(CompactHeightfield)!;
     const settings: DetailSettings = {
         gridWidth: grid.width,
@@ -69,27 +68,22 @@ export function buildPolyMeshDetail(world: World, sampleDistance: number, sample
         searchRadius: Math.max(1, Math.ceil(maxEdgeError)),
     };
     reserveDraft(world, settings);
-    reserveRows(world, Math.max(1, polyCount), DetailMesh);
-    reserveRows(world, Math.max(1, polyCount * 6), DetailVertex);
-    reserveRows(world, Math.max(1, polyCount * 4), DetailTriangle);
-    if (polyCount === 0) {
-        world.upsert(PolyMeshDetail, { vertexCount: 0, triangleCount: 0 });
-        return;
-    }
+    world.add(DetailMeshes, DetailVertices, DetailTriangles);
+    const detailVertices = world.get(DetailVertices)!;
+    const detailTriangles = world.get(DetailTriangles)!;
+    detailVertices.resize(0);
+    detailTriangles.resize(0);
+    world.get(DetailMeshes)!.resize(polyCount);
 
     const { fillPatch } = heightPatch(world);
     const { buildDraft } = detailLoops(world);
-    const { region: regions } = columnsOf(world, MeshPoly);
-    const { vertex: polys } = columnsOf(world, MeshPolyVertex);
-    const { range } = columnsOf(world, DetailMesh);
-    const { position: points } = columnsOf(world, DetailPoint);
-    const { corners: source } = columnsOf(world, DraftTriangle);
-    const draft = columnsOf(world, DetailDraft);
+    const { region: regions } = world.get(MeshPolys)!.columns;
+    const { vertex: polys } = world.get(MeshPolyVertices)!.columns;
+    const { range } = world.get(DetailMeshes)!.columns;
+    const { position: points } = world.get(DetailPoints)!.columns;
+    const { corners: source } = world.get(DraftTriangles)!.columns;
+    const draft = world.get(DetailDraft)!.columns;
     const offsetY = bounds[1] + grid.cellHeight;
-    const detailVertices = growingColumns(world, DetailVertex);
-    const detailTriangles = growingColumns(world, DetailTriangle);
-    let vertexEnd = 0;
-    let triangleEnd = 0;
     for (let poly = 0; poly < polyCount; poly++) {
         const start = poly * maxVerticesPerPoly;
         const corners = countVertices(polys, start, maxVerticesPerPoly);
@@ -98,28 +92,32 @@ export function buildPolyMeshDetail(world: World, sampleDistance: number, sample
 
         const pointCount = draft.pointCount[0];
         const triangleCount = draft.triangleCount[0];
-        range[poly * 4] = vertexEnd;
+        const firstVertex = detailVertices.count;
+        const firstTriangle = detailTriangles.count;
+        range[poly * 4] = firstVertex;
         range[poly * 4 + 1] = pointCount;
-        range[poly * 4 + 2] = triangleEnd;
+        range[poly * 4 + 2] = firstTriangle;
         range[poly * 4 + 3] = triangleCount;
-        const { position: vertices } = detailVertices.reserve(vertexEnd + pointCount);
-        for (let p = 0; p < pointCount; p++, vertexEnd++) {
-            vertices[vertexEnd * 3] = points[p * 3] + bounds[0];
-            vertices[vertexEnd * 3 + 1] = points[p * 3 + 1] + offsetY;
-            vertices[vertexEnd * 3 + 2] = points[p * 3 + 2] + bounds[2];
+        detailVertices.resize(firstVertex + pointCount);
+        const { position: vertices } = detailVertices.columns;
+        for (let p = 0; p < pointCount; p++) {
+            const v = firstVertex + p;
+            vertices[v * 3] = points[p * 3] + bounds[0];
+            vertices[v * 3 + 1] = points[p * 3 + 1] + offsetY;
+            vertices[v * 3 + 2] = points[p * 3 + 2] + bounds[2];
         }
-        const { corners: triangles } = detailTriangles.reserve(triangleEnd + triangleCount);
-        for (let i = 0; i < triangleCount * 4; i++) triangles[triangleEnd * 4 + i] = source[i];
-        triangleEnd += triangleCount;
+        detailTriangles.resize(firstTriangle + triangleCount);
+        const { corners: triangles } = detailTriangles.columns;
+        for (let i = 0; i < triangleCount * 4; i++) triangles[firstTriangle * 4 + i] = source[i];
     }
-    world.upsert(PolyMeshDetail, { vertexCount: vertexEnd, triangleCount: triangleEnd });
 }
 
 /** Makes space for what it takes to build the mesh of one polygon, for the largest one. */
 function reserveDraft(world: World, { sampleDistance, cellSize }: DetailSettings) {
-    const { polyCount, maxVerticesPerPoly } = world.get(PolyMesh)!;
-    const { vertex: polys } = columnsOf(world, MeshPolyVertex);
-    const { position: vertices } = columnsOf(world, MeshVertex);
+    const { maxVerticesPerPoly } = world.get(PolyMesh)!;
+    const { count: polyCount } = world.get(MeshPolys)!;
+    const { vertex: polys } = world.get(MeshPolyVertices)!.columns;
+    const { position: vertices } = world.get(MeshVertices)!.columns;
     let cells = 0;
     let samples = 0;
     for (let poly = 0; poly < polyCount; poly++) {
@@ -142,19 +140,21 @@ function reserveDraft(world: World, { sampleDistance, cellSize }: DetailSettings
         const scale = cellSize / sampleDistance;
         samples = Math.max(samples, (Math.ceil((maxX - minX) * scale) + 2) * (Math.ceil((maxZ - minZ) * scale) + 2));
     }
-    reserveRows(world, 1, HeightPatch);
-    reserveRows(world, 1, DetailDraft);
-    reserveRows(world, Math.max(1024, cells), PatchCell);
-    reserveRows(world, Math.max(1024, cells), HeightSeed);
-    reserveRows(world, Math.max(1024, samples), HeightSample);
-    reserveRows(world, MAX_POINTS, DetailPoint);
-    reserveRows(world, MAX_POINTS, OutlinePoint);
-    reserveRows(world, MAX_EDGES, DraftEdge);
-    reserveRows(world, MAX_EDGES * 2, DraftTriangle);
-    reserveRows(world, MAX_VERTICES_PER_EDGE + 1, EdgeSample);
+    world.add(HeightPatch, PatchCells, HeightSeeds, HeightSamples, EdgeSamples);
+    world.add(DetailDraft, DetailPoints, OutlinePoints, DraftEdges, DraftTriangles);
+    reserve(world.get(PatchCells)!, Math.max(1024, cells));
+    reserve(world.get(HeightSeeds)!, Math.max(1024, cells));
+    reserve(world.get(HeightSamples)!, Math.max(1024, samples));
+    world.get(HeightPatch)!.resize(1);
+    world.get(DetailDraft)!.resize(1);
+    world.get(DetailPoints)!.resize(MAX_POINTS);
+    world.get(OutlinePoints)!.resize(MAX_POINTS);
+    world.get(DraftEdges)!.resize(MAX_EDGES);
+    world.get(DraftTriangles)!.resize(MAX_EDGES * 2);
+    world.get(EdgeSamples)!.resize(MAX_VERTICES_PER_EDGE + 1);
 }
 
-const DETAIL_TRAITS = [...PATCH_TRAITS, ...DELAUNAY_TRAITS, HeightSample, EdgeSample] as const;
+const DETAIL_TRAITS = [...PATCH_TRAITS, ...DELAUNAY_TRAITS, HeightSamples, EdgeSamples] as const;
 
 const detailLoops = overTables(
     DETAIL_TRAITS,

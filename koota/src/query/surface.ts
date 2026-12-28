@@ -2,7 +2,7 @@ import type { World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import { NO_REF, nodeLoops } from '../nav-mesh/nodes';
 import { loopsOf, navMeshOf } from '../nav-mesh/tables';
-import { Link, Links, NodeRef, Point, Polygon, Search, Visit, VisitSlot } from '../nav-mesh/traits';
+import { Links, NodeLinks, NodeRef, Points, Polygon, Search, VisitSlots, Visits } from '../nav-mesh/traits';
 import { closestT, distanceToSegmentSqr, lerpPoints } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { createRefList, isFiniteVec3, type RefList } from '../shared/lists';
@@ -26,7 +26,7 @@ export function createSurfaceMove(): SurfaceMove {
 
 /** Moving along the surface, as loops over the columns of a world. */
 export const surfaceLoops = overTables(
-    [Polygon, Links, Point, Link, Visit, VisitSlot, Search, NodeRef],
+    [Polygon, NodeLinks, Points, Links, Visits, VisitSlots, Search, NodeRef],
     (
         { corners: polys },
         { range: ranges },

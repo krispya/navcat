@@ -71,8 +71,8 @@ export {
     Detail,
     Failed,
     InProgress,
-    Link,
     Links,
+    NodeLinks,
     NodeRef,
     OffMeshConnection,
     Polygon,
@@ -80,7 +80,7 @@ export {
     SearchState,
     TileBounds,
     TileGrid,
-    TilePoly,
+    TileNodes,
     TilePosition,
     TileSource,
     Unreachable,
@@ -127,4 +127,3 @@ export {
 } from './query/straight-path';
 export { createSurfaceMove, moveAlongSurface, type SurfaceMove } from './query/surface';
 export { createRefList, type RefList, refsToArray, setRefs } from './shared/lists';
-export { columnsOf, rowsOf } from './shared/tables';

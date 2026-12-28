@@ -10,7 +10,6 @@ import { takeSlicedSearch } from '../query/sliced-search';
 import { POINT_END } from '../query/straight-path';
 import { createSurfaceMove } from '../query/surface';
 import { createRefList } from '../shared/lists';
-import { reserveRows } from '../shared/tables';
 import { reserveAvoidance } from './avoidance';
 import { assignSlots, findNeighbours } from './bodies';
 import { resetPath } from './corridor';
@@ -28,19 +27,19 @@ import {
 import {
     Agent,
     AgentOrder,
-    Body,
+    Bodies,
     Corners,
     Corridor,
     Crossing,
     Crowd,
     CrowdScratch,
     Following,
-    GridBody,
+    GridBodies,
     Idle,
     Locomotion,
     Motion,
     Navigation,
-    NearbyBody,
+    NearbyBodies,
     OffNavMesh,
     PathFilter,
     Requested,
@@ -73,8 +72,7 @@ export const crowdActions = createActions((world) => ({
                 walls: createWallSegments(),
             }),
         );
-        // Every table needs a row to have columns.
-        for (const trait of [Body, GridBody, NearbyBody]) reserveRows(world, 1, trait);
+        world.add(Bodies, GridBodies, NearbyBodies);
         reserveAvoidance(world);
         releasePathSearches(world);
     },

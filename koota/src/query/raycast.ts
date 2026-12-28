@@ -2,7 +2,7 @@ import type { World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import { isPartial, nodeLoops } from '../nav-mesh/nodes';
 import { loopsOf, navMeshOf } from '../nav-mesh/tables';
-import { Link, Links, NodeRef, Point, Polygon } from '../nav-mesh/traits';
+import { Links, NodeLinks, NodeRef, Points, Polygon } from '../nav-mesh/traits';
 import type { int } from '../shared/integers';
 import { createRefList, isFiniteVec3, pushRef, type RefList } from '../shared/lists';
 import { overTables } from '../shared/tables';
@@ -43,7 +43,7 @@ function miss(out: RaycastResult): boolean {
 
 /** Moving in a straight line, as loops over the columns of a world. Nodes are indices, unless they are called `ref`. */
 export const rayLoops = overTables(
-    [NodeRef, Polygon, Links, Point, Link],
+    [NodeRef, Polygon, NodeLinks, Points, Links],
     (
         { ref: refs },
         { corners },

@@ -5,31 +5,32 @@ import { createRaycastResult } from '../query/raycast';
 import { reserveSearches } from '../query/search';
 import { createStraightPath } from '../query/straight-path';
 import { createRefList } from '../shared/lists';
+import { reserveEntities } from '../shared/tables';
 import { hasNode, NO_REF } from './nodes';
-import { navMeshOf, openTables, reserveRows } from './tables';
+import { navMeshOf, openTables } from './tables';
 import type { TileData } from './tile';
 import { deleteTile, insertTile } from './tiles';
 import {
     Area,
     Attachment,
-    BvNode,
+    BvNodes,
     Detail,
     emptyGrid,
-    Face,
+    Faces,
     Failed,
-    FoundTile,
+    FoundTiles,
     InProgress,
-    Link,
     Links,
-    Neighbour,
+    Neighbours,
+    NodeLinks,
     NodeRef,
     noRows,
-    Opening,
-    OpenVisit,
-    OutlineEdge,
+    Openings,
+    OpenVisits,
+    OutlineEdges,
     PartOf,
     PathGoal,
-    Point,
+    Points,
     Polygon,
     QueryScratch,
     RowsInUse,
@@ -40,12 +41,12 @@ import {
     TileBounds,
     TileGrid,
     TileHistory,
-    TilePoly,
+    TileNodes,
     TilePosition,
     TileRows,
     TileSource,
-    Visit,
-    VisitSlot,
+    VisitSlots,
+    Visits,
 } from './traits';
 
 /**
@@ -77,26 +78,12 @@ function addTables(world: World) {
         }),
     );
 
-    // Every table needs a row to have columns.
-    for (const trait of [
-        Link,
-        Point,
-        Face,
-        OutlineEdge,
-        Neighbour,
-        BvNode,
-        TilePoly,
-        FoundTile,
-        Opening,
-        Visit,
-        OpenVisit,
-        VisitSlot,
-    ]) {
-        reserveRows(world, 1, trait);
-    }
-    reserveRows(world, 1, TilePosition, TileBounds, TileRows, TileSource);
-    reserveRows(world, 1, Search, PathGoal);
-    reserveRows(world, 1, NodeRef, Area, Links, Polygon, Detail);
+    world.add(Links, Points, Faces, OutlineEdges, Neighbours, BvNodes, TileNodes);
+    world.add(FoundTiles, Openings, Visits, OpenVisits, VisitSlots);
+    // Traits only have columns when an entity has them.
+    reserveEntities(world, 1, TilePosition, TileBounds, TileRows, TileSource);
+    reserveEntities(world, 1, Search, PathGoal);
+    reserveEntities(world, 1, NodeRef, Area, NodeLinks, Polygon, Detail);
     reserveSearches(openTables(world, makeLoops), 1, 4);
 }
 

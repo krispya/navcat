@@ -23,7 +23,7 @@ import { buildPolyMeshDetail } from '../src/generate/poly-mesh-detail';
 import { rasterizeTriangles } from '../src/generate/rasterize-triangles';
 import { buildDistanceField, buildLayerRegions, buildRegions, buildRegionsMonotone } from '../src/generate/regions';
 import { polyMeshDetailToTileDetail, polyMeshToTilePolys } from '../src/generate/tile-polys';
-import { PolyMesh, PolyMeshDetail } from '../src/generate/traits';
+import { DetailVertices, PolyMesh } from '../src/generate/traits';
 import { addTile, createNavMesh } from '../src/nav-mesh/nav-mesh';
 import { navMeshOf } from '../src/nav-mesh/tables';
 import { createTile } from '../src/nav-mesh/tile';
@@ -148,7 +148,7 @@ const benchSteps = (scene: string, { positions, indices }: Scene) => {
                     walkableClimb: o.walkableClimb,
                 }),
             );
-            check = world.get(RowsInUse)!.nodes * 1e6 + world.get(PolyMeshDetail)!.vertexCount;
+            check = world.get(RowsInUse)!.nodes * 1e6 + world.get(DetailVertices)!.count;
         });
     }
     for (const [step, times] of steps) print(name + step, median(times), check);

@@ -105,8 +105,8 @@ importers:
   koota:
     dependencies:
       koota:
-        specifier: file:vendor/koota-canary-d3ab2df.tgz
-        version: file:koota/vendor/koota-canary-d3ab2df.tgz(vite@8.4.6)
+        specifier: file:vendor/koota-canary-1f86959.tgz
+        version: file:koota/vendor/koota-canary-1f86959.tgz(vite@8.4.6)
       math:
         specifier: ^0.2.0
         version: 0.2.0
@@ -4363,9 +4363,9 @@ packages:
     hasBin: true
     dev: true
 
-  file:koota/vendor/koota-canary-d3ab2df.tgz(vite@8.4.6):
-    resolution: {integrity: sha512-oICU3k+KsT9JSTl7mGnTbxaaqfvGEXqXvsnIQkQqJHYYC48azwieojiRVIFfQ8p9gK2BtKOXseRNW3UQ11rWZg==, tarball: file:koota/vendor/koota-canary-d3ab2df.tgz}
-    id: file:koota/vendor/koota-canary-d3ab2df.tgz
+  file:koota/vendor/koota-canary-1f86959.tgz(vite@8.4.6):
+    resolution: {integrity: sha512-103MKZ8owOTB11VTcqEe4TuzsGQSUOstJoVQdO3C1r8tT618YP8FvFZhUpxmVU6uHcjTs83ityYEqKnBmHpd1Q==, tarball: file:koota/vendor/koota-canary-1f86959.tgz}
+    id: file:koota/vendor/koota-canary-1f86959.tgz
     name: koota
     version: 0.7.0
     peerDependencies:

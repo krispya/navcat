@@ -1,29 +1,29 @@
 import type { World } from 'koota';
 import type { int } from '../shared/integers';
-import { columnsOf, overTables, reserveRows } from '../shared/tables';
+import { overTables } from '../shared/tables';
 import { MULTIPLE_REGIONS, NO_VERTEX } from './common';
 import { BORDER_VERTEX, VERTEX } from './contours';
 import { warn } from './logs';
 import { previous } from './planar';
 import { polyMerger, reservePolys } from './poly-merger';
 import {
-    Contour,
     ContourSet,
-    ContourVertex,
-    MergePolyVertex,
-    MeshPoly,
-    MeshPolyVertex,
-    MeshVertex,
+    Contours,
+    ContourVertices,
+    MergePolyVertices,
+    MeshPolys,
+    MeshPolyVertices,
+    MeshVertices,
+    PolygonTriangles,
     PolyMesh,
-    Triangle,
-    VertexBucket,
+    VertexBuckets,
 } from './traits';
 import { reserveCorners, triangulator } from './triangulator';
 
 /** Vertices this close along y are the same. */
 const Y_TOLERANCE = 2;
 
-/** The number of vertices of the polygon at `start` in `MeshPolyVertex`, before the unused slots. */
+/** The number of vertices of the polygon at `start` in `MeshPolyVertices`, before the unused slots. */
 export function countVertices(polys: Int32Array, start: number, maxVerticesPerPoly: number): number {
     let count = maxVerticesPerPoly;
     while (count > 0 && polys[start + count - 1] === NO_VERTEX) count--;
@@ -33,73 +33,64 @@ export function countVertices(polys: Int32Array, start: number, maxVerticesPerPo
 /** Triangulates the contours, and merges the triangles into convex polygons. */
 export function buildPolyMesh(world: World, maxVerticesPerPoly: number) {
     if (maxVerticesPerPoly < 3) throw new Error('polygons need at least 3 vertices');
-    const { contourCount, bounds, width, height, cellSize, cellHeight, borderSize, maxError } = world.get(ContourSet)!;
+    const { bounds, width, height, cellSize, cellHeight, borderSize, maxError } = world.get(ContourSet)!;
+    const { count: contourCount, columns: contours } = world.get(Contours)!;
+    const { start: starts, count: counts, region, area } = contours;
     let largest = 0;
     let capacity = 0;
-    if (contourCount > 0) {
-        const { count: counts } = columnsOf(world, Contour);
-        for (let contour = 0; contour < contourCount; contour++) {
-            largest = Math.max(largest, counts[contour]);
-            capacity += counts[contour];
-        }
+    for (let contour = 0; contour < contourCount; contour++) {
+        largest = Math.max(largest, counts[contour]);
+        capacity += counts[contour];
     }
     const bucketCount = 1 << Math.max(4, 32 - Math.clz32(capacity));
-    reserveRows(world, Math.max(1, capacity), MeshVertex);
-    reserveRows(world, bucketCount, VertexBucket);
-    reserveRows(world, Math.max(1, capacity), MeshPoly);
-    reserveRows(world, Math.max(1, capacity * maxVerticesPerPoly), MeshPolyVertex);
+    world.add(MeshVertices, VertexBuckets, MeshPolys, MeshPolyVertices);
+    const vertices = world.get(MeshVertices)!;
+    const buckets = world.get(VertexBuckets)!;
+    const polys = world.get(MeshPolys)!;
+    const polyVertices = world.get(MeshPolyVertices)!;
+    // They start without what the last build left behind, and with space for the most that there can be.
+    for (const table of [vertices, buckets, polys]) table.resize(0);
+    vertices.resize(capacity);
+    buckets.resize(bucketCount);
+    polys.resize(capacity);
+    polyVertices.resize(capacity * maxVerticesPerPoly);
     reserveCorners(world, largest);
     reservePolys(world, largest, maxVerticesPerPoly);
-    const { isOnBorder, next: chain } = columnsOf(world, MeshVertex);
-    isOnBorder.fill(0, 0, capacity);
-    chain.fill(0, 0, capacity);
-    columnsOf(world, VertexBucket).first.fill(0, 0, bucketCount);
 
+    // Everything has its rows by now, so the loops for them are looked up once, and not for every contour.
+    const { triangulate } = triangulator(world);
+    const { mergePolys } = polyMerger(world);
+    const { addCorners, setTriangles, copyMerged } = cornerLoops(world);
     let vertexCount = 0;
     let polyCount = 0;
-    // A tile can be empty, and then some tables have no rows and no columns yet.
-    if (contourCount > 0) {
-        // Everything has its rows by now, so the columns and the loops for them are looked up once, and not for every contour.
-        const { start: starts, count: counts, region, area } = columnsOf(world, Contour);
-        const { triangulate } = triangulator(world);
-        const { mergePolys } = polyMerger(world);
-        const { addCorners, setTriangles, copyMerged } = cornerLoops(world);
-        const polys = columnsOf(world, MeshPoly);
+    for (let contour = 0; contour < contourCount; contour++) {
+        const count = counts[contour];
+        if (count < 3) continue;
+        // The vertices of the corners are kept after the polygons for now, where the merged ones overwrite them.
+        const at = polyCount * maxVerticesPerPoly;
+        vertexCount = addCorners(starts[contour] * VERTEX, count, at, bucketCount - 1, vertexCount);
+        const triangleCount = triangulate(count);
+        if (triangleCount < count - 2) warn(world, `buildPolyMesh: contour ${contour} overlaps itself`);
 
-        for (let contour = 0; contour < contourCount; contour++) {
-            const count = counts[contour];
-            if (count < 3) continue;
-            // The vertices of the corners are kept after the polygons for now, where the merged ones overwrite them.
-            const at = polyCount * maxVerticesPerPoly;
-            vertexCount = addCorners(starts[contour] * VERTEX, count, at, bucketCount - 1, vertexCount);
-            const triangleCount = triangulate(count);
-            if (triangleCount < count - 2) warn(world, `buildPolyMesh: contour ${contour} overlaps itself`);
-
-            setTriangles(triangleCount, maxVerticesPerPoly, at);
-            const merged = mergePolys(triangleCount, maxVerticesPerPoly);
-            // There are fewer polygons than corners, so there is space for these.
-            copyMerged(merged * maxVerticesPerPoly, at);
-            polys.region.fill(region[contour], polyCount, polyCount + merged);
-            polys.area.fill(area[contour], polyCount, polyCount + merged);
-            polyCount += merged;
-        }
+        setTriangles(triangleCount, maxVerticesPerPoly, at);
+        const merged = mergePolys(triangleCount, maxVerticesPerPoly);
+        // There are fewer polygons than corners, so there is space for these.
+        copyMerged(merged * maxVerticesPerPoly, at);
+        polys.columns.region.fill(region[contour], polyCount, polyCount + merged);
+        polys.columns.area.fill(area[contour], polyCount, polyCount + merged);
+        polyCount += merged;
     }
+    vertices.resize(vertexCount);
+    polys.resize(polyCount);
+    polyVertices.resize(polyCount * maxVerticesPerPoly);
 
     // Remove the vertices between regions on the border of the tile.
-    for (let vertex = 0; vertex < vertexCount; ) {
-        if (isOnBorder[vertex] === 0 || !canRemoveVertex(world, polyCount, maxVerticesPerPoly, vertex)) {
-            vertex++;
-            continue;
-        }
-        polyCount = removeVertex(world, vertexCount, polyCount, maxVerticesPerPoly, vertex);
-        isOnBorder.copyWithin(vertex, vertex + 1, vertexCount);
-        vertexCount--;
+    for (let vertex = 0; vertex < vertices.count; ) {
+        if (vertices.columns.isOnBorder[vertex] === 0 || !canRemoveVertex(world, maxVerticesPerPoly, vertex)) vertex++;
+        else removeVertex(world, maxVerticesPerPoly, vertex);
     }
 
-    columnsOf(world, MeshPoly).flags.fill(0, 0, polyCount);
     world.upsert(PolyMesh, {
-        vertexCount,
-        polyCount,
         maxVerticesPerPoly,
         bounds: [...bounds],
         width,
@@ -111,7 +102,7 @@ export function buildPolyMesh(world: World, maxVerticesPerPoly: number) {
     });
 }
 
-const vertexLoops = overTables([MeshVertex, VertexBucket], ({ position, next: chain }, { first }) => {
+const vertexLoops = overTables([MeshVertices, VertexBuckets], ({ position, next: chain }, { first }) => {
     /** Returns the first vertex that was added near a position, or adds it as vertex `count`. */
     function getOrAddVertex(bucketMask: int, count: int, x: int, y: int, z: int): number {
         const hash = Math.imul(x, 0x8da6b343) ^ Math.imul(z, 0xd8163841);
@@ -139,15 +130,15 @@ const vertexLoops = overTables([MeshVertex, VertexBucket], ({ position, next: ch
  * loops of the triangulation, the merging and the vertices directly: V8 can write those into these then.
  */
 const cornerLoops = overTables(
-    [ContourVertex, MeshVertex, MeshPolyVertex, Triangle, MergePolyVertex],
+    [ContourVertices, MeshVertices, MeshPolyVertices, PolygonTriangles, MergePolyVertices],
     ({ point }, { isOnBorder }, { vertex: corners }, { corners: triangles }, { vertex: mergedCorners }, world) => {
         const { addCorner } = triangulator(world);
         const { setTriangle } = polyMerger(world);
         const { getOrAddVertex } = vertexLoops(world);
 
         /**
-         * Gives the triangulation the `count` corners of the contour that starts at `start` in `ContourVertex.point`, and
-         * finds or adds their vertices, which go to `MeshPolyVertex` from `at` on. Returns the new number of vertices.
+         * Gives the triangulation the `count` corners of the contour that starts at `start` in `ContourVertices.point`, and
+         * finds or adds their vertices, which go to `MeshPolyVertices` from `at` on. Returns the new number of vertices.
          */
         function addCorners(start: int, count: int, at: int, bucketMask: int, vertexCount: int): number {
             for (let corner = 0; corner < count; corner++) {
@@ -182,14 +173,19 @@ const cornerLoops = overTables(
     },
 );
 
-/** Adds the first `count` polygons that were merged after the `polyCount` ones of the mesh. */
-function addMerged(world: World, polyCount: number, count: number, maxVertices: number) {
-    reserveRows(world, polyCount + count, MeshPoly);
-    reserveRows(world, (polyCount + count) * maxVertices, MeshPolyVertex);
-    const { vertex: merged } = columnsOf(world, MergePolyVertex);
-    const { vertex: polys } = columnsOf(world, MeshPolyVertex);
-    const start = polyCount * maxVertices;
-    for (let i = 0; i < count * maxVertices; i++) polys[start + i] = merged[i];
+/** Adds the first `count` polygons that were merged to the mesh. */
+function addMerged(world: World, count: number, maxVertices: number, regions: readonly number[], areas: readonly number[]) {
+    const polys = world.get(MeshPolys)!;
+    const polyVertices = world.get(MeshPolyVertices)!;
+    const poly = polys.count;
+    const start = polyVertices.count;
+    polys.resize(poly + count);
+    polys.columns.region.set(regions, poly);
+    polys.columns.area.set(areas, poly);
+    polyVertices.resize(start + count * maxVertices);
+    const { vertex: merged } = world.get(MergePolyVertices)!.columns;
+    const { vertex } = polyVertices.columns;
+    for (let i = 0; i < count * maxVertices; i++) vertex[start + i] = merged[i];
 }
 
 function usesVertex(polys: Int32Array, poly: number, maxVertices: number, vertex: number): boolean {
@@ -204,8 +200,9 @@ function forEachEdge(polys: Int32Array, poly: number, maxVertices: number, f: (a
     for (let i = 0; i < count; i++) f(polys[start + previous(i, count)], polys[start + i]);
 }
 
-function canRemoveVertex(world: World, polyCount: number, maxVertices: number, vertex: number): boolean {
-    const { vertex: polys } = columnsOf(world, MeshPolyVertex);
+function canRemoveVertex(world: World, maxVertices: number, vertex: number): boolean {
+    const { count: polyCount } = world.get(MeshPolys)!;
+    const { vertex: polys } = world.get(MeshPolyVertices)!.columns;
     let remainingEdges = 0;
     /** the vertices connected to this one, and how many polygons share the edge */
     const shared = new Map<number, number>();
@@ -228,11 +225,13 @@ function canRemoveVertex(world: World, polyCount: number, maxVertices: number, v
     return remainingEdges > 2 && open <= 2;
 }
 
-/** Removes a vertex and the polygons that use it, and fills the hole. Returns the new number of polygons. */
-function removeVertex(world: World, vertexCount: number, polyCount: number, maxVertices: number, vertex: number): number {
-    const { region: regions, area: areas } = columnsOf(world, MeshPoly);
-    const { vertex: polys } = columnsOf(world, MeshPolyVertex);
-    const { position } = columnsOf(world, MeshVertex);
+/** Removes a vertex and the polygons that use it, and fills the hole. */
+function removeVertex(world: World, maxVertices: number, vertex: number) {
+    const vertices = world.get(MeshVertices)!;
+    const { position, isOnBorder } = vertices.columns;
+    const { region: regions, area: areas } = world.get(MeshPolys)!.columns;
+    const { vertex: polys } = world.get(MeshPolyVertices)!.columns;
+    let polyCount = world.get(MeshPolys)!.count;
     const edges: { a: number; b: number; region: number; area: number }[] = [];
     for (let poly = 0; poly < polyCount; ) {
         if (!usesVertex(polys, poly, maxVertices, vertex)) {
@@ -250,14 +249,18 @@ function removeVertex(world: World, vertexCount: number, polyCount: number, maxV
         regions[poly] = regions[polyCount];
         areas[poly] = areas[polyCount];
     }
+    world.get(MeshPolys)!.resize(polyCount);
+    world.get(MeshPolyVertices)!.resize(polyCount * maxVertices);
 
-    position.copyWithin(vertex * 3, vertex * 3 + 3, vertexCount * 3);
+    position.copyWithin(vertex * 3, vertex * 3 + 3, vertices.count * 3);
+    isOnBorder.copyWithin(vertex, vertex + 1, vertices.count);
+    vertices.resize(vertices.count - 1);
     for (let i = 0; i < polyCount * maxVertices; i++) if (polys[i] > vertex) polys[i]--;
     for (const edge of edges) {
         if (edge.a > vertex) edge.a--;
         if (edge.b > vertex) edge.b--;
     }
-    if (edges.length === 0) return polyCount;
+    if (edges.length === 0) return;
 
     // Join the edges into the outline of the hole.
     const hole = [{ vertex: edges[0].a, region: edges[0].region, area: edges[0].area }];
@@ -284,7 +287,7 @@ function removeVertex(world: World, vertexCount: number, polyCount: number, maxV
     const triangleCount = triangulate(hole.length);
     if (triangleCount < hole.length - 2) warn(world, 'removeVertex: the hole overlaps itself');
 
-    const { corners: triangles } = columnsOf(world, Triangle);
+    const { corners: triangles } = world.get(PolygonTriangles)!.columns;
     const { setTriangle, mergePolys } = polyMerger(world);
     const newRegions: number[] = [];
     const newAreas: number[] = [];
@@ -303,9 +306,5 @@ function removeVertex(world: World, vertexCount: number, polyCount: number, maxV
             list.pop();
         }
     });
-    addMerged(world, polyCount, merged, maxVertices);
-    const added = columnsOf(world, MeshPoly);
-    added.region.set(newRegions, polyCount);
-    added.area.set(newAreas, polyCount);
-    return polyCount + merged;
+    addMerged(world, merged, maxVertices, newRegions, newAreas);
 }

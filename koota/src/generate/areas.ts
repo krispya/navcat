@@ -5,12 +5,12 @@ import type { Vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
 import { pointInPoly } from '../shared/geometry';
 import type { int } from '../shared/integers';
-import { columnsOf, overTables } from '../shared/tables';
+import { overTables } from '../shared/tables';
 import { NULL_AREA } from './common';
 import { ROWS_PER_CALL, spreadDistancesBackwards } from './compact-heightfield';
-import { Cell, CompactHeightfield, OpenSpan, SpanScratch } from './traits';
+import { Cells, CompactHeightfield, OpenSpans, SpanScratch } from './traits';
 
-const erodeLoops = overTables([OpenSpan, SpanScratch], ({ area: areas, neighbours }, { value: distances }) => {
+const erodeLoops = overTables([OpenSpans, SpanScratch], ({ area: areas, neighbours }, { value: distances }) => {
     /**
      * The first pass for the distances to a span that isn't walkable or to an edge, from the first span to the last.
      *
@@ -71,10 +71,10 @@ const erodeLoops = overTables([OpenSpan, SpanScratch], ({ area: areas, neighbour
 /** The first pass for how far each span is from a span that isn't walkable or from an edge, in `SpanScratch.value`. */
 function findDistancesToBoundaryForwards(world: World) {
     const { width, height } = world.get(CompactHeightfield)!;
-    const { open: cells } = columnsOf(world, Cell);
+    const { open: cells } = world.get(Cells)!.columns;
     const { forwards } = erodeLoops(world);
     // A missing neighbour is far away from everything.
-    columnsOf(world, SpanScratch).value[0] = 0xffff;
+    world.get(SpanScratch)!.columns.value[0] = 0xffff;
     // Several rows per call. A span at the start of a row has no span to its left, so it doesn't use what the row before
     // left in `previous`.
     for (let z = 0; z < height; z += ROWS_PER_CALL) {
@@ -86,7 +86,7 @@ function findDistancesToBoundaryForwards(world: World) {
 export function erodeWalkableArea(world: World, walkableRadiusVoxels: number) {
     findDistancesToBoundaryForwards(world);
     const { width, height } = world.get(CompactHeightfield)!;
-    const { open: cells } = columnsOf(world, Cell);
+    const { open: cells } = world.get(Cells)!.columns;
     const { backwardsAndErode } = erodeLoops(world);
     for (let z = height; z > 0; z -= ROWS_PER_CALL) {
         backwardsAndErode(cells[Math.max(0, z - ROWS_PER_CALL) * width], cells[z * width], walkableRadiusVoxels * 2);
@@ -107,10 +107,10 @@ export function erodeAndMarkWalkableAreas(
     const sorted = [...thresholds].sort((a, b) => a.walkableRadiusVoxels - b.walkableRadiusVoxels);
     findDistancesToBoundaryForwards(world);
     spreadDistancesBackwards(world);
-    const { spanCount } = world.get(CompactHeightfield)!;
-    const { area: areas } = columnsOf(world, OpenSpan);
-    const { value: distances } = columnsOf(world, SpanScratch);
-    for (let i = 1; i < spanCount; i++) {
+    const spans = world.get(OpenSpans)!;
+    const { area: areas } = spans.columns;
+    const { value: distances } = world.get(SpanScratch)!.columns;
+    for (let i = 1; i < spans.count; i++) {
         if (distances[i] < baseWalkableRadiusVoxels * 2) {
             areas[i] = NULL_AREA;
         } else {
@@ -126,8 +126,8 @@ export function erodeAndMarkWalkableAreas(
  */
 function markArea(world: World, bounds: Box3, area: number, contains: (x: number, z: number) => boolean) {
     const { width, height, bounds: gridBounds, cellSize, cellHeight } = world.get(CompactHeightfield)!;
-    const { open: cells } = columnsOf(world, Cell);
-    const { y, area: areas } = columnsOf(world, OpenSpan);
+    const { open: cells } = world.get(Cells)!.columns;
+    const { y, area: areas } = world.get(OpenSpans)!.columns;
     const [originX, originY, originZ] = gridBounds;
     const x0 = Math.max(0, Math.floor((bounds[0] - originX) / cellSize));
     const z0 = Math.max(0, Math.floor((bounds[2] - originZ) / cellSize));
@@ -206,11 +206,11 @@ const nearby = new Uint8Array(9);
 
 /** Replaces the area of each walkable span with the median of the 3 by 3 cells around it, to remove noise. */
 export function medianFilterWalkableArea(world: World) {
-    const { spanCount } = world.get(CompactHeightfield)!;
-    const { area: areas, neighbours } = columnsOf(world, OpenSpan);
-    const { value: source } = columnsOf(world, SpanScratch);
-    for (let i = 0; i < spanCount; i++) source[i] = areas[i];
-    for (let i = 1; i < spanCount; i++) {
+    const spans = world.get(OpenSpans)!;
+    const { area: areas, neighbours } = spans.columns;
+    const { value: source } = world.get(SpanScratch)!.columns;
+    for (let i = 0; i < spans.count; i++) source[i] = areas[i];
+    for (let i = 1; i < spans.count; i++) {
         const area = source[i];
         if (area === NULL_AREA) continue;
         nearby.fill(area);

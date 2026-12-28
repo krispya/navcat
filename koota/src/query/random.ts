@@ -3,18 +3,18 @@ import { type Vec3, vec3 } from 'math';
 import { nodeLoops } from '../nav-mesh/nodes';
 import { loopsOf, navMeshOf } from '../nav-mesh/tables';
 import {
-    Link,
     Links,
+    NodeLinks,
     NodeRef,
-    Point,
+    Points,
     Polygon,
     RowsInUse,
     Search,
     TILE_IN_USE,
-    TilePoly,
+    TileNodes,
     TileRows,
-    Visit,
-    VisitSlot,
+    VisitSlots,
+    Visits,
 } from '../nav-mesh/traits';
 import { area2, distanceToSegmentSqr } from '../shared/geometry';
 import type { int } from '../shared/integers';
@@ -33,7 +33,7 @@ export type Random = () => number;
 
 /** Picking random points, as loops over the columns of a world. */
 export const randomLoops = overTables(
-    [Polygon, Links, Link, Visit, VisitSlot, Search, Point, NodeRef, TileRows, TilePoly],
+    [Polygon, NodeLinks, Links, Visits, VisitSlots, Search, Points, NodeRef, TileRows, TileNodes],
     (
         { corners, surface: surfaces },
         { range: ranges },

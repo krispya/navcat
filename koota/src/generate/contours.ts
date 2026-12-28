@@ -1,19 +1,18 @@
 import type { World } from 'koota';
-import { growingColumns } from '../shared/growing';
 import { type int, maxInt } from '../shared/integers';
-import { columnsOf, overTables, reserveColumns } from '../shared/tables';
+import { overTables, reserve } from '../shared/tables';
 import { BORDER_REGION } from './common';
 import { logError, warn } from './logs';
 import { crosses, isInCorner, next, previous } from './planar';
 import {
-    Cell,
+    Cells,
     CompactHeightfield,
-    Contour,
     ContourSet,
-    ContourVertex,
-    OpenSpan,
-    OutlineVertex,
-    RawVertex,
+    Contours,
+    ContourVertices,
+    OpenSpans,
+    OutlineVertices,
+    RawVertices,
     SpanScratch,
 } from './traits';
 
@@ -46,18 +45,19 @@ export function buildContours(
     tessellation: ContourTessellation = { wallEdges: true, areaEdges: false },
 ) {
     const { width, height, borderSize, bounds: b, cellSize, cellHeight } = world.get(CompactHeightfield)!;
-    const { open: cells } = columnsOf(world, Cell);
-    const spans = columnsOf(world, OpenSpan);
+    const { open: cells } = world.get(Cells)!.columns;
+    const spans = world.get(OpenSpans)!.columns;
     const { markEdges, findEdge, walkContour } = contourLoops(world);
     for (let z = 0; z < height; z++) markEdges(cells[z * width], cells[(z + 1) * width]);
 
-    const rawVertices = growingColumns(world, RawVertex);
-    const outlineVertices = growingColumns(world, OutlineVertex);
-    const contourVertices = growingColumns(world, ContourVertex);
-    const contourRows = growingColumns(world, Contour);
+    world.add(RawVertices, OutlineVertices, ContourVertices, Contours);
+    const rawVertices = world.get(RawVertices)!;
+    const outlineVertices = world.get(OutlineVertices)!;
+    const contourVertices = world.get(ContourVertices)!;
+    const contours = world.get(Contours)!;
+    contourVertices.resize(0);
+    contours.resize(0);
     const { wallEdges, areaEdges } = tessellation;
-    let contourCount = 0;
-    let vertexEnd = 0;
     let rawEnd = 0;
     for (let z = 0; z < height; z++) {
         const rowEnd = cells[(z + 1) * width];
@@ -65,13 +65,15 @@ export function buildContours(
         let i = findEdge(cells[z * width], rowEnd);
         for (let x = 0; i < rowEnd; i = findEdge(i + 1, rowEnd)) {
             while (cells[x + z * width + 1] <= i) x++;
-            // The loops get the whole column and where the contour starts in it: a view of its part would be a new object
-            // for every contour.
-            const raw = rawVertices.reserve(rawEnd + MAX_STEPS).point;
+            // Space for the longest contour, which the table keeps: new rows are filled with the defaults first. The loops get
+            // the whole column and where the contour starts in it, because a view of its part would be a new object every time.
+            reserve(rawVertices, rawEnd + MAX_STEPS);
+            const raw = rawVertices.columns.point;
             const rawStart = rawEnd * VERTEX;
             const rawCount = walkContour(x, z, i, raw, rawStart);
             // An outline has every vertex at most once, and the first one again at its end.
-            const { index: outline, pending } = outlineVertices.reserve(rawCount + 2);
+            reserve(outlineVertices, rawCount + 2);
+            const { index: outline, pending } = outlineVertices.columns;
             let count = simplifyContour(
                 raw,
                 rawStart,
@@ -85,26 +87,27 @@ export function buildContours(
             );
             count = removeDuplicates(raw, rawStart, outline, count);
             if (count < 3) continue;
-            const vertices = contourVertices.reserve(vertexEnd + count).point;
-            copyVertices(raw, rawStart, rawCount, outline, count, vertices, vertexEnd * VERTEX, borderSize);
+            const start = contourVertices.count;
+            contourVertices.resize(start + count);
+            const vertices = contourVertices.columns.point;
+            copyVertices(raw, rawStart, rawCount, outline, count, vertices, start * VERTEX, borderSize);
             removeBorder(raw, rawStart, rawCount, borderSize);
-            const contours = contourRows.reserve(contourCount + 1);
-            contours.start[contourCount] = vertexEnd;
-            contours.count[contourCount] = count;
-            contours.rawStart[contourCount] = rawEnd;
-            contours.rawCount[contourCount] = rawCount;
-            contours.region[contourCount] = spans.region[i];
-            contours.area[contourCount] = spans.area[i];
-            contourCount++;
-            vertexEnd += count;
+            const contour = contours.count;
+            contours.resize(contour + 1);
+            const { columns } = contours;
+            columns.start[contour] = start;
+            columns.count[contour] = count;
+            columns.rawStart[contour] = rawEnd;
+            columns.rawCount[contour] = rawCount;
+            columns.region[contour] = spans.region[i];
+            columns.area[contour] = spans.area[i];
             rawEnd += rawCount;
         }
     }
-    joinHoles(world, contourCount, vertexEnd);
+    joinHoles(world);
 
     const padding = borderSize * cellSize;
     world.upsert(ContourSet, {
-        contourCount,
         bounds: borderSize > 0 ? [b[0] + padding, b[1], b[2] + padding, b[3] - padding, b[4], b[5] - padding] : [...b],
         cellSize,
         cellHeight,
@@ -115,7 +118,7 @@ export function buildContours(
     });
 }
 
-const contourLoops = overTables([OpenSpan, SpanScratch], ({ y, region: regions, area: areas, neighbours }, { edges }, world) => {
+const contourLoops = overTables([OpenSpans, SpanScratch], ({ y, region: regions, area: areas, neighbours }, { edges }, world) => {
     /**
      * Marks the edges between regions for the spans from `start` to `end`, with a bit per direction. Spans that are a
      * region of their own get none.
@@ -468,18 +471,18 @@ function getSignedArea(vertices: Int32Array, start: number, end: number): number
 
 /** The vertices of a contour, as a view of the column. */
 function getVertices(world: World, contour: number): Int32Array {
-    const { start, count } = columnsOf(world, Contour);
-    const { point } = columnsOf(world, ContourVertex);
+    const { start, count } = world.get(Contours)!.columns;
+    const { point } = world.get(ContourVertices)!.columns;
     return point.subarray(start[contour] * VERTEX, (start[contour] + count[contour]) * VERTEX);
 }
 
 type Hole = { contour: number; x: number; z: number; leftmost: number };
 
-/** Joins the holes of each region to its outline. The vertices of what is joined go to `vertexEnd` and after. */
-function joinHoles(world: World, contourCount: number, vertexEnd: number) {
-    if (contourCount === 0) return;
-    const { start: starts, count: counts, region: regions } = columnsOf(world, Contour);
-    const { point } = columnsOf(world, ContourVertex);
+/** Joins the holes of each region to its outline. What is joined gets new vertices. */
+function joinHoles(world: World) {
+    const { count: contourCount, columns } = world.get(Contours)!;
+    const { start: starts, count: counts, region: regions } = columns;
+    const { point } = world.get(ContourVertices)!.columns;
     const isHole: boolean[] = [];
     for (let contour = 0; contour < contourCount; contour++) {
         const start = starts[contour] * VERTEX;
@@ -509,16 +512,18 @@ function joinHoles(world: World, contourCount: number, vertexEnd: number) {
     for (const [region, holes] of holesByRegion) {
         const outline = outlines.get(region);
         // This can happen when the simplified contour overlaps itself.
-        if (outline !== undefined) vertexEnd = joinRegionHoles(world, outline, holes, vertexEnd);
+        if (outline !== undefined) joinRegionHoles(world, outline, holes);
         else logError(world, `buildContours: region ${region} has no outline, the simplification is likely too aggressive`);
     }
 }
 
-function joinRegionHoles(world: World, outline: number, holes: Hole[], vertexEnd: number): number {
+function joinRegionHoles(world: World, outline: number, holes: Hole[]) {
+    const contours = world.get(Contours)!.columns;
+    const vertices = world.get(ContourVertices)!;
     holes.sort((a, b) => a.x - b.x || a.z - b.z);
     for (let h = 0; h < holes.length; h++) {
         const hole = holes[h].contour;
-        const count = columnsOf(world, Contour).count[hole];
+        const count = contours.count[hole];
         let vertex = holes[h].leftmost;
         let end = -1;
         const corners = getVertices(world, hole);
@@ -532,23 +537,21 @@ function joinRegionHoles(world: World, outline: number, holes: Hole[], vertexEnd
         }
 
         // Go around the outline, cross over to the hole, go around it, and return.
-        const contours = columnsOf(world, Contour);
         const joinedCount = contours.count[outline] + count + 2;
-        const { point } = reserveColumns(world, vertexEnd + joinedCount, ContourVertex);
+        const joinedStart = vertices.count;
+        vertices.resize(joinedStart + joinedCount);
         const a = getVertices(world, outline);
         const b = getVertices(world, hole);
-        const joined = point.subarray(vertexEnd * VERTEX);
+        const joined = vertices.columns.point.subarray(joinedStart * VERTEX);
         joined.set(a.subarray(end * VERTEX), 0);
         joined.set(a.subarray(0, (end + 1) * VERTEX), a.length - end * VERTEX);
         const start = a.length + VERTEX;
         joined.set(b.subarray(vertex * VERTEX), start);
         joined.set(b.subarray(0, (vertex + 1) * VERTEX), start + b.length - vertex * VERTEX);
-        contours.start[outline] = vertexEnd;
+        contours.start[outline] = joinedStart;
         contours.count[outline] = joinedCount;
         contours.count[hole] = 0;
-        vertexEnd += joinedCount;
     }
-    return vertexEnd;
 }
 
 /**

@@ -103,9 +103,10 @@ const runTouched: Loop = new Function(
 
 const createLoopSystem = (getLoop: (columns: Column[]) => Loop) =>
     system((world: World, dt: number) => {
-        for (const [{ state }, { maxAcceleration }, motion, { count }] of world.query(R(State), R(Limits), Motion).tables()) {
+        for (const { table } of world.query(R(State), R(Limits), Motion).tables()) {
+            const [{ state }, { maxAcceleration }, motion] = table.columns;
             const columns = [state, maxAcceleration, motion.position, motion.velocity, motion.newVelocity];
-            getLoop(columns)(count, dt, ...columns);
+            getLoop(columns)(table.count, dt, ...columns);
         }
     });
 
@@ -160,5 +161,7 @@ for (let round = 0; round < 40; round++) {
 }
 times.sort((a, b) => a - b);
 let check = 0;
-for (const [{ position }, { count }] of world.query(R(Motion)).tables()) for (let i = 0; i < count * 3; i++) check += position[i];
+for (const { table } of world.query(R(Motion)).tables()) {
+    for (let i = 0; i < table.count * 3; i++) check += table.columns.position[i];
+}
 console.log(`${process.argv[2].padEnd(36)} ${times[times.length >> 1].toFixed(2)} ns per agent   check ${check.toFixed(6)}`);

@@ -24,27 +24,25 @@ import { buildDistanceField, buildLayerRegions, buildRegions, buildRegionsMonoto
 import { polyMeshDetailToTileDetail, polyMeshToTilePolys } from '../src/generate/tile-polys';
 import {
     BuildLog,
-    Cell,
+    Cells,
     CompactHeightfield,
-    Contour,
     ContourSet,
-    ContourVertex,
-    DetailMesh,
-    DetailTriangle,
-    DetailVertex,
+    Contours,
+    ContourVertices,
+    DetailMeshes,
+    DetailTriangles,
+    DetailVertices,
     Heightfield,
-    MeshPoly,
-    MeshPolyVertex,
-    MeshVertex,
-    OpenSpan,
+    MeshPolys,
+    MeshPolyVertices,
+    MeshVertices,
+    OpenSpans,
     PolyMesh,
-    PolyMeshDetail,
-    RawVertex,
-    SolidSpan,
+    RawVertices,
+    SolidSpans,
 } from '../src/generate/traits';
 import { addTile, createNavMesh } from '../src/nav-mesh/nav-mesh';
 import { createTile, type TileData } from '../src/nav-mesh/tile';
-import { columnsOf } from '../src/shared/tables';
 import type { Sections } from './parity';
 import { recordNavMesh } from './queries';
 
@@ -156,9 +154,8 @@ function buildTile(
 
     // Span 0 stands for a missing neighbour here, so that all indices are one higher than in the recording.
     buildCompactHeightfield(world, o.height, o.climb);
-    const { spanCount } = world.get(CompactHeightfield)!;
-    const spans = columnsOf(world, OpenSpan);
-    const { open: cells } = columnsOf(world, Cell);
+    const { count: spanCount, columns: spans } = world.get(OpenSpans)!;
+    const { open: cells } = world.get(Cells)!.columns;
     for (let cell = 0; cell < width * height; cell++) {
         out.add('compact', cells[cell + 1] - cells[cell]);
         for (let i = cells[cell]; i < cells[cell + 1]; i++) {
@@ -188,24 +185,25 @@ function buildTile(
 
     buildPolyMesh(world, o.maxVertices);
     const mesh = world.get(PolyMesh)!;
-    const { vertexCount, polyCount } = mesh;
-    const polyColumns = columnsOf(world, MeshPoly);
+    const { count: vertexCount } = world.get(MeshVertices)!;
+    const { count: polyCount, columns: polyColumns } = world.get(MeshPolys)!;
     for (let i = 0; i < polyCount; i++) {
         if (polyColumns.area[i] === WALKABLE_AREA) polyColumns.area[i] = 0;
         // Some polygons can be excluded by the query filter.
         polyColumns.flags[i] = i % 11 === 10 ? 2 : 1;
     }
     out.add('poly-mesh', vertexCount, polyCount, ...mesh.bounds);
-    out.addAll('poly-mesh', columnsOf(world, MeshVertex).position, vertexCount * 3);
-    out.addAll('poly-mesh', columnsOf(world, MeshPolyVertex).vertex, polyCount * o.maxVertices);
+    out.addAll('poly-mesh', world.get(MeshVertices)!.columns.position, vertexCount * 3);
+    out.addAll('poly-mesh', world.get(MeshPolyVertices)!.columns.vertex, polyCount * o.maxVertices);
     out.addAll('poly-mesh', polyColumns.region, polyCount);
     out.addAll('poly-mesh', polyColumns.area, polyCount);
 
     buildPolyMeshDetail(world, o.sampleDistance, o.sampleMaxError);
-    const detail = world.get(PolyMeshDetail)!;
-    out.addAll('detail', columnsOf(world, DetailMesh).range, polyCount * 4);
-    out.addAll('detail', columnsOf(world, DetailVertex).position, detail.vertexCount * 3);
-    out.addAll('detail', columnsOf(world, DetailTriangle).corners, detail.triangleCount * 4);
+    const detailVertices = world.get(DetailVertices)!;
+    const detailTriangles = world.get(DetailTriangles)!;
+    out.addAll('detail', world.get(DetailMeshes)!.columns.range, polyCount * 4);
+    out.addAll('detail', detailVertices.columns.position, detailVertices.count * 3);
+    out.addAll('detail', detailTriangles.columns.corners, detailTriangles.count * 4);
 
     const polys = polyMeshToTilePolys(world);
     out.addAll('tile', polys.vertices);
@@ -237,8 +235,8 @@ function buildTile(
 
 function recordSolid(out: number[], world: World) {
     const { width, height } = world.get(Heightfield)!;
-    const { solid: cells } = columnsOf(world, Cell);
-    const { min, max, area } = columnsOf(world, SolidSpan);
+    const { solid: cells } = world.get(Cells)!.columns;
+    const { min, max, area } = world.get(SolidSpans)!.columns;
     for (let cell = 0; cell < width * height; cell++) {
         for (let i = cells[cell]; i < cells[cell + 1]; i++) out.push(min[i], max[i], area[i]);
         out.push(-1);
@@ -246,15 +244,19 @@ function recordSolid(out: number[], world: World) {
 }
 
 function recordContours(out: Sections, world: World) {
-    const { contourCount, width, height, bounds } = world.get(ContourSet)!;
-    out.add('contours', contourCount, width, height, ...bounds);
-    for (let i = 0; i < contourCount; i++) {
-        const { region, area, start, count, rawStart, rawCount } = columnsOf(world, Contour);
+    const { width, height, bounds } = world.get(ContourSet)!;
+    const contours = world.get(Contours)!;
+    const { region, area, start, count, rawStart, rawCount } = contours.columns;
+    out.add('contours', contours.count, width, height, ...bounds);
+    for (let i = 0; i < contours.count; i++) {
         out.add('contours', region[i], area[i], count[i], rawCount[i]);
-        out.addAll('contours', columnsOf(world, ContourVertex).point.subarray(start[i] * VERTEX, (start[i] + count[i]) * VERTEX));
         out.addAll(
             'contours',
-            columnsOf(world, RawVertex).point.subarray(rawStart[i] * VERTEX, (rawStart[i] + rawCount[i]) * VERTEX),
+            world.get(ContourVertices)!.columns.point.subarray(start[i] * VERTEX, (start[i] + count[i]) * VERTEX),
+        );
+        out.addAll(
+            'contours',
+            world.get(RawVertices)!.columns.point.subarray(rawStart[i] * VERTEX, (rawStart[i] + rawCount[i]) * VERTEX),
         );
     }
 }

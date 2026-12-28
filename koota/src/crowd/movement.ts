@@ -1,17 +1,16 @@
 import { Or, R, Self, system } from 'koota';
 import { vec3 } from 'math';
-import { columnsOf } from '../shared/tables';
 import { firstOf, movePosition, resetPath } from './corridor';
 import {
     Agent,
-    Body,
+    Bodies,
     Corridor,
     Crossing,
     CrowdScratch,
     Idle,
     Locomotion,
     Motion,
-    NearbyBody,
+    NearbyBodies,
     PathFilter,
     Slot,
     Steered,
@@ -69,14 +68,14 @@ export const resolveCollisions = system((world) => {
         isWalking,
         nearby: ranges,
         displacement: displacements,
-    } = columnsOf(world, Body);
+    } = world.get(Bodies)!.columns;
     world.query(R(Slot), R(Motion), Self).each(({ index: slot }, { position }, agent) => {
         positions[slot * 3] = position.$0;
         positions[slot * 3 + 1] = position.$1;
         positions[slot * 3 + 2] = position.$2;
         isWalking[slot] = +agent.has(Walking);
     });
-    const { body: neighbours } = columnsOf(world, NearbyBody);
+    const { body: neighbours } = world.get(NearbyBodies)!.columns;
     for (let iteration = 0; iteration < COLLISION_ITERATIONS; iteration++) {
         for (let slot = 0; slot < count; slot++) {
             const x = positions[slot * 3];
@@ -122,7 +121,7 @@ export const resolveCollisions = system((world) => {
 export const updateCorridors = system((world) => {
     if (world.query(Slot).length === 0) return;
     const scratch = world.get(CrowdScratch)!;
-    const { position: positions } = columnsOf(world, Body);
+    const { position: positions } = world.get(Bodies)!.columns;
     world.query(Walking, R(Slot), Corridor, R(PathFilter), Motion).each(({ index: slot }, { position, path }, filter, motion) => {
         vec3.fromBuffer(goal, positions, slot * 3);
         position.read(start);

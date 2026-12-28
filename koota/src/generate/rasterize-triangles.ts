@@ -2,10 +2,10 @@ import type { World } from 'koota';
 import type { Vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
 import type { int } from '../shared/integers';
-import { overTables, rowsOf } from '../shared/tables';
+import { overTables } from '../shared/tables';
 import { reserveSpans, SPAN, SPAN_MAX_HEIGHT, spanAdder } from './heightfield';
 import { recordTime } from './logs';
-import { Cell, Heightfield, SolidSlot, SolidSlots } from './traits';
+import { Cells, Heightfield, SlotPool, SolidSlots } from './traits';
 
 // A triangle that is clipped by up to 4 planes has at most 7 vertices, plus one for a vertex on the dividing line.
 const MAX_VERTICES = 8;
@@ -63,7 +63,7 @@ export function rasterizeTriangle(world: World, a: Vec3, b: Vec3, c: Vec3, area:
 type Target = ReturnType<typeof rasterLoops> & { rows: number };
 
 function getTarget(world: World): Target {
-    return { ...rasterLoops(world), rows: rowsOf(world, SolidSlot) };
+    return { ...rasterLoops(world), rows: world.get(SolidSlots)!.count };
 }
 
 /** Rasterizes the triangle in `POLYGON`. Returns the target for the next one. */
@@ -249,7 +249,7 @@ function cutCell(count: number, offset: number): number {
     return below | (above << 3) | (isCut ? 256 : 0);
 }
 
-const rasterLoops = overTables([Cell, SolidSlot, SolidSlots], (_cells, _spans, { end }, world) => {
+const rasterLoops = overTables([Cells, SolidSlots, SlotPool], (_cells, _spans, { end }, world) => {
     const addSpan = spanAdder(world);
 
     /** How many rows for spans were used so far. */

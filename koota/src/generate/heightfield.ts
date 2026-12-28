@@ -1,14 +1,14 @@
 import type { World } from 'koota';
 import type { Box3 } from 'math/shapes';
 import type { int } from '../shared/integers';
-import { columnsOf, overTables, reserveRows } from '../shared/tables';
+import { overTables, reserve } from '../shared/tables';
 import { MAX_HEIGHT } from './common';
-import { Cell, Heightfield, SolidSlot, SolidSlots, SolidSpan } from './traits';
+import { Cells, Heightfield, SlotPool, SolidSlots, SolidSpans } from './traits';
 
 /** The highest top of a span. */
 export const SPAN_MAX_HEIGHT = 0x1fff;
 
-/** Integers per span in `SolidSlot.span`. */
+/** Integers per span in `SolidSlots.span`. */
 export const SPAN = 4;
 const SPAN_MIN = 1;
 const SPAN_MAX = 2;
@@ -37,14 +37,16 @@ export function createHeightfield(
     cellHeight: number,
 ) {
     world.upsert(Heightfield, { width, height, bounds, cellSize, cellHeight });
-    const cells = width * height;
-    reserveRows(world, cells + 1, Cell);
-    reserveRows(world, Math.ceil(cells * SPANS_PER_CELL) + 1, SolidSlot);
-    reserveRows(world, 1, SolidSlots);
-    columnsOf(world, Cell).slot.fill(NO_SPAN, 0, cells);
-    const slots = columnsOf(world, SolidSlots);
-    slots.end[0] = SPAN;
-    slots.unused[0] = NO_SPAN;
+    world.add(Cells, SolidSlots, SlotPool);
+    const count = width * height;
+    const cells = world.get(Cells)!;
+    cells.resize(count + 1);
+    cells.columns.slot.fill(NO_SPAN, 0, count);
+    reserve(world.get(SolidSlots)!, Math.ceil(count * SPANS_PER_CELL) + 1);
+    const pool = world.get(SlotPool)!;
+    pool.resize(1);
+    pool.columns.end[0] = SPAN;
+    pool.columns.unused[0] = NO_SPAN;
 }
 
 /**
@@ -58,22 +60,21 @@ export function addSpan(world: World, cell: number, min: number, max: number, ar
 
 /** Makes space for `count` more spans, for loops that add them with `spanAdder`. Those have to be made after this. */
 export function reserveSpans(world: World, count: number) {
-    reserveRows(world, columnsOf(world, SolidSlots).end[0] / SPAN + count, SolidSlot);
+    reserve(world.get(SolidSlots)!, world.get(SlotPool)!.columns.end[0] / SPAN + count);
 }
 
 /** Sorts the spans of the heightfield by cell, for the filters. */
 export function sortSpans(world: World) {
     const { width, height } = world.get(Heightfield)!;
-    // Merged spans leave some slots unused.
-    reserveRows(
-        world,
-        Math.max(columnsOf(world, SolidSlots).end[0] / SPAN, Math.ceil(width * height * SPANS_PER_CELL)),
-        SolidSpan,
-    );
+    world.add(SolidSpans);
+    const spans = world.get(SolidSpans)!;
+    // Merged spans leave some slots unused, so there can be fewer in the end.
+    spans.resize(world.get(SlotPool)!.columns.end[0] / SPAN);
     const copyRow = sortLoops(world);
     let count = 0;
     for (let z = 0; z < height; z++) count = copyRow(z * width, (z + 1) * width, count);
-    columnsOf(world, Cell).solid[width * height] = count;
+    world.get(Cells)!.columns.solid[width * height] = count;
+    spans.resize(count);
 }
 
 /** Returns the function that adds a span to the heightfield, without checking that there is space for it. */
@@ -83,7 +84,7 @@ export function spanAdder(world: World): SolidLoops['addSpan'] {
 
 type SolidLoops = { addSpan: (cell: number, min: number, max: number, area: number, mergeThreshold: number) => void };
 
-const solidLoops = overTables([Cell, SolidSlot, SolidSlots], ({ slot: cells }, { span: solid }, { end, unused }): SolidLoops => {
+const solidLoops = overTables([Cells, SolidSlots, SlotPool], ({ slot: cells }, { span: solid }, { end, unused }): SolidLoops => {
     /** Adds a span without checking that there is space for it. */
     function addSpan(cell: int, min: int, max: int, area: int, mergeThreshold: int) {
         // A local variable takes less bytecode than one of the enclosing function, and V8 only inlines this into the loops
@@ -137,7 +138,7 @@ const solidLoops = overTables([Cell, SolidSlot, SolidSlots], ({ slot: cells }, {
     return { addSpan };
 });
 
-const sortLoops = overTables([Cell, SolidSlot, SolidSpan], ({ slot, solid }, { span: slots }, { min, max, ceiling, area }) => {
+const sortLoops = overTables([Cells, SolidSlots, SolidSpans], ({ slot, solid }, { span: slots }, { min, max, ceiling, area }) => {
     /** Appends the spans of the cells of a row to the `count` sorted ones. Returns the new count. */
     return function copyRow(firstCell: int, lastCell: int, count: int): number {
         for (let cell = firstCell; cell < lastCell; cell++) {

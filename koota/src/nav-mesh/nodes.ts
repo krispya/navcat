@@ -4,19 +4,19 @@ import type { Entity } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import { reserveSearches } from '../query/search';
 import type { int } from '../shared/integers';
-import { overTables, rowsOf } from '../shared/tables';
-import { type NavMesh, reserveRows } from './tables';
-import { Area, Detail, Link, Links, NodeRef, Opening, PartOf, Polygon, RowsInUse } from './traits';
+import { overTables } from '../shared/tables';
+import { type NavMesh, reserveNavMeshEntities, reserveTable } from './tables';
+import { Area, Detail, Links, NodeLinks, NodeRef, Openings, PartOf, Polygon, RowsInUse } from './traits';
 
 /** Stands for no node. */
 export const NO_REF = -1;
 
-/** `Link.edge` has this as the side of a link inside a tile. */
+/** `Links.edge` has this as the side of a link inside a tile. */
 export const INTERNAL_LINK = 0xff;
 
-/** `Neighbour.node` for an edge without a neighbour in the tile. */
+/** `Neighbours.node` for an edge without a neighbour in the tile. */
 export const NEI_WALL = -1;
-/** `Neighbour.node` for an edge that can have neighbours in other tiles. */
+/** `Neighbours.node` for an edge that can have neighbours in other tiles. */
 export const NEI_EXTERNAL = -2;
 
 /** The index of a node, from its reference. */
@@ -37,7 +37,7 @@ export function hasNode(navMesh: NavMesh, ref: number): boolean {
 }
 
 /** Looking up nodes and links for queries, as loops over the columns. The functions above and below are for changing the nav mesh. */
-export const nodeLoops = overTables([NodeRef, Links, Link], ({ ref: refs }, { range: ranges }, { to: ends }) => {
+export const nodeLoops = overTables([NodeRef, NodeLinks, Links], ({ ref: refs }, { range: ranges }, { to: ends }) => {
     /** Whether the reference is to a node that is still part of the nav mesh. */
     function hasNode(ref: number): boolean {
         const index = ref >>> 1;
@@ -62,7 +62,7 @@ export const nodeLoops = overTables([NodeRef, Links, Link], ({ ref: refs }, { ra
 
 /** Makes space for `count` nodes, and for searches that visit all of them. */
 export function reserveNodes(navMesh: NavMesh, count: number) {
-    reserveRows(navMesh.world, count, NodeRef, Area, Links, Polygon, Detail);
+    reserveNavMeshEntities(navMesh, count, NodeRef, Area, NodeLinks, Polygon, Detail);
     // A node can be visited from inside its tile, and once for each side of the tile.
     reserveSearches(navMesh, 1, count * 4);
 }
@@ -149,12 +149,12 @@ export function reserveLinks(navMesh: NavMesh, count: number) {
     const { world } = navMesh;
     const rows = world.get(RowsInUse)!;
     const end = rows.links;
-    if (end + count <= rowsOf(world, Link)) return;
+    if (end + count <= world.get(Links)!.count) return;
     const { range, capacity } = navMesh.nodeLinks;
     let taken = 0;
     for (let node = 0; node < rows.nodes; node++) taken += capacity[node];
     // The links are copied to the rows after them first, because they aren't in the order of the nodes.
-    reserveRows(world, Math.max((taken + count) * (end === 0 ? 1 : 2), end + taken), Link);
+    reserveTable(navMesh, Links, Math.max((taken + count) * (end === 0 ? 1 : 2), end + taken));
     let to = end;
     for (let node = 0; node < rows.nodes; node++) {
         copyLinks(navMesh, to, range[node * 2], range[node * 2 + 1]);
@@ -184,7 +184,7 @@ function copyLinks({ links }: NavMesh, to: number, first: number, count: number)
 export function setLinkCapacity(navMesh: NavMesh, node: number, capacity: number) {
     reserveLinks(navMesh, capacity);
     // The openings of an edge have a wall on both sides.
-    reserveRows(navMesh.world, capacity + 2, Opening);
+    reserveTable(navMesh, Openings, capacity + 2);
     const { nodeLinks } = navMesh;
     const rows = navMesh.world.get(RowsInUse)!;
     copyLinks(navMesh, rows.links, nodeLinks.range[node * 2], nodeLinks.range[node * 2 + 1]);

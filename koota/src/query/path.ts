@@ -2,7 +2,7 @@ import type { World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import { NO_REF, nodeLoops } from '../nav-mesh/nodes';
 import { loopsOf, navMeshOf } from '../nav-mesh/tables';
-import { Link, Links, NodeRef } from '../nav-mesh/traits';
+import { Links, NodeLinks, NodeRef } from '../nav-mesh/traits';
 import { copyRefs, growRefs, type RefList } from '../shared/lists';
 import { overTables } from '../shared/tables';
 import { closestLoops, createNearestPoly, type NearestPoly } from './closest';
@@ -101,7 +101,7 @@ const MAX_LOOK_AHEAD = 6;
 const MAX_NEIGHBOURS = 16;
 
 /** Finding paths between positions, as loops over the columns of a world. */
-export const pathLoops = overTables([NodeRef, Links, Link], ({ ref: nodeRefs }, { range }, { to: ends }, world) => {
+export const pathLoops = overTables([NodeRef, NodeLinks, Links], ({ ref: nodeRefs }, { range }, { to: ends }, world) => {
     const { polyIndex } = nodeLoops(world);
     const { findNearestPoly } = closestLoops(world);
     const { findNodePath } = nodePathLoops(world);

@@ -32,8 +32,8 @@ export const Area = trait({
 }).setStorage('table');
 
 /** The ways out of a node. */
-export const Links = trait({
-    /** the first `Link`, and how many there are */
+export const NodeLinks = trait({
+    /** the first `Links`, and how many there are */
     range: i32([0, 0]),
     /** how many there is space for */
     capacity: i32(0),
@@ -41,9 +41,9 @@ export const Links = trait({
 
 /** The outline of a node. An off-mesh connection has no corners. */
 export const Polygon = trait({
-    /** The first `Point`, and how many corners there are. The extra points for height detail come after the corners. */
+    /** Its first row of `Points`, and how many corners there are. The extra points for height detail come after the corners. */
     corners: i32([0, 0]),
-    /** the `Neighbour` across the first edge */
+    /** the row of `Neighbours` for the first edge */
     neighbours: i32(0),
     /** twice the area */
     surface: f64(0),
@@ -51,72 +51,84 @@ export const Polygon = trait({
 
 /** The height detail of a polygon. */
 export const Detail = trait({
-    /** the first `Face`, and the end */
+    /** its first row of `Faces`, and the end */
     faces: i32([0, 0]),
-    /** the first `OutlineEdge`, and the end */
+    /** its first row of `OutlineEdges`, and the end */
     edges: i32([0, 0]),
 }).setStorage('table');
 
 /** A way from one node into another. */
-export const Link = trait({
-    /** the node it leads to */
-    to: i32(0),
-    /** The edge, the side, and the start and end of the part of the edge it covers from 0 to 255, in a byte each. */
-    edge: i32(0),
-    /** where a path crosses over */
-    position: f64([0, 0, 0]),
-    /** the ends of the part of the edge it covers, or twice where an off-mesh connection starts or ends */
-    left: f64([0, 0, 0]),
-    right: f64([0, 0, 0]),
-}).setStorage('table');
+export const Links = trait([
+    {
+        /** the node it leads to */
+        to: i32(0),
+        /** The edge, the side, and the start and end of the part of the edge it covers from 0 to 255, in a byte each. */
+        edge: i32(0),
+        /** where a path crosses over */
+        position: f64([0, 0, 0]),
+        /** the ends of the part of the edge it covers, or twice where an off-mesh connection starts or ends */
+        left: f64([0, 0, 0]),
+        right: f64([0, 0, 0]),
+    },
+]);
 
 // --- the surface ---
 
 /** A corner of a polygon, or an extra vertex for height detail. Every polygon has its own, so that they are in one place. */
-export const Point = trait({
-    position: f64([0, 0, 0]),
-}).setStorage('table');
+export const Points = trait([
+    {
+        position: f64([0, 0, 0]),
+    },
+]);
 
 /** A triangle with height detail. */
-export const Face = trait({
-    /** the first corner */
-    corner: f64([0, 0, 0]),
-    /** The ways to the second and to the third corner. Their x and z are negated when that makes the area positive. */
-    toSecond: f64([0, 0, 0]),
-    toThird: f64([0, 0, 0]),
-    /** twice the area on the xz plane, or -1 for a triangle without one */
-    area: f64(0),
-    /** three points of its polygon, and the edge flags */
-    points: u8([0, 0, 0, 0]),
-}).setStorage('table');
+export const Faces = trait([
+    {
+        /** the first corner */
+        corner: f64([0, 0, 0]),
+        /** The ways to the second and to the third corner. Their x and z are negated when that makes the area positive. */
+        toSecond: f64([0, 0, 0]),
+        toThird: f64([0, 0, 0]),
+        /** twice the area on the xz plane, or -1 for a triangle without one */
+        area: f64(0),
+        /** three points of its polygon, and the edge flags */
+        points: u8([0, 0, 0, 0]),
+    },
+]);
 
-/** An edge of a `Face` that is on the outline of its polygon. */
-export const OutlineEdge = trait({
-    start: f64([0, 0, 0]),
-    /** the way from the start to the end */
-    way: f64([0, 0, 0]),
-    /** the squared length on the xz plane */
-    lengthSqr: f64(0),
-}).setStorage('table');
+/** An edge of a triangle in `Faces` that is on the outline of its polygon. */
+export const OutlineEdges = trait([
+    {
+        start: f64([0, 0, 0]),
+        /** the way from the start to the end */
+        way: f64([0, 0, 0]),
+        /** the squared length on the xz plane */
+        lengthSqr: f64(0),
+    },
+]);
 
 /** What is across an edge of a polygon. */
-export const Neighbour = trait({
-    /** a node in the same tile, `NEI_WALL` or `NEI_EXTERNAL` */
-    node: i32(0),
-}).setStorage('table');
+export const Neighbours = trait([
+    {
+        /** a node in the same tile, `NEI_WALL` or `NEI_EXTERNAL` */
+        node: i32(0),
+    },
+]);
 
 /**
  * A node of the bounding volume tree of a tile, in the order that a query visits them.
  *
  * A query reads all of a node at once, so this is a tuple, which Koota keeps next to each other.
  */
-export const BvNode = trait({
-    /**
-     * `BV_MIN`, `BV_MAX`, `BV_Y` and `BV_INDEX` of `bv-tree.ts`. The index is the node for a leaf, or the negated number of rows to
-     * skip past everything below this one.
-     */
-    packed: i32([0, 0, 0, 0]),
-}).setStorage('table');
+export const BvNodes = trait([
+    {
+        /**
+         * `BV_MIN`, `BV_MAX`, `BV_Y` and `BV_INDEX` of `bv-tree.ts`. The index is the node for a leaf, or the negated number of rows to
+         * skip past everything below this one.
+         */
+        packed: i32([0, 0, 0, 0]),
+    },
+]);
 
 // --- tiles: the parts of a nav mesh that can be added and removed on their own ---
 
@@ -134,14 +146,14 @@ export const TileBounds = trait({
     bounds: f64([0, 0, 0, 0, 0, 0]),
     /** the units of the bounding volume tree per world unit */
     quantFactor: f64(0),
-    /** the first `BvNode`, and the end */
+    /** its first row of `BvNodes`, and the end */
     bvNodes: i32([0, 0]),
     walkableClimb: f64(0),
 }).setStorage('table');
 
-/** Which rows a tile has. Those of `Point`, `Face`, `OutlineEdge` and `Neighbour` are for all of its polygons together. */
+/** Which rows a tile has. Those of `Points`, `Faces`, `OutlineEdges` and `Neighbours` are for all of its polygons together. */
 export const TileRows = trait({
-    /** the first `TilePoly`, and how many there are */
+    /** the first `TileNodes`, and how many there are */
     polys: i32([0, 0]),
     /** where the other rows start */
     points: i32(0),
@@ -158,10 +170,12 @@ export const TileRows = trait({
 /** `TileRows.nextUnused` of a tile that is in use. */
 export const TILE_IN_USE = -1;
 
-/** A polygon of a tile. `PartOf` leads the other way. */
-export const TilePoly = trait({
-    node: i32(0),
-}).setStorage('table');
+/** The node of a polygon of a tile. `PartOf` leads the other way. */
+export const TileNodes = trait([
+    {
+        node: i32(0),
+    },
+]);
 
 /** What a tile was made from. */
 export const TileSource = trait({
@@ -219,10 +233,12 @@ export const Attachment = machine({
 // --- building tiles ---
 
 /** A box while the bounding volume tree of a tile is built. */
-export const BvItem = trait({
-    bounds: f64([0, 0, 0, 0, 0, 0]),
-    order: i32(0),
-}).setStorage('table');
+export const BvItems = trait([
+    {
+        bounds: f64([0, 0, 0, 0, 0, 0]),
+        order: i32(0),
+    },
+]);
 
 // --- searches ---
 
@@ -230,16 +246,16 @@ export const BvItem = trait({
  * A search through the nodes. The first one is for queries that are done right away, and the others are for path searches that are
  * spread out over time.
  *
- * Every search has `SearchPool.size` rows of `Visit`, `OpenVisit` and `VisitSlot`. Indices of visits are relative to the first one.
+ * Every search has `SearchPool.size` rows of `Visits`, `OpenVisits` and `VisitSlots`. Indices of visits are relative to the first one.
  */
 export const Search = trait({
-    /** the first `Visit`, `OpenVisit` and `VisitSlot` */
+    /** the first `Visits`, `OpenVisits` and `VisitSlots` */
     first: i32(0),
     /** how many visits there are */
     count: i32(0),
     /** how many of them are open */
     openCount: i32(0),
-    /** what the visits of this search are numbered from in `VisitSlot`. Smaller numbers are from earlier searches. */
+    /** what the visits of this search are numbered from in `VisitSlots`. Smaller numbers are from earlier searches. */
     base: i32(1),
     /** the visit nearest to the end so far, and its estimated distance */
     best: i32(-1),
@@ -294,48 +310,58 @@ export const SearchState = machine({
  * A node that was reached by a search. A polygon can be visited once for each side of the tile it is entered through, and once from
  * inside the tile.
  */
-export const Visit = trait({
-    /** where the node was entered */
-    position: f64([0, 0, 0]),
-    /** the cost of getting there */
-    cost: f64(0),
-    /** the cost plus the estimated cost to the end */
-    total: f64(0),
-    /** The reference of the node, only for sliced searches: the nav mesh can change in between, and use an index again. */
-    ref: f64(0),
-    node: i32(0),
-    /** the visit it was reached from, or -1 */
-    parent: i32(0),
-    /** which side of the tile the polygon was entered through: 0-3, or 0 from inside the tile */
-    state: i32(0),
-    /** `OPEN`, `CLOSED` and `PARENT_DETACHED` */
-    flags: i32(0),
-}).setStorage('table');
+export const Visits = trait([
+    {
+        /** where the node was entered */
+        position: f64([0, 0, 0]),
+        /** the cost of getting there */
+        cost: f64(0),
+        /** the cost plus the estimated cost to the end */
+        total: f64(0),
+        /** The reference of the node, only for sliced searches: the nav mesh can change in between, and use an index again. */
+        ref: f64(0),
+        node: i32(0),
+        /** the visit it was reached from, or -1 */
+        parent: i32(0),
+        /** which side of the tile the polygon was entered through: 0-3, or 0 from inside the tile */
+        state: i32(0),
+        /** `OPEN`, `CLOSED` and `PARENT_DETACHED` */
+        flags: i32(0),
+    },
+]);
 
 /** The open visits, as a binary heap that keeps the totals next to each other. */
-export const OpenVisit = trait({
-    total: f64(0),
-    visit: i32(0),
-}).setStorage('table');
+export const OpenVisits = trait([
+    {
+        total: f64(0),
+        visit: i32(0),
+    },
+]);
 
-/** The visit for every node and side, plus `Search.base`. A node has four, see `Visit.state`. */
-export const VisitSlot = trait({
-    visit: i32(0),
-}).setStorage('table');
+/** The visit for every node and side, plus `Search.base`. A node has four, see `Visits.state`. */
+export const VisitSlots = trait([
+    {
+        visit: i32(0),
+    },
+]);
 
 /** A part of an edge that leads to another tile. They are ordered along the edge. */
-export const Opening = trait({
-    /** from 0 to 255 */
-    min: i32(0),
-    max: i32(0),
-    /** the node it leads to, or -1 */
-    to: i32(0),
-}).setStorage('table');
+export const Openings = trait([
+    {
+        /** from 0 to 255 */
+        min: i32(0),
+        max: i32(0),
+        /** the node it leads to, or -1 */
+        to: i32(0),
+    },
+]);
 
 /** A tile that a query found. */
-export const FoundTile = trait({
-    tile: i32(0),
-}).setStorage('table');
+export const FoundTiles = trait([
+    {
+        tile: i32(0),
+    },
+]);
 
 // --- world traits ---
 

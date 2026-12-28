@@ -1,19 +1,49 @@
-// Lists as tables of Koota: every element is an entity with the same traits, and nothing else has those traits.
+// Two kinds of tables, and loops over their columns.
 //
-// So all elements are rows of one table, in the order they were spawned. They are never destroyed one by one, which would move
-// the last row to the gap, so the index of an element is its row. A list that gets shorter keeps its entities for the next time,
-// and the trait of whatever owns the list says how many are in use.
+// A list is a table that the world owns: `world.add(Cells)`, and then `world.get(Cells)!` has `count`, `columns` and `resize`. A list
+// that gets shorter keeps its memory for the next time.
+//
+// Nodes, tiles and searches have an identity, and others refer to them, so they are entities. All nodes have the same traits, and
+// nothing else has those, so they are rows of one table in the order they were spawned. They are never destroyed one by one, which
+// would move the last row to the gap, so the index of a node is its row.
 
-import { type Columns, type ConfigurableTrait, type Entity, Row, type Trait, type World } from 'koota';
+import {
+    type Columns,
+    type ConfigurableTrait,
+    type Entity,
+    type ResizableTable,
+    Row,
+    type Trait,
+    type TraitRecord,
+    type World,
+} from 'koota';
 
-/** The columns of a trait that is in a single table. Spawning more rows can replace them. */
-export function columnsOf<T extends Trait>(world: World, trait: T): Columns<T> {
-    return world.query(trait).tables()[0][0] as Columns<T>;
+/** The columns of a trait: of the table it holds, or of the entities that have it. */
+export type ColumnsOf<T extends Trait> = TraitRecord<T> extends ResizableTable<infer C> ? C : Columns<T>;
+
+/**
+ * Makes sure that a table has at least `count` rows, for tables that have space for more than is in use. Returns whether it got
+ * more, and then it can have new arrays. At least doubles the rows, so that this doesn't happen every time.
+ */
+export function reserve(table: ResizableTable, count: number): boolean {
+    if (table.count >= count) return false;
+    table.resize(Math.max(count, table.count * 2));
+    return true;
+}
+
+/**
+ * The columns of a trait: of the table that the world has as this trait, or of the entities with it, which are in a single table. This
+ * is the same object after adding more rows, which can replace the arrays in it.
+ */
+export function columnsOf<T extends Trait>(world: World, trait: T): ColumnsOf<T> {
+    // A trait that is a table has a function that makes it, and one of entities has fields.
+    if (typeof trait.schema === 'function') return (world.get(trait) as ResizableTable).columns as ColumnsOf<T>;
+    return world.query(trait).tables()[0].table.columns as ColumnsOf<T>;
 }
 
 /** The entities of a trait that is in a single table, by row. This is the same array after spawning more. */
 export function entitiesOf(world: World, trait: Trait): readonly Entity[] {
-    return world.query(trait).tables()[0][1].entities;
+    return world.query(trait).tables()[0].archetype.entities;
 }
 
 /** Looks up the row of an entity in the table of a trait. This is the same object after spawning more. */
@@ -23,24 +53,13 @@ export function rowsByEntity(world: World, trait: Trait) {
 
 export type RowsByEntity = ReturnType<typeof rowsByEntity>;
 
-/** The columns of a trait, with space for at least `count` rows. */
-export function reserveColumns<T extends Trait>(world: World, count: number, trait: T): Columns<T> {
-    reserveRows(world, count, trait);
-    return columnsOf(world, trait);
-}
-
-/** How many rows a trait has. */
-export function rowsOf(world: World, trait: Trait): number {
-    return world.query(trait).length;
-}
-
 /**
- * Spawns entities with `traits` until there are at least `count`. Returns whether it did, and then the columns can be new ones.
+ * Spawns entities with `traits` until there are at least `count`. Returns whether it did, and then the columns can have new arrays.
  *
- * At least doubles the rows, so that a list that grows bit by bit doesn't get new columns every time. The columns can have more
- * space than there are rows, but only the rows are kept.
+ * At least doubles them, so that they don't get new arrays every time. There can be space for more than there are entities, but
+ * only what entities have is kept.
  */
-export function reserveRows(world: World, count: number, ...traits: Trait[]): boolean {
+export function reserveEntities(world: World, count: number, ...traits: Trait[]): boolean {
     const rows = world.query(traits[0]).length;
     if (rows >= count) return false;
     const end = Math.max(count, rows * 2);
@@ -49,7 +68,7 @@ export function reserveRows(world: World, count: number, ...traits: Trait[]): bo
 }
 
 /** The columns of each trait in a list. */
-type ColumnsOfEach<T extends readonly Trait[]> = { [I in keyof T]: Columns<T[I]> };
+type ColumnsOfEach<T extends readonly Trait[]> = { [I in keyof T]: ColumnsOf<T[I]> };
 
 /** A factory that a maker called, and the loops it got. */
 type Dependency = { factory: (world: World) => unknown; loops: unknown };
@@ -73,8 +92,8 @@ export function overTables<const T extends readonly Trait[], Loops>(
 ): (world: World) => Loops {
     /** the loops of each world, the first column of each trait they were made for, and the loops of others they use */
     const made = new WeakMap<World, { loops: Loops; arrays: unknown[]; dependencies: Dependency[] }>();
-    /** the name of the first field of each trait */
-    const fields = traits.map((trait) => Object.keys(trait.schema)[0]);
+    /** the name of the first field of each trait, which the first maker finds out */
+    let fields: string[] = [];
     let copies = 0;
 
     /** The loops that were made last, when they are still for the columns of the world. */
@@ -95,13 +114,14 @@ export function overTables<const T extends readonly Trait[], Loops>(
 
     function make(world: World): Loops {
         const columns = traits.map((trait) => columnsOf(world, trait)) as Record<string, unknown>[];
+        fields = columns.map((column) => Object.keys(column)[0]);
         const outer = used;
         const dependencies: Dependency[] = [];
         used = dependencies;
         let loops: Loops;
         try {
             const copy = Math.min(copies++, makers.length - 1);
-            loops = makers[copy](...(columns as ColumnsOfEach<T>), world);
+            loops = makers[copy](...(columns as unknown as ColumnsOfEach<T>), world);
             // For the calls that the plugin writes once per copy.
             if (typeof loops === 'object' && loops !== null) (loops as { copy?: number }).copy = copy;
         } finally {

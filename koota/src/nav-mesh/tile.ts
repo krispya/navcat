@@ -1,8 +1,7 @@
 import type { World } from 'koota';
 import type { Box3 } from 'math/shapes';
-import { reserveColumns } from '../shared/tables';
 import { BV_LIMIT, buildBvTree } from './bv-tree';
-import { BvItem } from './traits';
+import { BvItems } from './traits';
 
 /** Marks an edge on the side of the tile. The low bits have the side: 0 is +x, 2 is +z, 4 is -x and 6 is -z. */
 export const EXTERNAL_EDGE = 0x40000000;
@@ -85,11 +84,11 @@ export type TileData = Omit<TileParams, 'polys' | 'detail'> & {
     /** the detail triangles of each polygon: three of its points, and the edge flags */
     triangles: Uint8Array;
     /**
-     * The geometry of the detail triangles, for finding the height at a position. These have the layout of the columns of `Face`,
+     * The geometry of the detail triangles, for finding the height at a position. These have the layout of the columns of `Faces`,
      * so that adding a tile copies each of them at once.
      */
     faces: TileFaces;
-    /** the detail triangle edges on the outline of each polygon, for finding the closest position, as in `OutlineEdge` */
+    /** the detail triangle edges on the outline of each polygon, for finding the closest position, as in `OutlineEdges` */
     edges: TileEdges;
     /** twice the area of each polygon */
     surfaces: Float64Array;
@@ -172,7 +171,10 @@ export function createTile(world: World, params: TileParams): TileData {
     const polys = i32(polyCount * POLY);
     const portals = i32(portalCount * 3);
     const triangles = new Uint8Array(buffer, offset, detail.triangles.length);
-    const { bounds: boxes } = reserveColumns(world, Math.max(1, polyCount), BvItem);
+    world.add(BvItems);
+    const items = world.get(BvItems)!;
+    items.resize(polyCount);
+    const { bounds: boxes } = items.columns;
     // Usually the units of the bounding volumes are cells.
     const size = Math.max(bounds[3] - bounds[0], bounds[4] - bounds[1], bounds[5] - bounds[2]);
     const quantFactor = Math.min(1 / params.cellSize, (BV_LIMIT - 2) / size);
@@ -285,7 +287,7 @@ export function createTile(world: World, params: TileParams): TileData {
         portals,
         slabs,
         quantFactor,
-        bvTree: buildBvTree(world, polyCount),
+        bvTree: buildBvTree(world),
     };
 }
 

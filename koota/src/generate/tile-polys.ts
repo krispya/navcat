@@ -2,37 +2,26 @@ import type { World } from 'koota';
 import type { Vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
 import { DETAIL_EDGE_BOUNDARY, EXTERNAL_EDGE, type TileDetail, type TilePolys } from '../nav-mesh/tile';
-import { columnsOf, reserveColumns } from '../shared/tables';
 import { countVertices } from './poly-mesh';
 import {
-    DetailMesh,
-    DetailTriangle,
-    DetailVertex,
-    MeshPoly,
-    MeshPolyVertex,
-    MeshVertex,
-    PolyEdge,
+    DetailMeshes,
+    DetailTriangles,
+    DetailVertices,
+    MeshPolys,
+    MeshPolyVertices,
+    MeshVertices,
+    PolyEdges,
     PolyMesh,
-    PolyMeshDetail,
     VertexEdges,
 } from './traits';
 
 /** Copies the polygons of the `PolyMesh`, and finds their neighbours. */
 export function polyMeshToTilePolys(world: World): TilePolys {
-    const {
-        bounds,
-        cellSize,
-        cellHeight,
-        maxVerticesPerPoly,
-        vertexCount,
-        polyCount: count,
-        borderSize,
-        width,
-        height,
-    } = world.get(PolyMesh)!;
-    const { vertex: polys } = columnsOf(world, MeshPolyVertex);
-    const { area, flags } = columnsOf(world, MeshPoly);
-    const { position } = columnsOf(world, MeshVertex);
+    const { bounds, cellSize, cellHeight, maxVerticesPerPoly, borderSize, width, height } = world.get(PolyMesh)!;
+    const { vertex: polys } = world.get(MeshPolyVertices)!.columns;
+    const { count, columns } = world.get(MeshPolys)!;
+    const { count: vertexCount, columns: meshVertices } = world.get(MeshVertices)!;
+    const { position } = meshVertices;
     const starts = new Int32Array(count + 1);
     for (let poly = 0; poly < count; poly++) {
         starts[poly + 1] = starts[poly] + countVertices(polys, poly * maxVerticesPerPoly, maxVerticesPerPoly);
@@ -53,7 +42,7 @@ export function polyMeshToTilePolys(world: World): TilePolys {
         vertices[v + 1] = bounds[1] + position[v + 1] * cellHeight;
         vertices[v + 2] = bounds[2] + position[v + 2] * cellSize;
     }
-    return { vertices, starts, indices, neis, areas: area.slice(0, count), flags: flags.slice(0, count) };
+    return { vertices, starts, indices, neis, areas: columns.area.slice(0, count), flags: columns.flags.slice(0, count) };
 }
 
 export type Polygon = {
@@ -90,7 +79,7 @@ export function polygonsToTilePolys(
     };
 }
 
-// The numbers of a `PolyEdge`.
+// The numbers of a `PolyEdges`.
 const EDGE_END = 0;
 const EDGE_NEXT = 1;
 const EDGE_POLY = 2;
@@ -109,9 +98,14 @@ function findPolyNeighbours(
     const neis = new Int32Array(indices.length);
     // The edges that go from a lower vertex to a higher one, as a list per lower vertex. 0 is the end of a list, edges start
     // at 1.
-    const { first: firstEdges } = reserveColumns(world, vertexCount + 1, VertexEdges);
-    const { edge: edges } = reserveColumns(world, indices.length + 1, PolyEdge);
-    firstEdges.fill(0, 0, vertexCount);
+    world.add(VertexEdges, PolyEdges);
+    const vertexEdges = world.get(VertexEdges)!;
+    const polyEdges = world.get(PolyEdges)!;
+    vertexEdges.resize(0);
+    vertexEdges.resize(vertexCount + 1);
+    polyEdges.resize(indices.length + 1);
+    const { first: firstEdges } = vertexEdges.columns;
+    const { edge: edges } = polyEdges.columns;
     // The start and end of a polygon are read once. V8 reads a value again after every write to another array, because the
     // two could share memory.
     for (let poly = 0; poly < polyCount; poly++) {
@@ -188,11 +182,12 @@ export function polysToTileDetail({ starts }: TilePolys): TileDetail {
     return { meshes, vertices: new Float64Array(0), triangles: Uint8Array.from(triangles) };
 }
 
-/** Copies the `PolyMeshDetail`, leaving out the vertices that are also polygon vertices. */
+/** Copies the height detail of the polygons, leaving out the vertices that are also polygon vertices. */
 export function polyMeshDetailToTileDetail(world: World, { starts, indices }: TilePolys): TileDetail {
-    const { vertexCount, triangleCount } = world.get(PolyMeshDetail)!;
-    const { position } = columnsOf(world, DetailVertex);
-    const meshes = columnsOf(world, DetailMesh).range.slice(0, (starts.length - 1) * 4);
+    const { count: vertexCount, columns: detailVertices } = world.get(DetailVertices)!;
+    const { count: triangleCount, columns: detailTriangles } = world.get(DetailTriangles)!;
+    const { position } = detailVertices;
+    const meshes = world.get(DetailMeshes)!.columns.range.slice(0, (starts.length - 1) * 4);
     const vertices = new Float64Array(vertexCount * 3 - indices.length * 3);
     let end = 0;
     for (let poly = 0; poly < starts.length - 1; poly++) {
@@ -203,5 +198,5 @@ export function polyMeshDetailToTileDetail(world: World, { starts, indices }: Ti
         meshes[poly * 4 + 1] = count;
         for (let v = first * 3; v < (first + count) * 3; v++) vertices[end++] = position[v];
     }
-    return { meshes, vertices, triangles: columnsOf(world, DetailTriangle).corners.slice(0, triangleCount * 4) };
+    return { meshes, vertices, triangles: detailTriangles.corners.slice(0, triangleCount * 4) };
 }

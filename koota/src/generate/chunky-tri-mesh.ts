@@ -2,21 +2,23 @@
 
 import type { World } from 'koota';
 import { reserveSort, type Sort, sorter } from '../shared/sort';
-import { columnsOf, reserveColumns, reserveRows } from '../shared/tables';
-import { Chunk, ChunkTriangle, ChunkyTriMesh } from './traits';
+import { Chunks, ChunkTriangles } from './traits';
 
 /** Numbers per triangle and per chunk in `bounds`. */
 const RECT = 4;
 
 /**
- * Sorts triangles into chunks of up to `trianglesPerChunk`. Afterwards `ChunkTriangle.corners` has three vertices per triangle,
+ * Sorts triangles into chunks of up to `trianglesPerChunk`. Afterwards `ChunkTriangles.corners` has three vertices per triangle,
  * one chunk after another.
  */
 export function buildChunks(world: World, positions: ArrayLike<number>, indices: ArrayLike<number>, trianglesPerChunk = 256) {
     const count = Math.floor(indices.length / 3);
-    const { corners, bounds: rects, order } = reserveColumns(world, Math.max(1, count), ChunkTriangle);
+    world.add(ChunkTriangles, Chunks);
+    const triangles = world.get(ChunkTriangles)!;
+    triangles.resize(count);
+    world.get(Chunks)!.resize(count > 0 ? countChunks(count, trianglesPerChunk) : 0);
     reserveSort(world, count);
-    reserveRows(world, Math.max(1, countChunks(count, trianglesPerChunk)), Chunk);
+    const { corners, bounds: rects, order } = triangles.columns;
     for (let t = 0; t < count; t++) {
         const a = indices[t * 3] * 3;
         const b = indices[t * 3 + 1] * 3;
@@ -27,11 +29,10 @@ export function buildChunks(world: World, positions: ArrayLike<number>, indices:
         rects[t * RECT + 3] = Math.max(positions[a + 2], positions[b + 2], positions[c + 2]);
         order[t] = t;
     }
-    const chunkCount = count > 0 ? subdivide(world, sorter(world), 0, 0, count, trianglesPerChunk) : 0;
+    if (count > 0) subdivide(world, sorter(world), 0, 0, count, trianglesPerChunk);
     for (let i = 0; i < count; i++) {
         for (let corner = 0; corner < 3; corner++) corners[i * 3 + corner] = indices[order[i] * 3 + corner];
     }
-    world.upsert(ChunkyTriMesh, { chunkCount, triangleCount: count });
 }
 
 function countChunks(count: number, trianglesPerChunk: number): number {
@@ -41,11 +42,11 @@ function countChunks(count: number, trianglesPerChunk: number): number {
 }
 
 /**
- * Writes the chunks for the triangles from `start` to `end` in `ChunkTriangle.order` from index `chunk`, and sorts them along the
+ * Writes the chunks for the triangles from `start` to `end` in `ChunkTriangles.order` from index `chunk`, and sorts them along the
  * way. Returns the index after the last one.
  */
 function subdivide(world: World, sort: Sort, chunk: number, start: number, end: number, trianglesPerChunk: number): number {
-    const { bounds: rects, order } = columnsOf(world, ChunkTriangle);
+    const { bounds: rects, order } = world.get(ChunkTriangles)!.columns;
     let minX = Number.POSITIVE_INFINITY;
     let minZ = Number.POSITIVE_INFINITY;
     let maxX = Number.NEGATIVE_INFINITY;
@@ -57,7 +58,7 @@ function subdivide(world: World, sort: Sort, chunk: number, start: number, end: 
         maxX = Math.max(maxX, rects[rect + 2]);
         maxZ = Math.max(maxZ, rects[rect + 3]);
     }
-    const { bounds, first, count, next } = columnsOf(world, Chunk);
+    const { bounds, first, count, next } = world.get(Chunks)!.columns;
     bounds[chunk * RECT] = minX;
     bounds[chunk * RECT + 1] = minZ;
     bounds[chunk * RECT + 2] = maxX;
@@ -127,11 +128,10 @@ function forEachChunk(
     f: (first: number, end: number) => void,
     overlaps: (minX: number, minZ: number, maxX: number, maxZ: number) => boolean,
 ) {
-    const { chunkCount } = world.get(ChunkyTriMesh)!;
-    if (chunkCount === 0) return;
-    const { bounds, first, count, next } = columnsOf(world, Chunk);
+    const chunks = world.get(Chunks)!;
+    const { bounds, first, count, next } = chunks.columns;
     let chunk = 0;
-    while (chunk < chunkCount) {
+    while (chunk < chunks.count) {
         const at = chunk * RECT;
         if (!overlaps(bounds[at], bounds[at + 1], bounds[at + 2], bounds[at + 3])) {
             chunk = next[chunk];

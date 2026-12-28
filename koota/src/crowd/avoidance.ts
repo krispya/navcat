@@ -1,8 +1,8 @@
 import type { World } from 'koota';
 import type { Vec3 } from 'math';
 import { distanceToSegmentSqr } from '../shared/geometry';
-import { overTables, reserveRows } from '../shared/tables';
-import { AvoidedBody, AvoidedWall, Avoider, Body, MAX_WALLS, VelocitySample } from './traits';
+import { overTables, reserve } from '../shared/tables';
+import { AvoidedBodies, AvoidedWalls, Avoider, Bodies, MAX_WALLS, VelocitySamples } from './traits';
 
 export type AvoidanceWeights = {
     velocityBias: number;
@@ -21,18 +21,18 @@ export const MAX_AVOIDED = 32;
 
 /** Makes space to look for velocities, with up to `size` samples per axis for `sampleGrid`. */
 export function reserveAvoidance(world: World, size = 0) {
-    reserveRows(world, 1, Body);
-    reserveRows(world, 1, Avoider);
-    reserveRows(world, MAX_AVOIDED, AvoidedBody);
-    reserveRows(world, MAX_WALLS, AvoidedWall);
-    reserveRows(world, Math.max(MAX_DIVISIONS * MAX_RINGS + 1, size * size), VelocitySample);
+    world.add(Bodies, Avoider, AvoidedBodies, AvoidedWalls, VelocitySamples);
+    world.get(Avoider)!.resize(1);
+    world.get(AvoidedBodies)!.resize(MAX_AVOIDED);
+    world.get(AvoidedWalls)!.resize(MAX_WALLS);
+    reserve(world.get(VelocitySamples)!, Math.max(MAX_DIVISIONS * MAX_RINGS + 1, size * size));
 }
 
 /** Looks for a velocity for one agent at a time. Start with `startAvoidance`, add what to avoid, and then sample. */
 export const avoidance = overTables(
-    [Body, Avoider, AvoidedBody, AvoidedWall, VelocitySample],
+    [Bodies, Avoider, AvoidedBodies, AvoidedWalls, VelocitySamples],
     (all, avoider, bodies, walls, { velocity: velocities, offset: offsets }) => {
-        /** Starts to look for a velocity for the agent with a `Body`, without anything to avoid. */
+        /** Starts to look for a velocity for the agent with a `Bodies`, without anything to avoid. */
         function startAvoidance(self: number) {
             for (let i = 0; i < 3; i++) {
                 avoider.position[i] = all.position[self * 3 + i];
@@ -44,7 +44,7 @@ export const avoidance = overTables(
             avoider.wallCount[0] = 0;
         }
 
-        /** Avoids a `Body`. At most `MAX_AVOIDED` per agent. */
+        /** Avoids a `Bodies`. At most `MAX_AVOIDED` per agent. */
         function avoidBody(other: number) {
             const body = avoider.bodyCount[0]++;
             const dx = all.position[other * 3] - avoider.position[0];

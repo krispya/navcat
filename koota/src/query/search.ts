@@ -6,8 +6,19 @@
 
 import { type Vec3, vec3 } from 'math';
 import { INTERNAL_LINK } from '../nav-mesh/nodes';
-import { type NavMesh, navMeshOf, reserveRows } from '../nav-mesh/tables';
-import { Link, Links, NodeRef, OpenVisit, PathGoal, Polygon, Search, SearchPool, Visit, VisitSlot } from '../nav-mesh/traits';
+import { type NavMesh, navMeshOf, reserveNavMeshEntities, reserveTable } from '../nav-mesh/tables';
+import {
+    Links,
+    NodeLinks,
+    NodeRef,
+    OpenVisits,
+    PathGoal,
+    Polygon,
+    Search,
+    SearchPool,
+    VisitSlots,
+    Visits,
+} from '../nav-mesh/traits';
 import type { int } from '../shared/integers';
 import { growRefs, pushRef, type RefList } from '../shared/lists';
 import { overTables } from '../shared/tables';
@@ -47,8 +58,8 @@ export function reserveSearches(navMesh: NavMesh, count: number, size: number) {
     if (count <= lastCount && size <= lastSize) return;
     pool.count = Math.max(count, lastCount);
     if (size > lastSize) pool.size = Math.max(size, lastSize * 2);
-    reserveRows(world, pool.count, Search, PathGoal);
-    for (const trait of [Visit, OpenVisit, VisitSlot]) reserveRows(world, pool.count * pool.size, trait);
+    reserveNavMeshEntities(navMesh, pool.count, Search, PathGoal);
+    for (const trait of [Visits, OpenVisits, VisitSlots]) reserveTable(navMesh, trait, pool.count * pool.size);
 
     // From the last one to the first, because each moves to rows after the ones it had.
     for (let search = pool.count - 1; search >= 0; search--) {
@@ -78,7 +89,7 @@ export function reserveSearches(navMesh: NavMesh, count: number, size: number) {
 
 /** The steps of a search, as loops over the columns of a world. Nodes and visits are indices. */
 export const searchLoops = overTables(
-    [Search, Visit, OpenVisit, VisitSlot, NodeRef, Polygon, Links, Link],
+    [Search, Visits, OpenVisits, VisitSlots, NodeRef, Polygon, NodeLinks, Links],
     (
         {
             first: firsts,

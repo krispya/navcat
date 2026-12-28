@@ -2,7 +2,7 @@ import type { World } from 'koota';
 import type { Vec3 } from 'math';
 import { NEI_EXTERNAL, NO_REF, nodeLoops } from '../nav-mesh/nodes';
 import { loopsOf, navMeshOf } from '../nav-mesh/tables';
-import { Link, Links, Neighbour, NodeRef, Opening, Point, Polygon } from '../nav-mesh/traits';
+import { Links, Neighbours, NodeLinks, NodeRef, Openings, Points, Polygon } from '../nav-mesh/traits';
 import { distanceToSegmentSqr, polysOverlap } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { isFiniteVec3, pushRef, type RefList, resized } from '../shared/lists';
@@ -55,7 +55,7 @@ function addPart(out: WallSegments, points: Float64Array, a: number, b: number, 
 
 /** Looking around a polygon, as loops over the columns of a world. */
 export const neighbourhoodLoops = overTables(
-    [NodeRef, Polygon, Links, Link, Point, Neighbour, Opening],
+    [NodeRef, Polygon, NodeLinks, Links, Points, Neighbours, Openings],
     (
         { ref: refs },
         { corners: polys, neighbours: starts },

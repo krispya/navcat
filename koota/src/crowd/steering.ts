@@ -6,12 +6,11 @@ import type { QueryFilter } from '../query/filter';
 import { findLocalNeighbourhood } from '../query/neighbourhood';
 import { POINT_END, POINT_OFF_MESH } from '../query/straight-path';
 import { distanceToSegmentSqr } from '../shared/geometry';
-import { columnsOf } from '../shared/tables';
 import { avoidance, MAX_AVOIDED } from './avoidance';
 import { areValid, findCorners, firstOf, moveOverOffMeshConnection, takeShortcut } from './corridor';
 import {
     Agent,
-    Body,
+    Bodies,
     Corners,
     Corridor,
     Crossing,
@@ -22,7 +21,7 @@ import {
     MAX_WALL_POLYS,
     MAX_WALLS,
     Motion,
-    NearbyBody,
+    NearbyBodies,
     ObstacleAvoidance,
     PathFilter,
     Separation,
@@ -208,8 +207,8 @@ export const steer = system((world) => {
 
 /** Changes the velocity of agents to keep a distance from others. */
 export const separate = system((world) => {
-    const { position: positions, nearby: ranges } = columnsOf(world, Body);
-    const { body: neighbours } = columnsOf(world, NearbyBody);
+    const { position: positions, nearby: ranges } = world.get(Bodies)!.columns;
+    const { body: neighbours } = world.get(NearbyBodies)!.columns;
     world
         .query(Not(Steered), R(Separation), R(Agent), R(Slot), Motion)
         .each(({ weight }, { collisionQueryRange: range, maxSpeed }, { index: slot }, { position, desiredVelocity }) => {
@@ -257,7 +256,7 @@ const velocity = vec3.create();
 /** Copies the desired velocities to the bodies, for agents that avoid each other. */
 export const shareVelocities = system((world) => {
     if (world.query(Slot).length === 0) return;
-    const { desiredVelocity: shared } = columnsOf(world, Body);
+    const { desiredVelocity: shared } = world.get(Bodies)!.columns;
     world.query(R(Slot), Motion).each(({ index: slot }, { desiredVelocity, newVelocity }) => {
         shared[slot * 3] = newVelocity.$0 = desiredVelocity.$0;
         shared[slot * 3 + 1] = newVelocity.$1 = desiredVelocity.$1;
@@ -268,8 +267,8 @@ export const shareVelocities = system((world) => {
 /** Changes the velocity of agents that would run into others or a wall. */
 export const avoidObstacles = system((world) => {
     if (world.query(ObstacleAvoidance).length === 0) return;
-    const { nearby: ranges } = columnsOf(world, Body);
-    const { body: neighbours, distanceSqr: distancesSqr } = columnsOf(world, NearbyBody);
+    const { nearby: ranges } = world.get(Bodies)!.columns;
+    const { body: neighbours, distanceSqr: distancesSqr } = world.get(NearbyBodies)!.columns;
     const { startAvoidance, avoidBody, avoidWall, sampleAdaptive } = avoidance(world);
     world
         .query(Walking, R(ObstacleAvoidance), R(Slot), R(Agent), R(Walls), Motion)

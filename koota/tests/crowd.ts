@@ -6,7 +6,7 @@ import { createRandom } from '../../rust/tests/parity/scenes';
 import { avoidance, reserveAvoidance } from '../src/crowd/avoidance';
 import { crowdActions, isAgentAtTarget, updateCrowd } from '../src/crowd/crowd';
 import {
-    Body,
+    Bodies,
     Corners,
     Corridor,
     Crossing,
@@ -17,7 +17,7 @@ import {
     Lost,
     Motion,
     Navigation,
-    NearbyBody,
+    NearbyBodies,
     ObstacleAvoidance,
     OffNavMesh,
     Requested,
@@ -33,7 +33,6 @@ import { createNearestPoly } from '../src/query/closest';
 import { DEFAULT_FILTER } from '../src/query/filter';
 import { findRandomPoint, findRandomPointAroundCircle } from '../src/query/random';
 import { refsToArray } from '../src/shared/lists';
-import { columnsOf, reserveColumns } from '../src/shared/tables';
 import type { Sections } from './parity';
 
 type Random = () => number;
@@ -117,8 +116,8 @@ export function runCrowd(
         onUpdate?.(update);
         updateCrowd(world, update % 10 === 0 ? 0.1 : 1 / 30);
 
-        const { nearby: ranges } = columnsOf(world, Body);
-        const { body: neighbours } = columnsOf(world, NearbyBody);
+        const { nearby: ranges } = world.get(Bodies)!.columns;
+        const { body: neighbours } = world.get(NearbyBodies)!.columns;
         const indices = new Map(agents.map((agent, i) => [agent.get(Slot)!.index, i]));
         for (const agent of agents) {
             const { position, velocity, desiredVelocity } = agent.get(Motion)!;
@@ -189,8 +188,9 @@ export function runObstacleAvoidance(out: Sections, seed: number, count: number)
     const point = (size: number): Vec3 => [(rand() - 0.5) * size, (rand() - 0.5) * 0.2, (rand() - 0.5) * size];
     const velocity: Vec3 = [0, 0, 0];
     const world: World = createWorld();
-    const all = reserveColumns(world, 13, Body);
     reserveAvoidance(world, 24);
+    world.get(Bodies)!.resize(13);
+    const all = world.get(Bodies)!.columns;
     const { startAvoidance, avoidBody, avoidWall, sampleAdaptive, sampleGrid } = avoidance(world);
     for (let i = 0; i < count; i++) {
         const position = point(1);

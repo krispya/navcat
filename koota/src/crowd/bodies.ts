@@ -1,14 +1,14 @@
 import { Index, R, Self, system } from 'koota';
-import { columnsOf, reserveColumns, rowsOf } from '../shared/tables';
-import { Agent, AgentOrder, Body, GridBody, Motion, NearbyBody, Slot, Walking } from './traits';
+import { reserve } from '../shared/tables';
+import { Agent, AgentOrder, Bodies, GridBodies, Motion, NearbyBodies, Slot, Walking } from './traits';
 
 const byOrder = ({ order }: Readonly<{ order: number }>) => order;
 
-/** Gives every agent a slot, which is the row of its `Body`: its place when the agents are sorted by the order they were added in. */
+/** Gives every agent a slot, which is the row of its `Bodies`: its place when the agents are sorted by the order they were added in. */
 export const assignSlots = system((world) => {
     const agents = world.query(AgentOrder, Slot);
+    world.get(Bodies)!.resize(agents.length);
     if (agents.length === 0) return;
-    reserveColumns(world, agents.length, Body);
     // Agents are in more than one table when they have different traits, and move when another one is removed.
     agents
         .sortBy(AgentOrder, byOrder)
@@ -23,10 +23,12 @@ const SLOTS = 2 ** 21;
 
 /** Copies the bodies, and finds the ones near each other with a grid. */
 export const findNeighbours = system((world) => {
-    const count = world.query(Slot).length;
+    const { count, columns: bodies } = world.get(Bodies)!;
     if (count === 0) return;
-    const { position, velocity, radius, height, queryRange, nearby: ranges } = columnsOf(world, Body);
-    const { cell: cells, body: slots, position: gridPositions, height: gridHeights } = reserveColumns(world, count, GridBody);
+    const { position, velocity, radius, height, queryRange, nearby: ranges } = bodies;
+    const grid = world.get(GridBodies)!;
+    grid.resize(count);
+    const { cell: cells, body: slots, position: gridPositions, height: gridHeights } = grid.columns;
     ranges.fill(0, 0, count * 2);
 
     let walkingCount = 0;
@@ -80,8 +82,8 @@ export const findNeighbours = system((world) => {
     }
 
     let found = 0;
-    let { body: nearby, distanceSqr: distances } = reserveColumns(world, walking, NearbyBody);
-    let capacity = rowsOf(world, NearbyBody);
+    const nearbyBodies = world.get(NearbyBodies)!;
+    let { body: nearby, distanceSqr: distances } = nearbyBodies.columns;
     let firstRowStart = 0;
     let secondRowStart = 0;
     let thirdRowStart = 0;
@@ -95,10 +97,7 @@ export const findNeighbours = system((world) => {
         const column = Math.trunc((x - minX) / cellSize);
         const left = cells[i] - Math.min(column, 1);
         const right = cells[i] + Math.min(width - 1 - column, 1);
-        if (found + walking > capacity) {
-            ({ body: nearby, distanceSqr: distances } = reserveColumns(world, found + walking, NearbyBody));
-            capacity = rowsOf(world, NearbyBody);
-        }
+        if (reserve(nearbyBodies, found + walking)) ({ body: nearby, distanceSqr: distances } = nearbyBodies.columns);
         ranges[slot * 2] = found;
         for (let row = 0; row < 3; row++) {
             // The agents are visited in the order of the grid, so the start of a row of cells only moves forward.

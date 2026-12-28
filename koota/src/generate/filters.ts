@@ -1,8 +1,8 @@
 import type { World } from 'koota';
 import type { int } from '../shared/integers';
-import { columnsOf, overTables } from '../shared/tables';
+import { overTables } from '../shared/tables';
 import { MAX_HEIGHT, NULL_AREA } from './common';
-import { Cell, Heightfield, SolidSpan } from './traits';
+import { Cells, Heightfield, SolidSpans } from './traits';
 
 /**
  * Makes spans walkable when there is a walkable span within `walkableClimb` just below, so that agents can step over curbs
@@ -10,7 +10,7 @@ import { Cell, Heightfield, SolidSpan } from './traits';
  */
 export function filterLowHangingWalkableObstacles(world: World, walkableClimb: number) {
     const { width, height } = world.get(Heightfield)!;
-    const { solid } = columnsOf(world, Cell);
+    const { solid } = world.get(Cells)!.columns;
     const { filterLowHanging } = filterLoops(world);
     for (let z = 0; z < height; z++) filterLowHanging(solid[z * width], solid[(z + 1) * width], walkableClimb);
 }
@@ -25,13 +25,13 @@ export function filterLedgeSpans(world: World, walkableHeight: number, walkableC
 /** Makes spans with less than `walkableHeight` of space above them unwalkable. */
 export function filterWalkableLowHeightSpans(world: World, walkableHeight: number) {
     const { width, height } = world.get(Heightfield)!;
-    const { solid } = columnsOf(world, Cell);
+    const { solid } = world.get(Cells)!.columns;
     const { filterLowHeight } = filterLoops(world);
     for (let z = 0; z < height; z++) filterLowHeight(solid[z * width], solid[(z + 1) * width], walkableHeight);
 }
 
 const filterLoops = overTables(
-    [Cell, SolidSpan],
+    [Cells, SolidSpans],
     ({ solid: starts }, { min: mins, max: maxs, ceiling: ceilings, area: areas }) => {
         /** Filters the spans from `start` up to `end`, which are whole columns. */
         function filterLowHanging(start: int, end: int, walkableClimb: int) {

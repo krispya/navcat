@@ -2,7 +2,7 @@ import type { World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import { NO_REF, nodeLoops } from '../nav-mesh/nodes';
 import { loopsOf, navMeshOf } from '../nav-mesh/tables';
-import { Area, Attached, Link, NodeRef, OffMeshConnection, PartOf } from '../nav-mesh/traits';
+import { Area, Attached, Links, NodeRef, OffMeshConnection, PartOf } from '../nav-mesh/traits';
 import { area2, distanceToSegmentSqr, isSamePoint, isSamePosition } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { isFiniteVec3, type RefList, resized } from '../shared/lists';
@@ -119,7 +119,7 @@ function sideBefore(points: PathPoints, left: Vec3, right: Vec3, start: Vec3): n
 
 /** Pulling a string through a path of nodes, as loops over the columns of a world. */
 export const straightLoops = overTables(
-    [NodeRef, Link, Area],
+    [NodeRef, Links, Area],
     ({ ref: nodeRefs }, { left: lefts, right: rights, edge: edges }, { area: areas }, world) => {
         const { findLink, polyIndex } = nodeLoops(world);
         const { closestOnBoundary } = closestLoops(world);

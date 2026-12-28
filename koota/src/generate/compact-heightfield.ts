@@ -1,10 +1,9 @@
 import type { World } from 'koota';
 import { type int, maxInt, minInt } from '../shared/integers';
-import { columnsOf, overTables, reserveRows } from '../shared/tables';
+import { overTables, reserve } from '../shared/tables';
 import { NULL_AREA } from './common';
-import { SPANS_PER_CELL } from './heightfield';
 import { warn } from './logs';
-import { Cell, CompactHeightfield, Heightfield, OpenSpan, SolidSpan, SpanScratch } from './traits';
+import { Cells, CompactHeightfield, Heightfield, OpenSpans, SolidSpans, SpanScratch } from './traits';
 
 /**
  * How many rows of cells a loop over spans gets per call. Rows can be short, and a call costs as much as the work for a few
@@ -18,13 +17,18 @@ const MAX_LAYERS = 0x3f - 1;
 /** Turns the walkable spans of the heightfield into the open space above them, and connects it. */
 export function buildCompactHeightfield(world: World, walkableHeightVoxels: number, walkableClimbVoxels: number) {
     const { width, height, bounds, cellSize, cellHeight } = world.get(Heightfield)!;
-    // Open spans are made from solid ones, and there is one more that stands for a missing neighbour.
-    const solidCount = columnsOf(world, Cell).solid[width * height];
-    reserveRows(world, Math.max(solidCount, Math.ceil(width * height * SPANS_PER_CELL)) + 1, OpenSpan, SpanScratch);
+    world.add(OpenSpans, SpanScratch);
+    const spans = world.get(OpenSpans)!;
+    // Open spans are made from solid ones, and there is one more that stands for a missing neighbour. All of them start without
+    // anything that the last build left behind.
+    spans.resize(0);
+    spans.resize(world.get(SolidSpans)!.count + 1);
+    reserve(world.get(SpanScratch)!, spans.count);
     const { copyRow, connectRow } = compactLoops(world);
     let spanCount = 1;
     for (let z = 0; z < height; z++) spanCount = copyRow(width, z, spanCount);
-    columnsOf(world, Cell).open[width * height] = spanCount;
+    world.get(Cells)!.columns.open[width * height] = spanCount;
+    spans.resize(spanCount);
     world.upsert(CompactHeightfield, {
         width,
         height,
@@ -36,14 +40,7 @@ export function buildCompactHeightfield(world: World, walkableHeightVoxels: numb
         borderSize: 0,
         maxDistance: 0,
         maxRegions: 0,
-        spanCount,
     });
-    // The spans still have what the last build left behind.
-    const { y, h, area, region, distance, neighbours } = columnsOf(world, OpenSpan);
-    y[0] = h[0] = area[0] = 0;
-    region.fill(0, 0, spanCount);
-    distance.fill(0, 0, spanCount);
-    neighbours.fill(0, 0, spanCount * 4);
 
     let layers = 0;
     for (let z = 0; z < height; z++) {
@@ -55,7 +52,7 @@ export function buildCompactHeightfield(world: World, walkableHeightVoxels: numb
 }
 
 const compactLoops = overTables(
-    [Cell, SolidSpan, OpenSpan],
+    [Cells, SolidSpans, OpenSpans],
     ({ solid: starts, open: cells }, { max: maxs, ceiling: ceilings, area: solidAreas }, { y, h, area: areas, neighbours }) => {
         /** Copies the walkable spans of a row, starting at index `span`. Returns the index after the last one. */
         function copyRow(width: int, z: int, span: int): number {
@@ -180,7 +177,7 @@ const compactLoops = overTables(
  */
 export function spreadDistancesBackwards(world: World) {
     const { width, height } = world.get(CompactHeightfield)!;
-    const { open: cells } = columnsOf(world, Cell);
+    const { open: cells } = world.get(Cells)!.columns;
     const { backwards } = spreadLoops(world);
     // Several rows per call. A span at the end of a row has no span to its right, so it doesn't use what the row after left
     // in `previous`.
@@ -189,7 +186,7 @@ export function spreadDistancesBackwards(world: World) {
     }
 }
 
-const spreadLoops = overTables([OpenSpan, SpanScratch], ({ neighbours }, { value: distances }) => {
+const spreadLoops = overTables([OpenSpans, SpanScratch], ({ neighbours }, { value: distances }) => {
     // Each span waits for the distance of the one after it, which is the slowest part. So everything else is done first. The
     // distance of the last span stays in `previous` to not read it from memory right after writing it.
     //

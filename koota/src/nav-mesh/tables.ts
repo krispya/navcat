@@ -1,39 +1,47 @@
-import type { Columns, Entity, Trait, TraitRecord, World } from 'koota';
+import type { Columns, Entity, ResizableTable, Trait, TraitRecord, World } from 'koota';
 import type { QueryLoops } from '../query/loops';
-import { columnsOf, entitiesOf, type RowsByEntity, reserveRows as reserve, rowsByEntity } from '../shared/tables';
+import {
+    type ColumnsOf,
+    columnsOf,
+    entitiesOf,
+    type RowsByEntity,
+    reserve,
+    reserveEntities,
+    rowsByEntity,
+} from '../shared/tables';
 import {
     Area,
-    BvNode,
+    BvNodes,
     Detail,
-    Face,
-    FoundTile,
-    Link,
+    Faces,
+    FoundTiles,
     Links,
-    Neighbour,
+    Neighbours,
+    NodeLinks,
     NodeRef,
-    Opening,
-    OpenVisit,
-    OutlineEdge,
+    Openings,
+    OpenVisits,
+    OutlineEdges,
     PathGoal,
-    Point,
+    Points,
     Polygon,
     QueryScratch,
     Search,
     TileBounds,
     TileGrid,
-    TilePoly,
+    TileNodes,
     TilePosition,
     TileRows,
     TileSource,
-    Visit,
-    VisitSlot,
+    VisitSlots,
+    Visits,
 } from './traits';
 
 /**
  * The tables of the nav mesh of a world.
  *
- * This isn't data of its own. Koota keeps the same objects for the columns of a table when it grows, so they only have to be looked
- * up once per world.
+ * This isn't data of its own. A table keeps the same object for its columns when it grows, so they only have to be looked up once
+ * per world.
  */
 export type NavMesh = {
     readonly world: World;
@@ -41,24 +49,24 @@ export type NavMesh = {
     // the traits of a node
     readonly refs: Columns<typeof NodeRef>;
     readonly areas: Columns<typeof Area>;
-    readonly nodeLinks: Columns<typeof Links>;
+    readonly nodeLinks: Columns<typeof NodeLinks>;
     readonly polygons: Columns<typeof Polygon>;
     readonly details: Columns<typeof Detail>;
     readonly nodeEntities: readonly Entity[];
 
-    readonly links: Columns<typeof Link>;
-    readonly points: Columns<typeof Point>;
-    readonly faces: Columns<typeof Face>;
-    readonly edges: Columns<typeof OutlineEdge>;
-    readonly neighbours: Columns<typeof Neighbour>;
-    readonly bvNodes: Columns<typeof BvNode>;
+    readonly links: ColumnsOf<typeof Links>;
+    readonly points: ColumnsOf<typeof Points>;
+    readonly faces: ColumnsOf<typeof Faces>;
+    readonly edges: ColumnsOf<typeof OutlineEdges>;
+    readonly neighbours: ColumnsOf<typeof Neighbours>;
+    readonly bvNodes: ColumnsOf<typeof BvNodes>;
 
     // the traits of a tile
     readonly tilePositions: Columns<typeof TilePosition>;
     readonly tileBounds: Columns<typeof TileBounds>;
     readonly tileRows: Columns<typeof TileRows>;
     readonly tileSources: Columns<typeof TileSource>;
-    readonly tilePolys: Columns<typeof TilePoly>;
+    readonly tileNodes: ColumnsOf<typeof TileNodes>;
     readonly tileEntities: readonly Entity[];
     readonly tileRow: RowsByEntity;
     readonly grid: TraitRecord<typeof TileGrid>;
@@ -69,11 +77,11 @@ export type NavMesh = {
     readonly searchEntities: readonly Entity[];
     readonly searchRow: RowsByEntity;
 
-    readonly visits: Columns<typeof Visit>;
-    readonly open: Columns<typeof OpenVisit>;
-    readonly slots: Columns<typeof VisitSlot>;
-    readonly openings: Columns<typeof Opening>;
-    readonly found: Columns<typeof FoundTile>;
+    readonly visits: ColumnsOf<typeof Visits>;
+    readonly open: ColumnsOf<typeof OpenVisits>;
+    readonly slots: ColumnsOf<typeof VisitSlots>;
+    readonly openings: ColumnsOf<typeof Openings>;
+    readonly found: ColumnsOf<typeof FoundTiles>;
     readonly scratch: QueryScratch;
 
     /**
@@ -115,37 +123,39 @@ function makeLoops(navMesh: NavMesh): QueryLoops {
 }
 
 /**
- * `reserveRows` for the tables of a nav mesh. More rows replace the arrays in the columns, so this forgets the loops that the
- * queries made for them. Everything that adds rows to a table of the nav mesh has to go through this.
+ * Makes sure that a table of the nav mesh has at least `count` rows. More rows can replace the arrays in the columns, so this
+ * forgets the loops that the queries made for them. Everything that adds rows has to go through this or `reserveNavMeshEntities`.
  */
-export function reserveRows(world: World, count: number, ...traits: Trait[]): boolean {
-    if (!reserve(world, count, ...traits)) return false;
-    const navMesh = navMeshes.get(world);
-    if (navMesh !== undefined) navMesh.loops = null;
-    return true;
+export function reserveTable(navMesh: NavMesh, trait: Trait, count: number) {
+    if (reserve(navMesh.world.get(trait) as ResizableTable, count)) navMesh.loops = null;
 }
 
-/** Looks up the tables, which all need at least one row. `makeLoops` is the one of the queries. */
+/** Like `reserveTable`, for the nodes, the tiles and the searches. */
+export function reserveNavMeshEntities(navMesh: NavMesh, count: number, ...traits: Trait[]) {
+    if (reserveEntities(navMesh.world, count, ...traits)) navMesh.loops = null;
+}
+
+/** Looks up the tables. There has to be a node, a tile and a search. `makeLoops` is the one of the queries. */
 export function openTables(world: World, makeLoops: (world: World) => QueryLoops): NavMesh {
     const navMesh: NavMesh = {
         world,
         refs: columnsOf(world, NodeRef),
         areas: columnsOf(world, Area),
-        nodeLinks: columnsOf(world, Links),
+        nodeLinks: columnsOf(world, NodeLinks),
         polygons: columnsOf(world, Polygon),
         details: columnsOf(world, Detail),
         nodeEntities: entitiesOf(world, NodeRef),
-        links: columnsOf(world, Link),
-        points: columnsOf(world, Point),
-        faces: columnsOf(world, Face),
-        edges: columnsOf(world, OutlineEdge),
-        neighbours: columnsOf(world, Neighbour),
-        bvNodes: columnsOf(world, BvNode),
+        links: world.get(Links)!.columns,
+        points: world.get(Points)!.columns,
+        faces: world.get(Faces)!.columns,
+        edges: world.get(OutlineEdges)!.columns,
+        neighbours: world.get(Neighbours)!.columns,
+        bvNodes: world.get(BvNodes)!.columns,
         tilePositions: columnsOf(world, TilePosition),
         tileBounds: columnsOf(world, TileBounds),
         tileRows: columnsOf(world, TileRows),
         tileSources: columnsOf(world, TileSource),
-        tilePolys: columnsOf(world, TilePoly),
+        tileNodes: world.get(TileNodes)!.columns,
         tileEntities: entitiesOf(world, TilePosition),
         tileRow: rowsByEntity(world, TilePosition),
         grid: world.get(TileGrid)!,
@@ -153,11 +163,11 @@ export function openTables(world: World, makeLoops: (world: World) => QueryLoops
         pathGoals: columnsOf(world, PathGoal),
         searchEntities: entitiesOf(world, Search),
         searchRow: rowsByEntity(world, Search),
-        visits: columnsOf(world, Visit),
-        open: columnsOf(world, OpenVisit),
-        slots: columnsOf(world, VisitSlot),
-        openings: columnsOf(world, Opening),
-        found: columnsOf(world, FoundTile),
+        visits: world.get(Visits)!.columns,
+        open: world.get(OpenVisits)!.columns,
+        slots: world.get(VisitSlots)!.columns,
+        openings: world.get(Openings)!.columns,
+        found: world.get(FoundTiles)!.columns,
         scratch: world.get(QueryScratch)!,
         loops: null,
         makeLoops,

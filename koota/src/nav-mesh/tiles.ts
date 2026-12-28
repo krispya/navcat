@@ -3,7 +3,7 @@
 import type { World } from 'koota';
 import { vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
-import { overTables, type RowsByEntity, rowsOf } from '../shared/tables';
+import { overTables, type RowsByEntity } from '../shared/tables';
 import { BV, BV_INDEX } from './bv-tree';
 import { attachConnections } from './connections';
 import {
@@ -17,7 +17,7 @@ import {
     reserveLinks,
     reserveNodes,
 } from './nodes';
-import { type NavMesh, navMeshOf, reserveRows } from './tables';
+import { type NavMesh, navMeshOf, reserveNavMeshEntities, reserveTable } from './tables';
 import {
     EXTERNAL_EDGE,
     POLY,
@@ -31,26 +31,26 @@ import {
     type TileData,
 } from './tile';
 import {
-    BvNode,
-    Face,
-    FoundTile,
-    Neighbour,
-    Opening,
-    OutlineEdge,
-    Point,
+    BvNodes,
+    Faces,
+    FoundTiles,
+    Neighbours,
+    Openings,
+    OutlineEdges,
+    Points,
     RowsInUse,
     TILE_IN_USE,
     TileAt,
     TileBounds,
     TileHistory,
     TileKey,
-    TilePoly,
+    TileNodes,
     TilePosition,
     TileRows,
     TileSource,
 } from './traits';
 
-/** the last three bytes of `Link.edge` for a link that covers all of an edge inside a tile */
+/** the last three bytes of `Links.edge` for a link that covers all of an edge inside a tile */
 const INTERNAL_EDGE = INTERNAL_LINK << 8;
 
 /** References have space for this in their sequence number. */
@@ -113,9 +113,9 @@ function tilesAt(navMesh: NavMesh, x: number, y: number): Int32Array {
  * Adding a tile doesn't use these, because every time that it gives the tables new columns, the loops would be made again, and
  * only the first few sets of columns get loops of their own.
  */
-export const tileLoops = overTables([FoundTile, TilePosition], ({ tile: found }, { order }, world) => {
+export const tileLoops = overTables([FoundTiles, TilePosition], ({ tile: found }, { order }, world) => {
     /**
-     * Finds the tiles at every position that a box touches in the xz plane, and puts them in `FoundTile`. Returns how many.
+     * Finds the tiles at every position that a box touches in the xz plane, and puts them in `FoundTiles`. Returns how many.
      *
      * Takes the box and not its four numbers: V8 makes an object of every number that it passes to a function.
      */
@@ -148,7 +148,7 @@ function tileAt(navMesh: NavMesh, x: number, y: number, layer: number): number {
 export function nodesOf(navMesh: NavMesh, tile: number): Int32Array {
     const { polys } = navMesh.tileRows;
     const first = polys[tile * 2];
-    return navMesh.tilePolys.node.subarray(first, first + polys[tile * 2 + 1]);
+    return navMesh.tileNodes.node.subarray(first, first + polys[tile * 2 + 1]);
 }
 
 // --- adding and removing tiles ---
@@ -234,9 +234,9 @@ function allocateTile(navMesh: NavMesh): number {
         rows.unusedTile = navMesh.tileRows.nextUnused[tile];
         return tile;
     }
-    reserveRows(navMesh.world, rows.tiles + 1, TilePosition, TileBounds, TileRows, TileSource);
+    reserveNavMeshEntities(navMesh, rows.tiles + 1, TilePosition, TileBounds, TileRows, TileSource);
     // For queries that touch all tiles.
-    reserveRows(navMesh.world, rows.tiles + 1, FoundTile);
+    reserveTable(navMesh, FoundTiles, navMesh.tileEntities.length);
     return rows.tiles++;
 }
 
@@ -247,12 +247,12 @@ function storeTile(navMesh: NavMesh, tile: number, data: TileData) {
     navMesh.tileSources.data[tile] = data;
     navMesh.tileRows.nextUnused[tile] = TILE_IN_USE;
     const isFull =
-        rows.polys + data.polyCount > rowsOf(world, TilePoly) ||
-        rows.points + data.points.length / 3 > rowsOf(world, Point) ||
-        rows.faces + data.triangles.length / 4 > rowsOf(world, Face) ||
-        rows.edges + data.edges.count > rowsOf(world, OutlineEdge) ||
-        rows.neighbours + data.neis.length > rowsOf(world, Neighbour) ||
-        rows.bvNodes + data.bvTree.length / BV > rowsOf(world, BvNode);
+        rows.polys + data.polyCount > world.get(TileNodes)!.count ||
+        rows.points + data.points.length / 3 > world.get(Points)!.count ||
+        rows.faces + data.triangles.length / 4 > world.get(Faces)!.count ||
+        rows.edges + data.edges.count > world.get(OutlineEdges)!.count ||
+        rows.neighbours + data.neis.length > world.get(Neighbours)!.count ||
+        rows.bvNodes + data.bvTree.length / BV > world.get(BvNodes)!.count;
     if (isFull) repack(navMesh);
     else appendTile(navMesh, tile, data);
 }
@@ -279,13 +279,13 @@ function repack(navMesh: NavMesh) {
     }
     // The first tile often is the only one.
     const slack = rows.points === 0 ? 1 : 2;
-    const nodes = navMesh.tilePolys.node.slice();
-    reserveRows(world, polys * slack, TilePoly);
-    reserveRows(world, points * slack, Point);
-    reserveRows(world, faces * slack, Face);
-    reserveRows(world, edges * slack, OutlineEdge);
-    reserveRows(world, neighbours * slack, Neighbour);
-    reserveRows(world, bvNodes * slack, BvNode);
+    const nodes = navMesh.tileNodes.node.slice();
+    reserveTable(navMesh, TileNodes, polys * slack);
+    reserveTable(navMesh, Points, points * slack);
+    reserveTable(navMesh, Faces, faces * slack);
+    reserveTable(navMesh, OutlineEdges, edges * slack);
+    reserveTable(navMesh, Neighbours, neighbours * slack);
+    reserveTable(navMesh, BvNodes, bvNodes * slack);
     rows.polys = 0;
     rows.points = 0;
     rows.faces = 0;
@@ -406,7 +406,7 @@ function connectInside(navMesh: NavMesh, tile: number, nodes: Int32Array) {
     }
     reserveLinks(navMesh, total);
     // The openings of an edge have a wall on both sides.
-    reserveRows(navMesh.world, most + 2, Opening);
+    reserveTable(navMesh, Openings, most + 2);
 
     const rows = navMesh.world.get(RowsInUse)!;
     const { range, capacity: capacities } = navMesh.nodeLinks;

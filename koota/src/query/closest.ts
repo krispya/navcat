@@ -7,15 +7,15 @@ import { loopsOf, navMeshOf } from '../nav-mesh/tables';
 import { DETAIL_EDGE_BOUNDARY } from '../nav-mesh/tile';
 import { tileLoops } from '../nav-mesh/tiles';
 import {
-    BvNode,
+    BvNodes,
     Detail,
-    Face,
-    FoundTile,
-    Link,
+    Faces,
+    FoundTiles,
     Links,
+    NodeLinks,
     NodeRef,
-    OutlineEdge,
-    Point,
+    OutlineEdges,
+    Points,
     Polygon,
     TileBounds,
 } from '../nav-mesh/traits';
@@ -65,7 +65,7 @@ const box: Box3 = [0, 0, 0, 0, 0, 0];
 
 /** Finding polygons and the points on them, as loops over the columns of a world. Polygons are indices, unless they are called `ref`. */
 export const closestLoops = overTables(
-    [Polygon, Point, Detail, Face, OutlineEdge, TileBounds, BvNode, FoundTile, NodeRef, Links, Link],
+    [Polygon, Points, Detail, Faces, OutlineEdges, TileBounds, BvNodes, FoundTiles, NodeRef, NodeLinks, Links],
     (
         { corners },
         { position: points },

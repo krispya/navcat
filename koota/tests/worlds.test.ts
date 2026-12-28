@@ -40,12 +40,12 @@ import {
     Walking,
 } from '../src';
 import { addSpan, createHeightfield, sortSpans } from '../src/generate/heightfield';
-import { Cell, SolidSpan } from '../src/generate/traits';
+import { Cells, SolidSpans } from '../src/generate/traits';
 import { navMeshOf } from '../src/nav-mesh/tables';
-import { Face, Link, NodeRef, Point, TileBounds, Visit } from '../src/nav-mesh/traits';
+import { Faces, Links, NodeRef, Points, TileBounds, Visits } from '../src/nav-mesh/traits';
 import { ANY_FILTER } from '../src/query/filter';
 import { makeLoops } from '../src/query/loops';
-import { columnsOf, overTables, reserveRows, rowsOf } from '../src/shared/tables';
+import { columnsOf, overTables, reserve } from '../src/shared/tables';
 import { Sections } from './parity';
 import { getTileData, recordNavMesh } from './queries';
 
@@ -112,8 +112,8 @@ test('a heightfield keeps its spans when its tables grow', () => {
         for (let cell = 0; cell < size * size; cell++) addSpan(world, cell, layer * 2, layer * 2 + 1, 1 + (layer & 1), 1);
     }
     sortSpans(world);
-    const { solid: cells } = columnsOf(world, Cell);
-    const { min, max, area } = columnsOf(world, SolidSpan);
+    const { solid: cells } = world.get(Cells)!.columns;
+    const { min, max, area } = world.get(SolidSpans)!.columns;
     expect(cells[size * size]).toBe(size * size * layers);
     for (const cell of [0, 1, size * size - 1]) {
         expect(cells[cell]).toBe(cell * layers);
@@ -182,29 +182,27 @@ test('a crowd can be empty, off the nav mesh, or lose the nav mesh', () => {
 
 test('loops are made again when their columns or the loops they use are new', () => {
     const world = createWorld();
-    reserveRows(world, 1, Point);
-    reserveRows(world, 1, Face);
+    world.add(Points, Faces);
+    for (const trait of [Points, Faces]) reserve(world.get(trait)!, 1);
     const made = { inner: 0, outer: 0, other: 0 };
-    const inner = overTables([Point], ({ position }) => {
+    const inner = overTables([Points], ({ position }) => {
         made.inner++;
         return { first: () => position[0] };
     });
-    const outer = overTables([Face], ({ area }, world) => {
+    const outer = overTables([Faces], ({ area }, world) => {
         made.outer++;
         const { first } = inner(world);
         return () => first() + area[0];
     });
-    const other = overTables([Face], ({ area }) => {
+    const other = overTables([Faces], ({ area }) => {
         made.other++;
         return () => area[0];
     });
     /** Adds rows until the table has new columns. */
-    const grow = (trait: typeof Point | typeof Face) => {
-        const [field] = Object.keys(trait.schema);
-        const before = (columnsOf(world, trait) as Record<string, unknown>)[field];
-        while ((columnsOf(world, trait) as Record<string, unknown>)[field] === before) {
-            reserveRows(world, rowsOf(world, trait) + 1, trait);
-        }
+    const grow = (trait: typeof Points | typeof Faces) => {
+        const table = world.get(trait)!;
+        const [before] = Object.values(table.columns);
+        while (Object.values(table.columns)[0] === before) table.resize(table.count + 1);
     };
 
     const [first, firstOther] = [outer(world), other(world)];
@@ -212,9 +210,9 @@ test('loops are made again when their columns or the loops they use are new', ()
     expect(made).toEqual({ inner: 1, outer: 1, other: 1 });
 
     // The loops that use others follow them to their new columns.
-    grow(Point);
-    columnsOf(world, Point).position[0] = 5;
-    columnsOf(world, Face).area[0] = 2;
+    grow(Points);
+    world.get(Points)!.columns.position[0] = 5;
+    world.get(Faces)!.columns.area[0] = 2;
     const second = outer(world);
     expect(second).not.toBe(first);
     expect(second()).toBe(7);
@@ -224,8 +222,8 @@ test('loops are made again when their columns or the loops they use are new', ()
 
     // Their own columns don't make the others new.
     const innerLoops = inner(world);
-    grow(Face);
-    columnsOf(world, Face).area[0] = 3;
+    grow(Faces);
+    world.get(Faces)!.columns.area[0] = 3;
     expect(outer(world)()).toBe(8);
     expect(inner(world)).toBe(innerLoops);
     expect(other(world)()).toBe(3);
@@ -233,8 +231,8 @@ test('loops are made again when their columns or the loops they use are new', ()
 
     // Each world has its own.
     const second_ = createWorld();
-    reserveRows(second_, 1, Point);
-    reserveRows(second_, 1, Face);
+    second_.add(Points, Faces);
+    for (const trait of [Points, Faces]) reserve(second_.get(trait)!, 1);
     expect(outer(second_)).not.toBe(outer(world));
     expect(made).toEqual({ inner: 3, outer: 4, other: 2 });
     world.destroy();
@@ -276,7 +274,7 @@ test('queries see the tiles that are added after the tables have grown', () => {
     // This can only be attached when the first and the last tile are there. Until then every new tile looks for its ends.
     const connection = { start: first, end: last, radius: 0.3, bidirectional: true, flags: 1, area: 0 };
     const attached = addOffMeshConnection(world, connection);
-    const tables = [NodeRef, Point, Link, Visit, TileBounds] as const;
+    const tables = [NodeRef, Points, Links, Visits, TileBounds] as const;
     const arrays = () => tables.map((trait) => Object.values(columnsOf(world, trait))[0]);
     const growths = tables.map(() => 0);
 

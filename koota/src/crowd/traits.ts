@@ -114,7 +114,7 @@ export const Motion = trait({
 /** When an agent was added. This increases with every agent. */
 export const AgentOrder = trait({ order: f64(0) }).setStorage('table');
 
-/** The place of an agent when they are sorted by `AgentOrder`, which is the row of its `Body` in this update. */
+/** The place of an agent when they are sorted by `AgentOrder`, which is the row of its `Bodies` in this update. */
 export const Slot = trait({ index: i32(0) }).setStorage('table');
 
 /** Where an agent wants to go. How it gets there is in `Navigation`. */
@@ -246,78 +246,92 @@ export const Navigation = machine({
  * What agents need to know about each other. These are entities of their own, so that it doesn't matter which table an agent is in.
  * The body of an agent is in the row `Slot.index`.
  */
-export const Body = trait({
-    position: f64([0, 0, 0]),
-    velocity: f64([0, 0, 0]),
-    desiredVelocity: f64([0, 0, 0]),
-    radius: f64(0),
-    height: f64(0),
-    queryRange: f64(0),
-    /** whether others can push it away */
-    isWalking: u8(0),
-    /** the first `NearbyBody`, and the end */
-    nearby: i32([0, 0]),
-    /** how far it is pushed along x and z */
-    displacement: f64([0, 0]),
-}).setStorage('table');
+export const Bodies = trait([
+    {
+        position: f64([0, 0, 0]),
+        velocity: f64([0, 0, 0]),
+        desiredVelocity: f64([0, 0, 0]),
+        radius: f64(0),
+        height: f64(0),
+        queryRange: f64(0),
+        /** whether others can push it away */
+        isWalking: u8(0),
+        /** the first `NearbyBodies`, and the end */
+        nearby: i32([0, 0]),
+        /** how far it is pushed along x and z */
+        displacement: f64([0, 0]),
+    },
+]);
 
 /** A body that is near another one. */
-export const NearbyBody = trait({
-    body: i32(0),
-    distanceSqr: f64(0),
-}).setStorage('table');
+export const NearbyBodies = trait([
+    {
+        body: i32(0),
+        distanceSqr: f64(0),
+    },
+]);
 
 /** A body in the grid that finds the ones near each other. They are sorted by cell. */
-export const GridBody = trait({
-    cell: f64(0),
-    body: i32(0),
-    position: f64([0, 0, 0]),
-    height: f64(0),
-}).setStorage('table');
+export const GridBodies = trait([
+    {
+        cell: f64(0),
+        body: i32(0),
+        position: f64([0, 0, 0]),
+        height: f64(0),
+    },
+]);
 
 // --- obstacle avoidance ---
 
 /** The agent that looks for a velocity. There is one of these. */
-export const Avoider = trait({
-    position: f64([0, 0, 0]),
-    velocity: f64([0, 0, 0]),
-    desiredVelocity: f64([0, 0, 0]),
-    radius: f64(0),
-    /** how many `AvoidedBody` and `AvoidedWall` there are */
-    bodyCount: i32(0),
-    wallCount: i32(0),
-    /** The turns between two samples on a ring, which are the same for most agents: the cosine and sine, and those of half of it. */
-    divisions: i32(0),
-    turn: f64([0, 0]),
-    halfTurn: f64([0, 0]),
-}).setStorage('table');
+export const Avoider = trait([
+    {
+        position: f64([0, 0, 0]),
+        velocity: f64([0, 0, 0]),
+        desiredVelocity: f64([0, 0, 0]),
+        radius: f64(0),
+        /** how many `AvoidedBodies` and `AvoidedWalls` there are */
+        bodyCount: i32(0),
+        wallCount: i32(0),
+        /** The turns between two samples on a ring, which are the same for most agents: the cosine and sine, and those of half of it. */
+        divisions: i32(0),
+        turn: f64([0, 0]),
+        halfTurn: f64([0, 0]),
+    },
+]);
 
 /** A body that the `Avoider` steers around. All of this is on the xz plane. */
-export const AvoidedBody = trait({
-    velocity: f64([0, 0]),
-    /** the way to its center */
-    offset: f64([0, 0]),
-    /** the squared distance between the outlines, or less than 0 when they overlap */
-    gap: f64(0),
-    /** the direction to its center */
-    direction: f64([0, 0]),
-    /** the side to pass on */
-    side: f64([0, 0]),
-}).setStorage('table');
+export const AvoidedBodies = trait([
+    {
+        velocity: f64([0, 0]),
+        /** the way to its center */
+        offset: f64([0, 0]),
+        /** the squared distance between the outlines, or less than 0 when they overlap */
+        gap: f64(0),
+        /** the direction to its center */
+        direction: f64([0, 0]),
+        /** the side to pass on */
+        side: f64([0, 0]),
+    },
+]);
 
 /** A wall that the `Avoider` steers around. */
-export const AvoidedWall = trait({
-    direction: f64([0, 0]),
-    /** the way from its start to the agent */
-    offset: f64([0, 0]),
-    /** the cross product of those */
-    cross: f64(0),
-    isTouching: u8(0),
-}).setStorage('table');
+export const AvoidedWalls = trait([
+    {
+        direction: f64([0, 0]),
+        /** the way from its start to the agent */
+        offset: f64([0, 0]),
+        /** the cross product of those */
+        cross: f64(0),
+        isTouching: u8(0),
+    },
+]);
 
 /** A velocity to try. */
-export const VelocitySample = trait({
-    velocity: f64([0, 0]),
-    /** where it is around the center, for samples on rings */
-    offset: f64([0, 0]),
-}).setStorage('table');
+export const VelocitySamples = trait([
+    {
+        velocity: f64([0, 0]),
+        /** where it is around the center, for samples on rings */
+        offset: f64([0, 0]),
+    },
+]);

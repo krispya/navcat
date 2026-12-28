@@ -2,7 +2,6 @@ import type { World } from 'koota';
 import type { Box3 } from 'math/shapes';
 import { addTile, createNavMesh } from '../nav-mesh/nav-mesh';
 import { createTile, type TileData } from '../nav-mesh/tile';
-import { columnsOf, reserveColumns } from '../shared/tables';
 import { erodeWalkableArea } from './areas';
 import { buildChunks, forEachChunkInRect } from './chunky-tri-mesh';
 import { NULL_AREA, WALKABLE_AREA } from './common';
@@ -17,7 +16,7 @@ import { buildPolyMeshDetail } from './poly-mesh-detail';
 import { rasterizeTriangles } from './rasterize-triangles';
 import { buildDistanceField, buildRegions } from './regions';
 import { polyMeshDetailToTileDetail, polyMeshToTilePolys } from './tile-polys';
-import { ChunkTriangle, InputTriangle, MeshPoly, PolyMesh } from './traits';
+import { ChunkTriangles, InputTriangles, MeshPolys, PolyMesh } from './traits';
 
 /** Options for `generateSoloNavMesh` and `generateTiledNavMesh`. Distances are in world units, unless noted otherwise. */
 export type NavMeshOptions = {
@@ -98,7 +97,7 @@ export function generateTiledNavMesh(
     createNavMesh(world, [b[0], b[1], b[2]], size, size);
 
     buildChunks(world, positions, indices);
-    const { corners } = columnsOf(world, ChunkTriangle);
+    const { corners } = world.get(ChunkTriangles)!.columns;
     const areas = markInputTriangles(world, positions, corners, Math.floor(indices.length / 3), options.walkableSlopeAngle);
 
     // Tiles need to know about walls next to them, with some space for the outlines to be simplified the same way.
@@ -140,7 +139,10 @@ function markInputTriangles(
     count: number,
     walkableSlopeAngle: number,
 ): Uint8Array {
-    const areas = reserveColumns(world, count, InputTriangle).area.subarray(0, count);
+    world.add(InputTriangles);
+    const triangles = world.get(InputTriangles)!;
+    triangles.resize(count);
+    const areas = triangles.columns.area.subarray(0, count);
     areas.fill(NULL_AREA);
     markWalkableTriangles(positions, indices, areas, walkableSlopeAngle);
     return areas;
@@ -169,10 +171,11 @@ function buildTile(world: World, borderSize: number, x: number, y: number, optio
 
     buildContours(world, options.maxSimplificationError, options.maxEdgeLength);
     buildPolyMesh(world, options.maxVerticesPerPoly);
-    const { polyCount, bounds } = world.get(PolyMesh)!;
-    if (polyCount === 0) return null;
-    const { area, flags } = columnsOf(world, MeshPoly);
-    for (let poly = 0; poly < polyCount; poly++) {
+    const { bounds } = world.get(PolyMesh)!;
+    const meshPolys = world.get(MeshPolys)!;
+    if (meshPolys.count === 0) return null;
+    const { area, flags } = meshPolys.columns;
+    for (let poly = 0; poly < meshPolys.count; poly++) {
         if (area[poly] === WALKABLE_AREA) area[poly] = NULL_AREA;
         if (area[poly] === NULL_AREA) flags[poly] = 1;
     }

@@ -1,17 +1,18 @@
 import type { World } from 'koota';
-import { overTables, reserveRows } from './tables';
-import { SortItem } from './traits';
+import { overTables, reserve } from './tables';
+import { SortItems } from './traits';
 
 /** Runs up to one longer than this are sorted by insertion, before merging them. */
 const RUN = 6;
 
 /** Makes space to sort up to `count` items. */
 export function reserveSort(world: World, count: number) {
-    reserveRows(world, Math.max(1, count), SortItem);
+    world.add(SortItems);
+    reserve(world.get(SortItems)!, count);
 }
 
 /** Sorts items by a number, and keeps items with the same number in order. */
-export const sorter = overTables([SortItem], ({ key: keys, otherKey: otherKeys, other: others }) => {
+export const sorter = overTables([SortItems], ({ key: keys, otherKey: otherKeys, other: others }) => {
     // Comparing numbers that are next to each other is faster than looking up the number of every item.
 
     /** Sorts the items from `start` to `end` in `order` by number `key` of the `size` numbers that `source` has for each. */

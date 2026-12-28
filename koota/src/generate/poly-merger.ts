@@ -1,32 +1,33 @@
 import type { World } from 'koota';
 import type { int } from '../shared/integers';
-import { columnsOf, overTables, reserveRows, rowsOf } from '../shared/tables';
+import { overTables, reserve } from '../shared/tables';
 import { NO_VERTEX } from './common';
 import { next, previous, turn } from './planar';
-import { Merge, MergePoly, MergePolyVertex, MeshVertex } from './traits';
+import { MergePolys, MergePolyVertices, Merges, MeshVertices } from './traits';
 
 const MIN_POLYS = 1024;
 
 /** Makes space to merge `count` triangles. */
 export function reservePolys(world: World, count: number, maxVertices: number) {
     const polys = Math.max(MIN_POLYS, count);
-    reserveRows(world, polys, MergePoly);
-    reserveRows(world, polys * maxVertices, MergePolyVertex);
-    reserveRows(world, polys * 2, Merge);
+    world.add(MergePolys, MergePolyVertices, Merges);
+    reserve(world.get(MergePolys)!, polys);
+    reserve(world.get(MergePolyVertices)!, polys * maxVertices);
+    reserve(world.get(Merges)!, polys * 2);
 }
 
 /**
  * Merges triangles into larger convex polygons, along the longest shared edges first.
  *
  * Set the triangles, and call `mergePolys` with how many there are and the most vertices that a polygon can have. It returns the
- * number of rows of `MergePoly`. `onMerge(a, b)` is called when polygon `b` was merged into `a` and replaced by the last one.
+ * number of `MergePolys` that are left. `onMerge(a, b)` is called when polygon `b` was merged into `a` and replaced by the last one.
  */
 export const polyMerger = overTables(
-    [MergePoly, MergePolyVertex, MeshVertex],
+    [MergePolys, MergePolyVertices, MeshVertices],
     ({ vertexCount: counts }, { vertex: polys, merged }, { position: vertices }, world) => {
-        // There can be more merges than there is space for, and then this gets new columns.
-        let merges = columnsOf(world, Merge);
-        let capacity = rowsOf(world, Merge);
+        // There can be more merges than there is space for. The table gets new arrays then, but its `columns` stay the same object.
+        const table = world.get(Merges)!;
+        const merges = table.columns;
         let mergeCount = 0;
 
         function setTriangle(poly: int, maxVertices: int, a: int, b: int, c: int) {
@@ -171,11 +172,7 @@ export const polyMerger = overTables(
         }
 
         function addMerge(lengthSqr: number, a: int, b: int, edgeA: int, edgeB: int) {
-            if (mergeCount === capacity) {
-                reserveRows(world, mergeCount + 1, Merge);
-                merges = columnsOf(world, Merge);
-                capacity = rowsOf(world, Merge);
-            }
+            reserve(table, mergeCount + 1);
             const merge = mergeCount++;
             merges.lengthSqr[merge] = lengthSqr;
             merges.a[merge] = a;
