@@ -174,7 +174,7 @@ pub fn generate_tiled_nav_mesh<T: Copy + Into<f64> + Sync>(
     tile_size: usize,
     threads: usize,
 ) -> Result<NavMesh, BuildError> {
-    generate_tiles(ctx, None, positions, indices, options, tile_size, threads)
+    generate_tiles(ctx, None, positions, indices, options, tile_size, threads, None)
 }
 
 /// Like [`generate_tiled_nav_mesh`], in the memory of `workspaces`: every thread builds all of its tiles in one of them.
@@ -189,45 +189,136 @@ pub fn generate_tiled_nav_mesh_with_workspaces<T: Copy + Into<f64> + Sync>(
     tile_size: usize,
     threads: usize,
 ) -> Result<NavMesh, BuildError> {
-    generate_tiles(ctx, Some(workspaces), positions, indices, options, tile_size, threads)
+    generate_tiles(ctx, Some(workspaces), positions, indices, options, tile_size, threads, None)
 }
 
-/// Without `workspaces`, every tile gets new memory.
-fn generate_tiles<T: Copy + Into<f64> + Sync>(
+/// Rebuilds tiles whose padded bounds touch `changed` on the xz plane. Supply all the current geometry and
+/// the union of the old and new bounds of the changed triangles. A different grid, scene bounds or options
+/// causes a full rebuild. Discard references to replaced tiles and their nodes.
+pub fn update_tiled_nav_mesh<T: Copy + Into<f64> + Sync>(
     ctx: &mut BuildContext,
-    mut workspaces: Option<&mut Vec<Workspace>>,
+    nav_mesh: &mut NavMesh,
     positions: &[T],
     indices: &[u32],
     options: &NavMeshOptions,
     tile_size: usize,
     threads: usize,
+    changed: Box3,
+) -> Result<(), BuildError> {
+    update_tiles(ctx, None, nav_mesh, positions, indices, options, tile_size, threads, changed)
+}
+
+/// Like [`update_tiled_nav_mesh`], reusing the same scratch memory as [`generate_tiled_nav_mesh_with_workspaces`].
+pub fn update_tiled_nav_mesh_with_workspaces<T: Copy + Into<f64> + Sync>(
+    ctx: &mut BuildContext,
+    workspaces: &mut Vec<Workspace>,
+    nav_mesh: &mut NavMesh,
+    positions: &[T],
+    indices: &[u32],
+    options: &NavMeshOptions,
+    tile_size: usize,
+    threads: usize,
+    changed: Box3,
+) -> Result<(), BuildError> {
+    update_tiles(ctx, Some(workspaces), nav_mesh, positions, indices, options, tile_size, threads, changed)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct TiledBuild {
+    bounds: Box3,
+    options: NavMeshOptions,
+    tile_size: usize,
+}
+
+fn update_tiles<T: Copy + Into<f64> + Sync>(
+    ctx: &mut BuildContext,
+    workspaces: Option<&mut Vec<Workspace>>,
+    nav_mesh: &mut NavMesh,
+    positions: &[T],
+    indices: &[u32],
+    options: &NavMeshOptions,
+    tile_size: usize,
+    threads: usize,
+    changed: Box3,
+) -> Result<(), BuildError> {
+    let tile_size = tile_size.max(1);
+    if !indices.is_empty() {
+        let build = TiledBuild { bounds: calculate_mesh_bounds(positions, indices), options: *options, tile_size };
+        if nav_mesh.tiled_build.as_deref() == Some(&build) {
+            return build_tiles(ctx, workspaces, nav_mesh, positions, indices, &build, threads, Some(changed));
+        }
+    }
+    *nav_mesh = generate_tiles(ctx, workspaces, positions, indices, options, tile_size, threads, Some(nav_mesh))?;
+    Ok(())
+}
+
+/// Without `workspaces`, every tile gets new memory.
+fn generate_tiles<T: Copy + Into<f64> + Sync>(
+    ctx: &mut BuildContext,
+    workspaces: Option<&mut Vec<Workspace>>,
+    positions: &[T],
+    indices: &[u32],
+    options: &NavMeshOptions,
+    tile_size: usize,
+    threads: usize,
+    previous: Option<&NavMesh>,
 ) -> Result<NavMesh, BuildError> {
     let tile_size = tile_size.max(1);
     let world_size = tile_size as f64 * options.cell_size;
-    if indices.is_empty() {
-        return Ok(NavMesh::new([0.0; 3], world_size, world_size));
-    }
-    let bounds = calculate_mesh_bounds(positions, indices);
-    let (width, height) = calculate_grid_size(&bounds, options.cell_size);
+    let bounds = if indices.is_empty() { [0.0; 6] } else { calculate_mesh_bounds(positions, indices) };
     let mut nav_mesh = NavMesh::new([bounds[0], bounds[1], bounds[2]], world_size, world_size);
+    if let Some(previous) = previous {
+        nav_mesh.continue_sequences(previous);
+    }
+    if indices.is_empty() {
+        return Ok(nav_mesh);
+    }
+    let build = TiledBuild { bounds, options: *options, tile_size };
+    build_tiles(ctx, workspaces, &mut nav_mesh, positions, indices, &build, threads, None)?;
+    nav_mesh.tiled_build = Some(Box::new(build));
+    Ok(nav_mesh)
+}
+
+fn build_tiles<T: Copy + Into<f64> + Sync>(
+    ctx: &mut BuildContext,
+    mut workspaces: Option<&mut Vec<Workspace>>,
+    nav_mesh: &mut NavMesh,
+    positions: &[T],
+    indices: &[u32],
+    build: &TiledBuild,
+    threads: usize,
+    changed: Option<Box3>,
+) -> Result<(), BuildError> {
+    let TiledBuild { bounds, ref options, tile_size } = *build;
+    let (width, height) = calculate_grid_size(&bounds, options.cell_size);
+    let size = tile_size as f64 * options.cell_size;
+    let border_size = options.walkable_radius_voxels().max(0) as usize + 3;
+    let border = border_size as f64 * options.cell_size;
+    // Compare the same padded coordinates as rasterization, including exact contact at a seam.
+    let range = |axis: usize, cells: usize| {
+        let mut range = 0..cells.div_ceil(tile_size);
+        if let Some(changed) = changed {
+            while !range.is_empty() && bounds[axis] + (range.start + 1) as f64 * size + border < changed[axis] {
+                range.start += 1;
+            }
+            while !range.is_empty() && bounds[axis] + (range.end - 1) as f64 * size - border > changed[axis + 3] {
+                range.end -= 1;
+            }
+        }
+        range
+    };
+    let (columns, rows) = (range(0, width), range(2, height));
+    let count = columns.len() * rows.len();
+    if count == 0 {
+        return Ok(());
+    }
+    let position = |i: usize| [(columns.start + i / rows.len()) as i32, (rows.start + i % rows.len()) as i32];
 
     // Which triangles can be walked on is found out once, for all tiles.
     let triangles = ChunkyTriMesh::new(positions, indices, TRIANGLES_PER_CHUNK);
     let mut areas = vec![NULL_AREA; triangles.triangles().len()];
     mark_walkable_triangles(positions, triangles.triangles().as_flattened(), &mut areas, options.walkable_slope_angle);
-    let input = TiledInput {
-        positions,
-        triangles,
-        areas,
-        bounds,
-        options,
-        tile_size,
-        // Tiles need to know about walls next to them, with some space for the outlines to be simplified the same way.
-        border_size: options.walkable_radius_voxels().max(0) as usize + 3,
-    };
-    let (columns, rows) = (width.div_ceil(tile_size), height.div_ceil(tile_size));
-    let count = columns * rows;
-    let position = |i: usize| [(i / rows) as i32, (i % rows) as i32];
+    let input = TiledInput { positions, triangles, areas, bounds, options, tile_size, border_size };
     // The memory of a thread, which is only kept when the caller wants it back.
     let build = |ctx: &mut BuildContext, memory: &mut Option<Workspace>, i: usize| match memory {
         Some(workspace) => input.build(ctx, workspace, position(i)),
@@ -240,68 +331,79 @@ fn generate_tiles<T: Copy + Into<f64> + Sync>(
     };
     let threads = threads.min(count);
     let mut memory: Vec<Option<Workspace>> = match &mut workspaces {
-        Some(workspaces) => (0..threads.max(1)).map(|_| Some(workspaces.pop().unwrap_or_default())).collect(),
-        None => vec![None; threads.max(1)],
+        Some(workspaces) => (0..threads).map(|_| Some(workspaces.pop().unwrap_or_default())).collect(),
+        None => vec![None; threads],
     };
     let mut keep = |memory: Vec<Option<Workspace>>| {
         if let Some(workspaces) = &mut workspaces {
             workspaces.extend(memory.into_iter().flatten());
         }
     };
-    if threads <= 1 {
-        let mut result = Ok(());
+    // Finish building every replacement before changing the live mesh. A failed build leaves it usable.
+    let sequence = nav_mesh.next_tile_sequence;
+    let mut pending = Vec::new();
+    let mut accept = |i, tile| {
+        if changed.is_some() {
+            pending.push((i, tile));
+        } else if let Some(tile) = tile {
+            nav_mesh.insert_tile(tile, sequence);
+        }
+    };
+    if threads == 1 {
         for i in 0..count {
             match build(ctx, &mut memory[0], i) {
-                Ok(Some(tile)) => {
-                    nav_mesh.add_tile(tile);
-                }
-                Ok(None) => {}
+                Ok(tile) => accept(i, tile),
                 Err(error) => {
-                    result = Err(error);
-                    break;
+                    keep(memory);
+                    return Err(error);
                 }
             }
         }
         keep(memory);
-        return result.map(|()| nav_mesh);
-    }
-
-    let next = AtomicUsize::new(0);
-    let work = |mut memory: Option<Workspace>| {
-        let mut built = Vec::new();
-        loop {
-            let i = next.fetch_add(1, Ordering::Relaxed);
-            if i >= count {
-                return (built, memory);
+    } else {
+        let next = AtomicUsize::new(0);
+        let work = |mut memory: Option<Workspace>| {
+            let mut built = Vec::new();
+            loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                if i >= count {
+                    return (built, memory);
+                }
+                let mut ctx = BuildContext::new();
+                let tile = build(&mut ctx, &mut memory, i);
+                built.push((i, tile, ctx));
             }
-            let mut ctx = BuildContext::new();
-            let tile = build(&mut ctx, &mut memory, i);
-            built.push((i, tile, ctx));
-        }
-    };
-    let (mut built, memory) = std::thread::scope(|scope| {
-        let mut memory = memory.into_iter();
-        let own = memory.next().flatten();
-        let workers: Vec<_> = memory.map(|memory| scope.spawn(|| work(memory))).collect();
-        let (mut built, own) = work(own);
-        let mut memory = vec![own];
-        for worker in workers {
-            let (tiles, used) = worker.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-            built.extend(tiles);
-            memory.push(used);
-        }
-        (built, memory)
-    });
-    keep(memory);
-    built.sort_unstable_by_key(|&(i, ..)| i);
-    for (_, tile, tile_ctx) in built {
-        ctx.logs.extend(tile_ctx.logs);
-        ctx.times.extend(tile_ctx.times);
-        if let Some(tile) = tile? {
-            nav_mesh.add_tile(tile);
+        };
+        let (mut built, memory) = std::thread::scope(|scope| {
+            let mut memory = memory.into_iter();
+            let own = memory.next().flatten();
+            let workers: Vec<_> = memory.map(|memory| scope.spawn(|| work(memory))).collect();
+            let (mut built, own) = work(own);
+            let mut memory = vec![own];
+            for worker in workers {
+                let (tiles, used) = worker.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+                built.extend(tiles);
+                memory.push(used);
+            }
+            (built, memory)
+        });
+        keep(memory);
+        built.sort_unstable_by_key(|&(i, ..)| i);
+        for (i, tile, tile_ctx) in built {
+            ctx.logs.extend(tile_ctx.logs);
+            ctx.times.extend(tile_ctx.times);
+            accept(i, tile?);
         }
     }
-    Ok(nav_mesh)
+    for (i, tile) in pending {
+        if let Some(tile) = tile {
+            nav_mesh.insert_tile(tile, sequence);
+        } else {
+            let [x, y] = position(i);
+            nav_mesh.remove_tile(x, y, 0);
+        }
+    }
+    Ok(())
 }
 
 struct TiledInput<'a, T> {

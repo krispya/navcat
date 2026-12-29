@@ -1,7 +1,8 @@
 import { system, type World } from 'koota';
 import type { Box3 } from 'math/shapes';
-import { addTile, createNavMesh } from '../nav-mesh/nav-mesh';
+import { addTile, createNavMesh, removeTile } from '../nav-mesh/nav-mesh';
 import { createTile, type TileData } from '../nav-mesh/tile';
+import { TileGrid } from '../nav-mesh/traits';
 import { erodeWalkableArea } from './areas';
 import { buildChunks, forEachChunkInRect } from './chunky-tri-mesh';
 import { NULL_AREA, WALKABLE_AREA } from './common';
@@ -78,28 +79,50 @@ export const generateSoloNavMesh = system(
     },
 );
 
-/** Generates a nav mesh with several tiles. This is the better choice for large scenes, and for scenes that change. */
+/**
+ * Generates a tiled nav mesh from all the current geometry. For a local edit, pass the union of the old and new
+ * bounds of the changed triangles. Only tiles whose padded bounds touch it on the xz plane are replaced.
+ * A first build, a change to the scene bounds or settings, or omitting the box builds the entire mesh.
+ */
 export const generateTiledNavMesh = system(
-    (world, positions: ArrayLike<number>, indices: ArrayLike<number>, options: TiledNavMeshOptions) => {
+    (world, positions: ArrayLike<number>, indices: ArrayLike<number>, options: TiledNavMeshOptions, changed?: Box3) => {
         clearLogs(world);
         const { tileSize, cellSize, cellHeight } = options;
         const size = tileSize * cellSize;
         if (indices.length === 0) return createNavMesh(world, [0, 0, 0], size, size);
         const b = calculateMeshBounds([0, 0, 0, 0, 0, 0], positions, indices);
         const [width, height] = calculateGridSize(b, cellSize);
-        createNavMesh(world, [b[0], b[1], b[2]], size, size);
+        const previous = world.get(TileGrid)?.build;
+        const update = changed && previous && sameBuild(previous, b, options);
+        if (!update) createNavMesh(world, [b[0], b[1], b[2]], size, size);
+
+        // The border includes walls outside the tile and the space needed to simplify its outline.
+        const voxels = toVoxels(options);
+        const borderSize = voxels.radius + 3;
+        const border = borderSize * cellSize;
+        const cells = tileSize + borderSize * 2;
+        const range = (axis: 0 | 2, cells: number) => {
+            let start = 0;
+            let end = Math.ceil(cells / tileSize);
+            if (update) {
+                // Compare the same padded coordinates as rasterization, including exact contact at a seam.
+                while (start < end && b[axis] + (start + 1) * size + border < changed[axis]) start++;
+                while (end > start && b[axis] + (end - 1) * size - border > changed[axis + 3]) end--;
+            }
+            return [start, end];
+        };
+        const [x0, x1] = range(0, width);
+        const [y0, y1] = range(2, height);
+        if (update && (x0 === x1 || y0 === y1)) return;
 
         buildChunks(world, positions, indices);
         const { corners } = world.get(ChunkTriangles)!.columns;
         const areas = markInputTriangles(world, positions, corners, Math.floor(indices.length / 3), options.walkableSlopeAngle);
 
-        // Tiles need to know about walls next to them, with some space for the outlines to be simplified the same way.
-        const voxels = toVoxels(options);
-        const borderSize = voxels.radius + 3;
-        const border = borderSize * cellSize;
-        const cells = tileSize + borderSize * 2;
-        for (let x = 0; x < Math.ceil(width / tileSize); x++) {
-            for (let y = 0; y < Math.ceil(height / tileSize); y++) {
+        // Finish all replacements before changing the live mesh, in case a tile fails to build.
+        const pending: { x: number; y: number; tile: TileData | null }[] = [];
+        for (let x = x0; x < x1; x++) {
+            for (let y = y0; y < y1; y++) {
                 const bounds: Box3 = [
                     b[0] + x * size - border,
                     b[1],
@@ -119,11 +142,25 @@ export const generateTiledNavMesh = system(
                     );
                 });
                 const tile = buildTile(world, borderSize, x, y, options);
-                if (tile) addTile(world, tile);
+                if (update) pending.push({ x, y, tile });
+                else if (tile) addTile(world, tile);
             }
         }
+        for (const { x, y, tile } of pending) {
+            if (tile) addTile(world, tile);
+            else removeTile(world, x, y, 0);
+        }
+        if (!update) world.get(TileGrid)!.build = { bounds: b, options: { ...options } };
     },
 );
+
+function sameBuild(previous: { bounds: Box3; options: TiledNavMeshOptions }, bounds: Box3, options: TiledNavMeshOptions) {
+    for (let i = 0; i < 6; i++) if (previous.bounds[i] !== bounds[i]) return false;
+    for (const key of Object.keys(previous.options) as (keyof TiledNavMeshOptions)[]) {
+        if (previous.options[key] !== options[key]) return false;
+    }
+    return true;
+}
 
 /** Finds out which triangles can be walked on. Returns the areas of all of them. */
 function markInputTriangles(

@@ -9,6 +9,8 @@
 
 import { f64, i32, identifier, machine, relation, trait, u8, type World } from 'koota';
 import type { Vec3 } from 'math';
+import type { Box3 } from 'math/shapes';
+import type { TiledNavMeshOptions } from '../generate/nav-mesh';
 import { DEFAULT_FILTER } from '../query/filter';
 import type { RaycastResult } from '../query/raycast';
 import type { StraightPath } from '../query/straight-path';
@@ -402,6 +404,8 @@ export const emptyGrid = () => ({
     tileWidth: 0,
     /** the size of a tile along z */
     tileHeight: 0,
+    /** The last complete tiled build, so a local edit can only reuse a compatible grid. */
+    build: null as { bounds: Box3; options: TiledNavMeshOptions } | null,
     /** contains every position that ever had a tile */
     minX: Number.POSITIVE_INFINITY,
     minY: Number.POSITIVE_INFINITY,

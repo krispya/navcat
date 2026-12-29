@@ -35,13 +35,19 @@ const [ts, rust, scalar, koota, wasm] = await withTemporaryFolder(async (dir) =>
 let different = 0;
 const rows = [];
 for (const [name, result] of koota) {
-    const others = [ts.get(name), rust.get(name), scalar.get(name)];
+    // The original TypeScript generator only supports full builds.
+    const original = ts.get(name);
+    const native = rust.get(name);
+    const withoutSimd = scalar.get(name);
+    const others = [native, withoutSimd];
+    if (name !== 'edit/world/incremental') others.push(original);
     if (wasm) others.push(wasm.get(name));
     for (const other of others) if (!other) throw new Error(`${name} is missing in one of the implementations`);
-    const same = others.every((other) => other.check === result.check);
+    const full = name === 'edit/world/incremental' ? koota.get('edit/world/full') : undefined;
+    const same = others.every((other) => other.check === result.check) && (!full || full.check === result.check);
     if (!same) different++;
-    const row = { name, ts: others[0].ns, rust: others[1].ns, scalar: others[2].ns, koota: result.ns, same };
-    if (wasm) row.wasm = others[3].ns;
+    const row = { name, ts: original?.ns ?? null, rust: native.ns, scalar: withoutSimd.ns, koota: result.ns, same };
+    if (wasm) row.wasm = wasm.get(name).ns;
     rows.push(row);
 }
 for (const name of ts.keys()) if (!koota.has(name)) throw new Error(`${name} is missing in the Koota port`);
@@ -51,10 +57,12 @@ const header =
 console.log(header + (withWasm ? ' Rust as WebAssembly | relative to Rust |' : ''));
 console.log(`| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |${withWasm ? ' ---: | ---: |' : ''}`);
 for (const { name, ts, rust, scalar, koota, wasm, same } of rows) {
-    const times = [ts, rust, scalar, koota].map(formatTime).join(' | ');
-    const ratios = [(ts / koota).toFixed(1), (koota / rust).toFixed(2), (koota / scalar).toFixed(2)]
-        .map((x) => `${x}x`)
-        .join(' | ');
+    const times = [ts, rust, scalar, koota].map((ns) => (ns === null ? '—' : formatTime(ns))).join(' | ');
+    const ratios = [
+        ts === null ? '—' : `${(ts / koota).toFixed(1)}x`,
+        `${(koota / rust).toFixed(2)}x`,
+        `${(koota / scalar).toFixed(2)}x`,
+    ].join(' | ');
     const inV8 = withWasm ? ` ${formatTime(wasm)} | ${(wasm / rust).toFixed(2)}x |` : '';
     console.log(`| ${name}${same ? '' : ' (different result!)'} | ${times} | ${ratios} |${inV8}`);
 }

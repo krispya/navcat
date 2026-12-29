@@ -32,6 +32,21 @@ updateCrowd(world, 1 / 60); // every frame
 
 [`tests/usage.test.ts`](tests/usage.test.ts) has all of it.
 
+### Updating a tiled nav mesh
+
+Build once in a world, then pass the bounds of an edit to the same system.
+
+```ts
+generateTiledNavMesh(world, positions, indices, options);
+
+// After moving geometry, include both the old and new positions of every affected triangle.
+generateTiledNavMesh(world, positions, indices, options, changedBounds);
+```
+
+Pass the complete current geometry each time. `changedBounds` is a world-space box `[minX, minY, minZ, maxX, maxY, maxZ]`. The generator rebuilds the triangle index, then replaces only tiles whose padded bounds touch the box on the xz plane. A tile that becomes empty is removed. Polygons in untouched tiles keep their entities. Refresh any path that used a replaced polygon.
+
+Omitting the box, changing the scene bounds or changing any build setting triggers a full build. See [the edit tests](tests/tiled-updates.test.ts).
+
 ## The data
 
 There are no classes. Everything that outlives a call is in a trait, and a world has one nav mesh.
@@ -165,13 +180,27 @@ Some of these changes came from [improvements in Koota](#what-koota-could-do-bet
 node koota/bench/run.mjs [filter] [--json results.json] [--repeat times] [--quick] [--wasm]
 ```
 
-This runs navcat, Rust with and without SIMD, and this port one after the other, and compares checksums of the results. `--wasm` adds the Rust port [as WebAssembly](#rust-as-webassembly). `--repeat` does that several times and keeps the fastest. With `NAVCAT_REUSE=1`, Rust builds in memory that it used before, like this port does in a world that had a nav mesh. `FRESH=1` gives every build a new world.
+This runs navcat, Rust with and without SIMD, and this port one after the other, and compares checksums of the results. `--wasm` adds the Rust port [as WebAssembly](#rust-as-webassembly). `--repeat` does that several times and keeps the fastest. With `NAVCAT_REUSE=1`, Rust builds in memory that it used before, like this port does in a world that had a nav mesh. `FRESH=1` gives each solo or tiled generation benchmark a new world per build.
 
 Measured on an Apple M4 Pro with Node 24.14, on one thread, with nothing else running. Koota, Rust and Rust as WebAssembly ran in turns. `nav-test` is the small mesh of the examples. `world` is a generated one of 100 by 100 m with 300 boxes.
 
-Building `world` takes **1.06x** as long as in Rust (1.16x in tiles), and the small `nav-test` 1.32x. On average (geometric mean), crowds take 1.26x and queries 1.36x as long. This port is 5.6x faster than navcat, over all 68 benchmarks.
+Building `world` takes **1.06x** as long as in Rust (1.16x in tiles), and the small `nav-test` 1.32x. On average (geometric mean), crowds take 1.26x and queries 1.36x as long. This port is 5.6x faster than navcat, over the original 68 benchmarks.
 
 Rust itself, [as WebAssembly in the same V8](#rust-as-webassembly), takes 1.29x as long as native for `world`, 1.40x for `nav-test`, 1.36x for crowds and 1.42x for queries.
+
+### Editing a tiled mesh
+
+`node koota/bench/run.mjs edit/world --repeat 2` compares a full rebuild with updating two of 121 tiles. Each run raises a box by 0.9 m and puts it back, checks the link counts in both directions and reports time per edit. Both paths always reuse one Koota world or one Rust workspace on one thread. The original TypeScript generator supplies the full rebuild baseline only.
+
+| Time per edit in `world` | Full rebuild | Incremental |
+| --- | ---: | ---: |
+| Koota | 92.9 ms | 1.98 ms |
+| Rust | 67.4 ms | 1.38 ms |
+| Rust without SIMD | 68.7 ms | 1.41 ms |
+
+The saving depends on how many tiles an edit touches. The initial build still has to generate the whole mesh.
+
+Both ports also use the last watershed queue to finish assigning regions. The solo build of `world` had 508 spans left to check out of 555,730. In three runs with reused memory, the median time for the entire watershed step went from 18.0 to 16.8 ms in Koota and from 13.4 to 12.6 ms in Rust.
 
 ### Generating
 

@@ -217,6 +217,61 @@ fn bench_generate(bench: &Bench, name: &str, scene: &Scene) {
     });
 }
 
+/// Raise a box that straddles a tile boundary and put it back. Both directions count in the checksum.
+/// A single worker reuses its workspace on both paths, independently of the cold-build benchmarks.
+fn bench_edits(bench: &Bench, scene: &Scene) {
+    let mut raised = scene.positions.clone();
+    let mut changed =
+        [f64::INFINITY, f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    // The floor and one other box precede this one. Each box has eight vertices.
+    for v in raised[48..72].chunks_exact_mut(3) {
+        for axis in 0..3 {
+            changed[axis] = changed[axis].min(v[axis] as f64);
+        }
+        v[1] = (v[1] as f64 + 0.9) as f32;
+        for axis in 0..3 {
+            changed[axis + 3] = changed[axis + 3].max(v[axis] as f64);
+        }
+    }
+    for (name, incremental) in [("edit/world/full", false), ("edit/world/incremental", true)] {
+        if !name.contains(&bench.only) {
+            continue;
+        }
+        let mut workspaces = Vec::new();
+        let mut mesh = tiled(scene, 1, Some(&mut workspaces)).expect("a nav mesh");
+        let mut build = |positions: &[f32]| {
+            let ctx = &mut BuildContext::new();
+            if incremental {
+                update_tiled_nav_mesh_with_workspaces(
+                    ctx,
+                    &mut workspaces,
+                    &mut mesh,
+                    positions,
+                    &scene.indices,
+                    &OPTIONS,
+                    TILE_SIZE,
+                    1,
+                    changed,
+                )
+                .expect("updated tiles");
+            } else {
+                mesh = generate_tiled_nav_mesh_with_workspaces(
+                    ctx,
+                    &mut workspaces,
+                    positions,
+                    &scene.indices,
+                    &OPTIONS,
+                    TILE_SIZE,
+                    1,
+                )
+                .expect("a nav mesh");
+            }
+            mesh.nodes().map(|node| node.links.len()).sum::<usize>() as f64
+        };
+        bench.run(name, 2, || build(&raised) * 1e6 + build(&scene.positions));
+    }
+}
+
 const BATCH: usize = 128;
 
 fn bench_queries(bench: &Bench, scene: &str, nav_mesh: &NavMesh) {
@@ -444,6 +499,7 @@ fn main() {
     let world = create_boxes(42, 300, 50.0);
     bench_generate(&bench, "nav-test", &nav_test);
     bench_generate(&bench, "world", &world);
+    bench_edits(&bench, &world);
     if bench.includes("query/") {
         bench_queries(&bench, "nav-test", &solo(&nav_test, None).expect("a nav mesh"));
         bench_queries(&bench, "world", &tiled(&world, 0, None).expect("a nav mesh"));

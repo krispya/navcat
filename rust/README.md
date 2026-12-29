@@ -60,6 +60,29 @@ for _ in 0..2 {
 
 `generate_solo_nav_mesh_with_workspace` and `generate_tiled_nav_mesh_with_workspaces` do the same for whole nav meshes.
 
+### Updating a tiled nav mesh
+
+After `generate_tiled_nav_mesh`, call `update_tiled_nav_mesh` with the existing mesh, the complete current geometry and a world-space box covering both the old and new bounds of the changed triangles. For repeated edits, `update_tiled_nav_mesh_with_workspaces` also accepts the workspaces from the initial build.
+
+```rust
+# use navcat::blocks::{NavMeshOptions, update_tiled_nav_mesh_with_workspaces};
+# use navcat::generate::{BuildContext, BuildError, Workspace};
+# use navcat::query::NavMesh;
+# fn edit(ctx: &mut BuildContext, workspaces: &mut Vec<Workspace>, mesh: &mut NavMesh,
+#     positions: &[f32], indices: &[u32], options: &NavMeshOptions,
+#     [min_x, min_y, min_z, max_x, max_y, max_z]: [f64; 6]) -> Result<(), BuildError> {
+let tile_size = 64;
+let threads = 1;
+update_tiled_nav_mesh_with_workspaces(
+    ctx, workspaces, mesh, positions, indices, options, tile_size, threads,
+    [min_x, min_y, min_z, max_x, max_y, max_z],
+)?;
+# Ok(())
+# }
+```
+
+The generator rebuilds the triangle index and replaces tiles whose padded bounds touch the box on the xz plane. Empty tiles are removed. References to polygons in untouched tiles remain valid. Refresh paths that crossed a replaced tile. A different scene extent, tile size or build setting requires a full rebuild, which the update performs automatically. See [the edit tests](tests/tiled_updates.rs).
+
 Queries that return a list have a variant that ends in `_into`, like `find_path_into`, `find_node_path_into`, `find_straight_path_into`, `find_smooth_path_into`, `move_along_surface_into`, `find_local_neighbourhood_into`, `query_polygons_into`, `raycast_into` and `wall_segments_into`, and `finish_into` for sliced searches. It writes to a result of the caller that can be used again, so that the lists of a result aren't allocated for every query. The benchmarks use these.
 
 A `SlicedNodePathQuery` makes space for visiting every node of the nav mesh, so that a search never has to while it is going on. Keep one and use it for many searches. A `Crowd` shares a few searches between its agents: an agent takes one when it is its turn to look for a long path, and gives it back when the path is found.
@@ -91,4 +114,6 @@ node rust/benches/run.mjs [filter] [--json results.json] [--repeat times] [--qui
 
 With `NAVCAT_REUSE=1`, the Rust side keeps one workspace for all builds of a benchmark instead of allocating a new one for each. The names of the benchmarks are the same.
 
-This runs the same work in TypeScript and Rust, and compares checksums of the results. [`koota/bench/run.mjs`](../koota/bench/run.mjs) does the same with the Koota port next to them. The results are in [its README](../koota/README.md#benchmarks).
+`node koota/bench/run.mjs edit/world` compares full and incremental builds in Koota and Rust. It raises a box by 0.9 m and puts it back, checking the link counts after both edits. Times are per edit. These benchmarks always reuse one workspace on one thread. The original TypeScript generator supplies the full rebuild baseline only.
+
+See the [timings for edits and watershed region building](../koota/README.md#editing-a-tiled-mesh).

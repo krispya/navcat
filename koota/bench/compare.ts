@@ -6,6 +6,7 @@
 import { createWorld, type World } from 'koota';
 import type { Vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
+import { raiseBox } from '../../rust/benches/edit';
 import { bench, MEASURE, median, only, print, quick, WARMUP } from '../../rust/benches/harness';
 import { createBoxes, createRandom, loadNavTest, type Scene } from '../../rust/tests/parity/scenes';
 import { crowdActions, updateCrowd } from '../src/crowd/crowd';
@@ -453,6 +454,22 @@ const boxes = cached(() => {
 });
 benchGenerate('nav-test', navTestScene);
 benchGenerate('world', worldScene);
+
+// Both edits use one world. Charge for one direction and check both, just as in Rust.
+for (const name of ['edit/world/full', 'edit/world/incremental']) {
+    if (!name.includes(only)) continue;
+    const world = createWorld();
+    const { raised, changed } = raiseBox(worldScene);
+    const bounds = name === 'edit/world/incremental' ? changed : undefined;
+    generateTiledNavMesh(world, worldScene.positions, worldScene.indices, tiledOptions);
+    const build = (scene: Scene) => {
+        generateTiledNavMesh(world, scene.positions, scene.indices, tiledOptions, bounds);
+        return countLinks(world);
+    };
+    bench(name, 2, () => build(raised) * 1e6 + build(worldScene));
+    world.destroy();
+}
+
 benchQueries('nav-test', navTest);
 benchQueries('world', boxes);
 if (`crowd/`.startsWith(only) || only.startsWith('crowd/')) {

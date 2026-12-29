@@ -3,9 +3,10 @@
 
 import type { Vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
-import { crowd, generateSoloNavMesh, generateTiledNavMesh } from 'navcat/blocks';
 import * as N from 'navcat';
+import { crowd, generateSoloNavMesh, generateTiledNavMesh } from 'navcat/blocks';
 import { createBoxes, createRandom, loadNavTest, type Scene } from '../tests/parity/scenes';
+import { raiseBox } from './edit';
 import { bench, MEASURE, median, only, print, quick, WARMUP } from './harness';
 
 const options = {
@@ -299,6 +300,11 @@ const navTest = loadNavTest();
 const world = createBoxes(42, 300, 50);
 benchGenerate('nav-test', navTest);
 benchGenerate('world', world);
+if ('edit/world/full'.includes(only)) {
+    const { raised } = raiseBox(world);
+    const build = (scene: Scene) => linkCount(generateTiledNavMesh(scene, tiledOptions).navMesh);
+    bench('edit/world/full', 2, () => build(raised) * 1e6 + build(world));
+}
 if (`query/`.startsWith(only) || only.startsWith('query/')) {
     benchQueries('nav-test', generateSoloNavMesh(navTest, options).navMesh);
     benchQueries('world', generateTiledNavMesh(world, tiledOptions).navMesh);

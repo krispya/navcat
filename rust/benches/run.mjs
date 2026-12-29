@@ -18,12 +18,21 @@ const rows = [];
 for (const [name, result] of rust) {
     // Threads are only an option in Rust: compare with the same work on one thread.
     const other = ts.get(name) ?? ts.get(name.replace(', all cores', ''));
-    if (!other) throw new Error(`${name} is missing in TypeScript`);
+    if (!other && name !== 'edit/world/incremental') throw new Error(`${name} is missing in TypeScript`);
     const inV8 = wasm?.get(name);
     if (wasm && !inV8) throw new Error(`${name} is missing in WebAssembly`);
-    const same = other.check === result.check && (!inV8 || inV8.check === result.check);
+    // The original TypeScript generator only supports full builds.
+    const reference = other ?? rust.get('edit/world/full');
+    const same = (!reference || reference.check === result.check) && (!inV8 || inV8.check === result.check);
     if (!same) different++;
-    rows.push({ name, ts: other.ns, rust: result.ns, wasm: inV8?.ns, speedup: other.ns / result.ns, same });
+    rows.push({
+        name,
+        ts: other?.ns ?? null,
+        rust: result.ns,
+        wasm: inV8?.ns,
+        speedup: other ? other.ns / result.ns : null,
+        same,
+    });
 }
 for (const name of ts.keys()) if (!rust.has(name)) throw new Error(`${name} is missing in Rust`);
 
@@ -34,7 +43,10 @@ console.log(
 for (const row of rows) {
     const note = row.same ? '' : ' (different result!)';
     const inV8 = withWasm ? ` ${formatTime(row.wasm)} | ${(row.wasm / row.rust).toFixed(2)}x |` : '';
-    console.log(`| ${row.name}${note} | ${formatTime(row.ts)} | ${formatTime(row.rust)} | ${row.speedup.toFixed(1)}x |${inV8}`);
+    const speedup = row.speedup === null ? '—' : `${row.speedup.toFixed(1)}x`;
+    console.log(
+        `| ${row.name}${note} | ${row.ts === null ? '—' : formatTime(row.ts)} | ${formatTime(row.rust)} | ${speedup} |${inV8}`,
+    );
 }
 if (jsonPath) writeFileSync(jsonPath, `${JSON.stringify(rows, null, 2)}\n`);
 if (different > 0) {

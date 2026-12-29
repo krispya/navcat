@@ -144,6 +144,7 @@ pub struct NavMesh {
     origin: Vec3,
     tile_width: f64,
     tile_height: f64,
+    pub(crate) tiled_build: Option<Box<crate::blocks::TiledBuild>>,
 
     pub(super) nodes: Vec<Node>,
     node_indices: IndexPool,
@@ -156,6 +157,8 @@ pub struct NavMesh {
     /// contains every position that has a tile: `[min_x, min_y, max_x, max_y]`
     column_bounds: [i32; 4],
     tile_sequences: IntMap<(i32, i32, i32), u32>,
+    /// An update can reuse a node index from a different tile, even after the entire grid changes.
+    pub(crate) next_tile_sequence: u32,
 
     /// indexed by off-mesh connection id
     off_mesh_connections: Vec<Option<OffMeshEntry>>,
@@ -171,6 +174,7 @@ impl NavMesh {
             origin,
             tile_width,
             tile_height,
+            tiled_build: None,
             nodes: Vec::new(),
             node_indices: IndexPool::default(),
             tiles: Vec::new(),
@@ -178,6 +182,7 @@ impl NavMesh {
             columns: IntMap::default(),
             column_bounds: [i32::MAX, i32::MAX, i32::MIN, i32::MIN],
             tile_sequences: IntMap::default(),
+            next_tile_sequence: 0,
             off_mesh_connections: Vec::new(),
             off_mesh_ids: IndexPool::default(),
             off_mesh_sequence: 0,
@@ -316,18 +321,28 @@ impl NavMesh {
 
     /// Adds a tile, and connects it to its neighbours. Replaces the tile at the same position and layer.
     /// Returns the id of the tile.
-    pub fn add_tile(&mut self, mut tile: Tile) -> u32 {
+    pub fn add_tile(&mut self, tile: Tile) -> u32 {
+        let sequence = self.tile_sequences.get(&(tile.x, tile.y, tile.layer)).map_or(0, |s| (s + 1) % MAX_SEQUENCE);
+        self.insert_tile(tile, sequence)
+    }
+
+    /// Continue the old mesh's sequences when an edit requires replacing the whole grid.
+    pub(crate) fn continue_sequences(&mut self, previous: &Self) {
+        self.next_tile_sequence = previous.next_tile_sequence;
+        self.off_mesh_sequence = previous.off_mesh_sequence;
+    }
+
+    /// Every replacement in a generated batch gets the same unused sequence, regardless of its position.
+    pub(crate) fn insert_tile(&mut self, mut tile: Tile, sequence: u32) -> u32 {
         let (x, y) = (tile.x, tile.y);
         self.remove_tile(x, y, tile.layer);
-
-        let sequence = self
-            .tile_sequences
-            .entry((x, y, tile.layer))
-            .and_modify(|sequence| *sequence = (*sequence + 1) % MAX_SEQUENCE)
-            .or_insert(0);
+        self.tile_sequences.insert((x, y, tile.layer), sequence);
+        if sequence == self.next_tile_sequence {
+            self.next_tile_sequence = (sequence + 1) % MAX_SEQUENCE;
+        }
         let id = self.tile_ids.request();
         tile.id = id;
-        tile.sequence = *sequence;
+        tile.sequence = sequence;
         tile.nodes.clear();
         tile.nodes.reserve(tile.poly_count());
         for poly in 0..tile.poly_count() {
