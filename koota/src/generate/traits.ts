@@ -54,7 +54,7 @@ export const Heightfield = trait<{ width: number; height: number; bounds: Box3; 
     bounds: [0, 0, 0, 0, 0, 0],
     cellSize: 0,
     cellHeight: 0,
-}).setStorage('table');
+});
 
 /** The open space above the walkable spans of a `Heightfield`. */
 export const CompactHeightfield = trait<{
@@ -81,7 +81,7 @@ export const CompactHeightfield = trait<{
     maxDistance: 0,
     /** the largest `OpenSpans.region` */
     maxRegions: 0,
-}).setStorage('table');
+});
 
 /**
  * A cell of the grid, at `x + z * width`. Cells hold the first of their spans, and end where the spans of the next cell start.
@@ -239,7 +239,7 @@ export const ContourSet = trait<{
     borderSize: 0,
     /** how far a simplified edge may be from the original one, in voxels */
     maxError: 0,
-}).setStorage('table');
+});
 
 /** The outline of a region, or of a hole in it. */
 export const Contours = trait([
@@ -301,7 +301,7 @@ export const PolyMesh = trait<{
     cellHeight: 0,
     borderSize: 0,
     maxEdgeError: 0,
-}).setStorage('table');
+});
 
 export const MeshVertices = trait([
     {
@@ -535,7 +535,7 @@ export const PolyEdges = trait([
 export const BuildLog = trait<{ level: 'info' | 'warning' | 'error'; message: string }>({
     level: 'info',
     message: '',
-}).setStorage('table');
+});
 
 /** How long a part of a build took. */
-export const BuildTime = trait({ name: '', ms: 0 }).setStorage('table');
+export const BuildTime = trait({ name: '', ms: 0 });

@@ -1,6 +1,4 @@
 // The Koota optimizer reads traits from files that import only packages, types, and files that import only packages themselves.
-//
-// Every trait has a fixed storage, so that Koota doesn't move one while the app runs.
 
 import { type Entity, f64, i32, machine, trait, u8 } from 'koota';
 import { createFilter } from '../query/filter';
@@ -27,7 +25,7 @@ export const Crowd = trait({
     quickSearchIterations: 20,
     /** the `order` of the next agent */
     nextOrder: 0,
-}).setStorage('table');
+});
 
 /** What the systems need for a moment, in memory that is reused from one agent to the next. */
 export type CrowdScratch = {
@@ -44,7 +42,7 @@ export type CrowdScratch = {
 
 export const CrowdScratch = trait((): CrowdScratch => {
     throw new Error('set up the world with createCrowd');
-}).setStorage('table');
+});
 
 // --- agents ---
 
@@ -69,10 +67,10 @@ export const Agent = trait({
      * `completeOffMeshConnection`.
      */
     autoTraverseOffMeshConnections: true,
-}).setStorage('table');
+});
 
 /** Agents with this keep a distance from other agents. */
-export const Separation = trait({ weight: f64(2) }).setStorage('table');
+export const Separation = trait({ weight: f64(2) });
 
 /**
  * Agents with this steer around other agents and walls. A velocity gets a penalty for each of these weights, and the one
@@ -97,10 +95,10 @@ export const ObstacleAvoidance = trait({
     rings: i32(2),
     /** how often to repeat the search around the best sample, each time half as wide */
     depth: i32(5),
-}).setStorage('table');
+});
 
 /** Where an agent can go. */
-export const PathFilter = trait(createFilter).setStorage('table');
+export const PathFilter = trait(createFilter);
 
 export const Motion = trait({
     position: f64([0, 0, 0]),
@@ -109,13 +107,13 @@ export const Motion = trait({
     desiredVelocity: f64([0, 0, 0]),
     /** the velocity after avoiding obstacles */
     newVelocity: f64([0, 0, 0]),
-}).setStorage('table');
+});
 
 /** When an agent was added. This increases with every agent. */
-export const AgentOrder = trait({ order: f64(0) }).setStorage('table');
+export const AgentOrder = trait({ order: f64(0) });
 
 /** The place of an agent when they are sorted by `AgentOrder`, which is the row of its `Bodies` in this update. */
-export const Slot = trait({ index: i32(0) }).setStorage('table');
+export const Slot = trait({ index: i32(0) });
 
 /** Where an agent wants to go. How it gets there is in `Navigation`. */
 export const Target = trait({
@@ -127,7 +125,7 @@ export const Target = trait({
     pathTime: f64(0),
     /** seconds since the last attempt to find a shorter path */
     optimizeTime: f64(0),
-}).setStorage('table');
+});
 
 /**
  * The polygons between an agent and its target.
@@ -139,7 +137,7 @@ export const Corridor = trait({
     target: f64([0, 0, 0]),
     /** the nodes from the position to the target */
     path: createRefList,
-}).setStorage('table');
+});
 
 export const MAX_CORNERS = 3;
 
@@ -150,7 +148,7 @@ export const Corners = trait({
     refs: f64([0, 0, 0]),
     /** `POINT_OFF_MESH` and `POINT_END` */
     flags: i32([0, 0, 0]),
-}).setStorage('table');
+});
 
 export const MAX_WALLS = 8;
 export const MAX_WALL_POLYS = 16;
@@ -168,7 +166,7 @@ export const Walls = trait({
     /** the polygons whose walls were considered */
     polyCount: i32(0),
     polys: f64([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
-}).setStorage('table');
+});
 
 // --- what an agent is doing ---
 

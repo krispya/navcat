@@ -20,7 +20,7 @@ export const NodeRef = trait({
     ref: f64(-1),
     /** when it isn't in use, 1 plus the next one that isn't, or 0 */
     nextUnused: i32(0),
-}).setStorage('table');
+});
 
 /** From a node to its tile, or to its `OffMeshConnection`. */
 export const PartOf = relation({ exclusive: true });
@@ -29,7 +29,7 @@ export const PartOf = relation({ exclusive: true });
 export const Area = trait({
     area: i32(0),
     flags: i32(0),
-}).setStorage('table');
+});
 
 /** The ways out of a node. */
 export const NodeLinks = trait({
@@ -37,7 +37,7 @@ export const NodeLinks = trait({
     range: i32([0, 0]),
     /** how many there is space for */
     capacity: i32(0),
-}).setStorage('table');
+});
 
 /** The outline of a node. An off-mesh connection has no corners. */
 export const Polygon = trait({
@@ -47,7 +47,7 @@ export const Polygon = trait({
     neighbours: i32(0),
     /** twice the area */
     surface: f64(0),
-}).setStorage('table');
+});
 
 /** The height detail of a polygon. */
 export const Detail = trait({
@@ -55,7 +55,7 @@ export const Detail = trait({
     faces: i32([0, 0]),
     /** its first row of `OutlineEdges`, and the end */
     edges: i32([0, 0]),
-}).setStorage('table');
+});
 
 /** A way from one node into another. */
 export const Links = trait([
@@ -139,7 +139,7 @@ export const TilePosition = trait({
     layer: i32(0),
     /** increases with every tile that is added */
     order: f64(0),
-}).setStorage('table');
+});
 
 /** For finding the polygons of a tile that touch a box. */
 export const TileBounds = trait({
@@ -149,7 +149,7 @@ export const TileBounds = trait({
     /** its first row of `BvNodes`, and the end */
     bvNodes: i32([0, 0]),
     walkableClimb: f64(0),
-}).setStorage('table');
+});
 
 /** Which rows a tile has. Those of `Points`, `Faces`, `OutlineEdges` and `Neighbours` are for all of its polygons together. */
 export const TileRows = trait({
@@ -165,7 +165,7 @@ export const TileRows = trait({
      * less than asking whether `TileSource.data` is `null`: that is in an array of objects.
      */
     nextUnused: i32(0),
-}).setStorage('table');
+});
 
 /** `TileRows.nextUnused` of a tile that is in use. */
 export const TILE_IN_USE = -1;
@@ -181,7 +181,7 @@ export const TileNodes = trait([
 export const TileSource = trait({
     /** `null` when the tile isn't in use */
     data: (): TileData | null => null,
-}).setStorage('table');
+});
 
 /** Finds the tiles at a position. See `positionKey` for the numbers. */
 export const TileAt = identifier<number>({ exclusive: false });
@@ -193,7 +193,7 @@ export const TileKey = identifier();
 export const TileHistory = trait({
     /** the last sequence number */
     sequence: -1,
-}).setStorage('table');
+});
 
 // --- off-mesh connections ---
 
@@ -209,7 +209,7 @@ export const OffMeshConnection = trait({
     area: 0,
     /** Increases with every connection that is added. This is the order they are attached in. */
     sequence: 0,
-}).setStorage('table');
+});
 
 /** There is no polygon near one of the ends. */
 export const Detached = trait();
@@ -262,7 +262,7 @@ export const Search = trait({
     bestHeuristic: f64(Number.POSITIVE_INFINITY),
     /** how many nodes it visited the last time that it ran */
     iterations: i32(0),
-}).setStorage('table');
+});
 
 /** What a path search that is spread out over time looks for. */
 export const PathGoal = trait<{
@@ -277,7 +277,7 @@ export const PathGoal = trait<{
     end: () => [0, 0, 0],
     filter: createFilter,
     isAnyAngle: false,
-}).setStorage('table');
+});
 
 /** Nobody uses the search. */
 export const Unused = trait();
@@ -383,7 +383,7 @@ export const emptyGrid = () => ({
 });
 
 /** Where the tiles are. */
-export const TileGrid = trait(emptyGrid).setStorage('table');
+export const TileGrid = trait(emptyGrid);
 
 /** `RowsInUse` of an empty nav mesh. */
 export const noRows = () => ({
@@ -406,18 +406,18 @@ export const noRows = () => ({
 });
 
 /** Which rows of the tables are in use. */
-export const RowsInUse = trait(noRows).setStorage('table');
+export const RowsInUse = trait(noRows);
 
 export const SearchPool = trait(() => ({
     /** how many searches there are */
     count: 0,
     /** how many visits each of them has space for */
     size: 0,
-})).setStorage('table');
+}));
 
 /** What queries need for a moment. A filter can't start another query of the same kind in the same world. */
 export type QueryScratch = { ray: RaycastResult; corners: StraightPath; visited: RefList; corridor: RefList };
 
 export const QueryScratch = trait((): QueryScratch => {
     throw new Error('add a nav mesh with createNavMesh');
-}).setStorage('table');
+});

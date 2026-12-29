@@ -136,6 +136,7 @@ The optimizer got better since this port was written ([what changed](#what-koota
 | an entity for every span, corner and triangle | a row of a table that the world owns |
 | `ChunkyTriMesh` and `PolyMeshDetail`, and counts in three other traits, for how many rows are in use | `count` of the table |
 | `growingColumns`, which kept the columns of a table while rows were added to it | `resize(count + 1)` |
+| `setStorage('table')` on 36 traits | nothing. Koota keeps a trait in tables unless entities keep gaining and losing it, and a query that called `tables()` holds its traits there |
 
 These were tried and stay:
 
