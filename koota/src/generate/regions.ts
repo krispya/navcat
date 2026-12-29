@@ -126,11 +126,8 @@ export const buildRegions = system((world, borderSize: number, minRegionArea: nu
         leftoverLength = length;
     }
 
-    // Expand until every span that can be reached has a region.
-    let length = 0;
-    for (let i = 1; i < spanCount; i++) {
-        if ((labels[i] & REGION_MASK) === 0 && areas[i] !== NULL_AREA) queue[open + length++] = i;
-    }
+    // Only the last level's leftovers can still be unassigned. Skip those that just started a region.
+    const length = addUnlabeled(open, 0, leftover, leftover + leftoverLength);
     expandRegions(NO_LIMIT, open, length);
     for (let i = 1; i < spanCount; i++) regions[i] = labels[i];
     world.set(CompactHeightfield, { borderSize, maxRegions: nextRegion });

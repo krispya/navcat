@@ -130,15 +130,8 @@ pub fn build_regions(
         leftover_length = length;
     }
 
-    // Expand until every span that can be reached has a region.
-    let labels = &*watershed.labels;
-    let mut length = 0;
-    for i in 1..span_count {
-        if region_of(labels[i]) == 0 && areas[i] != NULL_AREA {
-            open[length] = i as u32;
-            length += 1;
-        }
-    }
+    // Only the last level's leftovers can still be unassigned. Skip those that just started a region.
+    let length = watershed.add_unlabeled(open, 0, &leftover[..leftover_length]);
     watershed.expand_regions(usize::MAX, open, length);
 
     for (region, &label) in regions.iter_mut().zip(watershed.labels.iter()).skip(1) {
