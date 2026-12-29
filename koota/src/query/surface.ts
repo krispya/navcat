@@ -1,7 +1,7 @@
 import type { Entity, World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import { NO_REF, polyRow } from '../nav-mesh/nodes';
-import { type NavMesh, navMeshOf } from '../nav-mesh/tables';
+import { NavMesh } from '../nav-mesh/traits';
 import { closestT, distanceToSegmentSqr, lerpPoints } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { createRefList, isFiniteVec3, type RefList } from '../shared/lists';
@@ -145,7 +145,7 @@ export function moveAlongSurface(
     end: Vec3,
     filter: QueryFilter,
 ): boolean {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const { entity: refs } = navMesh.nodes;
     const index = polyRow(navMesh, startRef);
     if (index === -1 || !isFiniteVec3(start) || !isFiniteVec3(end)) return false;

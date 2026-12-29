@@ -3,9 +3,9 @@ import { type Vec3, vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
 import { BV, BV_INDEX, BV_LIMIT, BV_MAX, BV_MIN, BV_Y, GUARD, pack } from '../nav-mesh/bv-tree';
 import { findLink, NO_REF, nodeRow, polyRow } from '../nav-mesh/nodes';
-import { type NavMesh, navMeshOf } from '../nav-mesh/tables';
 import { DETAIL_EDGE_BOUNDARY } from '../nav-mesh/tile';
 import { collectTiles } from '../nav-mesh/tiles';
+import { NavMesh } from '../nav-mesh/traits';
 import { closestT, lerpPoints } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { isFiniteVec3, pushRef, type RefList } from '../shared/lists';
@@ -344,7 +344,7 @@ export function nearestPoly(navMesh: NavMesh, out: Vec3, center: Vec3, halfExten
  * Polygons straight above or below that are within the walkable climb count as having no distance.
  */
 export function findNearestPoly(out: NearestPoly, world: World, center: Vec3, halfExtents: Vec3, filter: QueryFilter): boolean {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const { entity: refs } = navMesh.nodes;
     const index = nearestPoly(navMesh, out.position, center, halfExtents, filter);
     out.ref = index === -1 ? NO_REF : (refs[index] as Entity);
@@ -353,7 +353,7 @@ export function findNearestPoly(out: NearestPoly, world: World, center: Vec3, ha
 
 /** Finds the polygons whose bounds overlap a box. Returns how many. */
 export function queryPolygons(out: RefList, world: World, bounds: Box3, filter: QueryFilter): number {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const { bounds: tileBounds, quantFactor, bvNodes } = navMesh.tileBounds;
     const { packed: tree } = navMesh.bvNodes;
     const { tile: found } = navMesh.found;
@@ -402,7 +402,7 @@ export function queryPolygons(out: RefList, world: World, bounds: Box3, filter: 
 
 /** Finds the closest point on a polygon, including its height detail. Returns whether the reference is to a polygon. */
 export function getClosestPointOnPoly(out: ClosestPoint, world: World, ref: number, position: Vec3): boolean {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const index = polyRow(navMesh, ref);
     if (index === -1) return false;
     out.isOverPoly = closestOnPoly(navMesh, out.position, index, position);
@@ -415,7 +415,7 @@ export function getClosestPointOnPoly(out: ClosestPoint, world: World, ref: numb
  * is to a polygon.
  */
 export function getClosestPointOnPolyBoundary(out: Vec3, world: World, ref: number, position: Vec3): boolean {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const index = polyRow(navMesh, ref);
     if (index === -1 || !isFiniteVec3(position)) return false;
     closestOnBoundary(navMesh, out, index, position);
@@ -424,7 +424,7 @@ export function getClosestPointOnPolyBoundary(out: Vec3, world: World, ref: numb
 
 /** The height of a polygon at a position, or `null` when the position isn't over the polygon. */
 export function getPolyHeight(world: World, ref: number, position: Vec3): number | null {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const index = polyRow(navMesh, ref);
     if (index === -1 || !isOverPoly(navMesh, index, position)) return null;
     surfacePoint(navMesh, candidate, index, position);
@@ -436,7 +436,7 @@ export function getPolyHeight(world: World, ref: number, position: Vec3): number
  * connection. Returns whether the nodes are connected.
  */
 export function getPortalPoints(left: Vec3, right: Vec3, world: World, from: number, to: number): boolean {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const { left: lefts, right: rights } = navMesh.links;
     const a = nodeRow(navMesh, from);
     const b = nodeRow(navMesh, to);
@@ -450,7 +450,7 @@ export function getPortalPoints(left: Vec3, right: Vec3, world: World, from: num
 
 /** Calls `visit` with the reference of every node that a node has a link to. */
 export function forEachLink(world: World, ref: number, visit: (ref: Entity) => void) {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const { entity: refs } = navMesh.nodes;
     const { range: ranges } = navMesh.nodeLinks;
     const { to: ends } = navMesh.links;

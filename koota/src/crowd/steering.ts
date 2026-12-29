@@ -1,7 +1,7 @@
 import { Not, R, Self, system } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import { NO_REF, nodeRow } from '../nav-mesh/nodes';
-import { type NavMesh, navMeshOf } from '../nav-mesh/tables';
+import { NavMesh } from '../nav-mesh/traits';
 import type { QueryFilter } from '../query/filter';
 import { addWallSegments, findLocalNeighbourhood } from '../query/neighbourhood';
 import { POINT_END, POINT_OFF_MESH } from '../query/straight-path';
@@ -44,7 +44,7 @@ const wallIndices = new Int32Array(MAX_WALLS);
 
 /** Collects the walls around agents that moved away from where that was done before. */
 export const updateWalls = system((world) => {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const scratch = world.get(CrowdScratch)!;
     const { nearby, walls: found } = scratch;
     world
@@ -113,7 +113,7 @@ function findNearestWalls(
 
 /** Finds the next corners on the path of every agent, and takes shortcuts. */
 export const updateCorners = system((world) => {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const scratch = world.get(CrowdScratch)!;
     const corners = navMesh.scratch.corners.points;
     world.query(Corners).each((next) => {
@@ -145,7 +145,7 @@ export const updateCorners = system((world) => {
 
 /** Starts to cross an off-mesh connection when an agent reaches it. */
 export const enterOffMeshConnections = system((world) => {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     world
         .query(Walking, Not(Idle), Not(Steered), R(Agent), R(Corners), R(Motion), Corridor, Self)
         .each(({ radius }, { count, positions, refs, flags }, motion, corridor, agent) => {

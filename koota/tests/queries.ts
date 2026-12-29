@@ -4,9 +4,8 @@ import type { Box3 } from 'math/shapes';
 import { createRandom } from '../../rust/tests/parity/scenes';
 import { addOffMeshConnection, removeOffMeshConnection } from '../src/nav-mesh/connections';
 import { addTile, getFlags, removeTile } from '../src/nav-mesh/nav-mesh';
-import { navMeshOf } from '../src/nav-mesh/tables';
 import type { TileData } from '../src/nav-mesh/tile';
-import { Attached, Complete, InProgress, RowsInUse, TileSources, Unreachable } from '../src/nav-mesh/traits';
+import { Attached, Complete, InProgress, NavMesh, RowsInUse, TileSources, Unreachable } from '../src/nav-mesh/traits';
 import {
     createClosestPoint,
     createNearestPoly,
@@ -55,7 +54,7 @@ export function getTileData(world: World): TileData[] {
 }
 
 export function recordNavMesh(out: Sections, section: string, world: World) {
-    const { nodes, areas, nodeLinks, links } = navMeshOf(world);
+    const { nodes, areas, nodeLinks, links } = world.get(NavMesh)!;
     const { entity: refs } = nodes;
     for (let index = 0; index < world.get(RowsInUse)!.nodes.count; index++) {
         if (refs[index] === -1) {
@@ -188,7 +187,7 @@ export function runQueries(out: Sections, world: World, seed: number, count: num
 
         const nodePath = createNodePath();
         addNodePath('node-path', findNodePath(nodePath, world, a.ref, b.ref, a.position, b.position, filter), nodePath);
-        const navMesh = navMeshOf(world);
+        const navMesh = world.get(NavMesh)!;
         const { entity: refs } = navMesh.nodes;
         const { node, state, flags, cost, total, parent, position } = navMesh.visits;
         const visits = Array.from({ length: navMesh.searches.count[MAIN_SEARCH] }, (_, visit) => [

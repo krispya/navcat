@@ -25,9 +25,8 @@ import { buildDistanceField, buildLayerRegions, buildRegions, buildRegionsMonoto
 import { polyMeshDetailToTileDetail, polyMeshToTilePolys } from '../src/generate/tile-polys';
 import { DetailVertices, PolyMesh } from '../src/generate/traits';
 import { addTile, createNavMesh } from '../src/nav-mesh/nav-mesh';
-import { navMeshOf } from '../src/nav-mesh/tables';
 import { createTile } from '../src/nav-mesh/tile';
-import { InProgress, RowsInUse } from '../src/nav-mesh/traits';
+import { InProgress, NavMesh, RowsInUse } from '../src/nav-mesh/traits';
 import {
     createClosestPoint,
     createNearestPoly,
@@ -155,7 +154,7 @@ const benchSteps = (scene: string, { positions, indices }: Scene) => {
 };
 
 const countLinks = (world: World) => {
-    const { range } = navMeshOf(world).nodeLinks;
+    const { range } = world.get(NavMesh)!.nodeLinks;
     const nodes = world.get(RowsInUse)!.nodes.count;
     let count = 0;
     for (let i = 0; i < nodes; i++) count += range[i * 2 + 1];

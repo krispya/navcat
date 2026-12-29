@@ -6,8 +6,7 @@
 
 import { type Vec3, vec3 } from 'math';
 import { INTERNAL_LINK, NO_REF } from '../nav-mesh/nodes';
-import type { NavMesh } from '../nav-mesh/tables';
-import { OpenVisits, Searches, SearchPool, VisitSlots, Visits } from '../nav-mesh/traits';
+import { type NavMesh, OpenVisits, Searches, SearchPool, VisitSlots, Visits } from '../nav-mesh/traits';
 import type { int } from '../shared/integers';
 import { growRefs, pushRef, type RefList } from '../shared/lists';
 import { reserve } from '../shared/tables';

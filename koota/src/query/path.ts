@@ -1,7 +1,7 @@
 import type { World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import { NO_REF, nodeRow, polyRow } from '../nav-mesh/nodes';
-import { type NavMesh, navMeshOf } from '../nav-mesh/tables';
+import { NavMesh } from '../nav-mesh/traits';
 import { copyRefs, growRefs, type RefList } from '../shared/lists';
 import { createNearestPoly, findNearestPoly, type NearestPoly } from './closest';
 import type { QueryFilter } from './filter';
@@ -154,7 +154,7 @@ export function findPath(
     filter: QueryFilter,
     raycastDistance = 0,
 ): PathError | null {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const error = findNodes(navMesh, out, start, end, halfExtents, filter, raycastDistance);
     if (error !== null) return error;
     const { refs, length } = out.nodes;
@@ -178,7 +178,7 @@ export function findSmoothPath(
     filter: QueryFilter,
     options: SmoothPathOptions,
 ): PathError | null {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const { stepSize, slop, maxPoints, raycastDistance = 0 } = options;
     const error = findNodes(navMesh, out, start, end, halfExtents, filter, raycastDistance);
     if (error !== null) return error;

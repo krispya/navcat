@@ -1,8 +1,7 @@
 import type { Entity, World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import { findLink, findLinkTo, NO_REF, nodeRow, polyRow } from '../nav-mesh/nodes';
-import { type NavMesh, navMeshOf } from '../nav-mesh/tables';
-import { Attached, OffMeshConnection, PartOf } from '../nav-mesh/traits';
+import { Attached, NavMesh, OffMeshConnection, PartOf } from '../nav-mesh/traits';
 import { area2, distanceToSegmentSqr, isSamePoint, isSamePosition } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { isFiniteVec3, type RefList, resized } from '../shared/lists';
@@ -382,7 +381,7 @@ export function findStraightPath(
     path: RefList,
     options?: StraightPathOptions,
 ): boolean {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     if (!isFiniteVec3(start) || !isFiniteVec3(end)) {
         out.points.length = 0;
         return false;

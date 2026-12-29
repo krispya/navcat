@@ -1,7 +1,7 @@
 import type { World } from 'koota';
 import type { Vec3 } from 'math';
 import { NEI_EXTERNAL, NO_REF, nodeRow, polyRow } from '../nav-mesh/nodes';
-import { type NavMesh, navMeshOf } from '../nav-mesh/tables';
+import { NavMesh } from '../nav-mesh/traits';
 import { distanceToSegmentSqr, polysOverlap } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { isFiniteVec3, pushRef, type RefList, resized } from '../shared/lists';
@@ -127,7 +127,7 @@ export function findLocalNeighbourhood(
     radius: number,
     filter: QueryFilter,
 ): boolean {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const { entity: refs } = navMesh.nodes;
     const { corners: polys } = navMesh.polygons;
     const { range: ranges } = navMesh.nodeLinks;
@@ -194,7 +194,7 @@ export function getWallSegments(
     filter: QueryFilter,
     includePortals: boolean,
 ): boolean {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     out.length = 0;
     const index = polyRow(navMesh, ref);
     if (index === -1) return false;

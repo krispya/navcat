@@ -2,8 +2,7 @@ import { type Entity, Not, R, Self, system, type World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import { isPoly, isValid } from '../nav-mesh/nav-mesh';
 import { NO_REF, nodeRow, polyRow } from '../nav-mesh/nodes';
-import { navMeshOf } from '../nav-mesh/tables';
-import { Failed, InProgress, Unreachable } from '../nav-mesh/traits';
+import { Failed, InProgress, NavMesh, Unreachable } from '../nav-mesh/traits';
 import { closestOnPoly, createNearestPoly, findNearestPoly } from '../query/closest';
 import {
     finishPartialSearch,
@@ -52,7 +51,7 @@ const nearest = createNearestPoly();
 
 /** Finds a new place or path for agents after the nav mesh changed. */
 export const checkPaths = system((world, dt: number) => {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const { maxAgentRadius } = world.get(Crowd)!;
     const halfExtents = vec3.fromValues(maxAgentRadius, maxAgentRadius, maxAgentRadius);
     world
@@ -153,7 +152,7 @@ function byTurn(a: Entity, b: Entity): number {
 
 /** Looks for a path for a moment, and starts to follow what was found. If there is more to find, the agent waits for it. */
 function startPath(world: World, agent: Entity) {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const { quickSearchIterations } = world.get(Crowd)!;
     const { search, path: found } = world.get(CrowdScratch)!;
     const { isReplan } = agent.get(Requested)!;
@@ -241,7 +240,7 @@ export function releasePathSearches(world: World) {
 
 /** Adds the path that was found to the end of a corridor. In the meantime, the agent moved along it. */
 function extendPath(world: World, agent: Entity, end: Vec3, endRef: number): boolean {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const { path: found, merged } = world.get(CrowdScratch)!;
     const { nodes } = found;
     const { path } = agent.get(Corridor)!;

@@ -7,7 +7,7 @@
 //
 // The Koota optimizer reads traits from files that import only packages, types, and files that import only packages themselves.
 
-import { f64, i32, identifier, machine, relation, trait, u8 } from 'koota';
+import { f64, i32, identifier, machine, relation, trait, u8, type World } from 'koota';
 import type { Vec3 } from 'math';
 import { DEFAULT_FILTER } from '../query/filter';
 import type { RaycastResult } from '../query/raycast';
@@ -448,3 +448,41 @@ export type QueryScratch = { ray: RaycastResult; corners: StraightPath; visited:
 export const QueryScratch = trait((): QueryScratch => {
     throw new Error('add a nav mesh with createNavMesh');
 });
+
+/** The live columns for this world's nav mesh. A resize can replace an array inside a column object. */
+export type NavMesh = Readonly<ReturnType<typeof openTables>>;
+export const NavMesh = trait((): NavMesh => {
+    throw new Error('add a nav mesh with createNavMesh');
+});
+
+/** Look up the live column objects once for this nav mesh. */
+export function openTables(world: World) {
+    return {
+        world,
+        nodes: world.get(Nodes)!.columns,
+        areas: world.get(Areas)!.columns,
+        nodeLinks: world.get(NodeLinks)!.columns,
+        polygons: world.get(Polygons)!.columns,
+        details: world.get(Details)!.columns,
+        links: world.get(Links)!.columns,
+        points: world.get(Points)!.columns,
+        faces: world.get(Faces)!.columns,
+        edges: world.get(OutlineEdges)!.columns,
+        neighbours: world.get(Neighbours)!.columns,
+        bvNodes: world.get(BvNodes)!.columns,
+        tiles: world.get(Tiles)!.columns,
+        tilePositions: world.get(TilePositions)!.columns,
+        tileBounds: world.get(TileBounds)!.columns,
+        tileRows: world.get(TileRows)!.columns,
+        tileSources: world.get(TileSources)!.columns,
+        tileNodes: world.get(TileNodes)!.columns,
+        grid: world.get(TileGrid)!,
+        searches: world.get(Searches)!.columns,
+        visits: world.get(Visits)!.columns,
+        open: world.get(OpenVisits)!.columns,
+        slots: world.get(VisitSlots)!.columns,
+        openings: world.get(Openings)!.columns,
+        found: world.get(FoundTiles)!.columns,
+        scratch: world.get(QueryScratch)!,
+    };
+}

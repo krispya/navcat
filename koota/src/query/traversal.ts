@@ -1,7 +1,7 @@
 import type { Entity } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import { NO_REF } from '../nav-mesh/nodes';
-import type { NavMesh } from '../nav-mesh/tables';
+import type { NavMesh } from '../nav-mesh/traits';
 import type { int } from '../shared/integers';
 import type { QueryFilter } from './filter';
 

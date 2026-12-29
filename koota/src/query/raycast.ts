@@ -1,7 +1,7 @@
 import type { World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import { isPartial, nodeRow, polyRow } from '../nav-mesh/nodes';
-import { type NavMesh, navMeshOf } from '../nav-mesh/tables';
+import { NavMesh } from '../nav-mesh/traits';
 import type { int } from '../shared/integers';
 import { createRefList, isFiniteVec3, pushRef, type RefList } from '../shared/lists';
 import type { QueryFilter } from './filter';
@@ -185,7 +185,7 @@ export function raycast(
     end: Vec3,
     filter: QueryFilter,
 ): boolean {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const index = polyRow(navMesh, startRef);
     if (index === -1 || !isFiniteVec3(start) || !isFiniteVec3(end)) return miss(out);
     castRay(navMesh, out, index, start, end, filter, false, -1);
@@ -205,7 +205,7 @@ export function raycastWithCosts(
     filter: QueryFilter,
     previousRef: number,
 ): boolean {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const index = polyRow(navMesh, startRef);
     if (index === -1 || !isFiniteVec3(start) || !isFiniteVec3(end)) return miss(out);
     castRay(navMesh, out, index, start, end, filter, true, nodeRow(navMesh, previousRef));

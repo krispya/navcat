@@ -1,7 +1,7 @@
 import type { World } from 'koota';
 import type { Vec3 } from 'math';
 import { nodeRow } from '../nav-mesh/nodes';
-import { navMeshOf } from '../nav-mesh/tables';
+import { NavMesh } from '../nav-mesh/traits';
 import { createRefList, isFiniteVec3, pushRef, type RefList } from '../shared/lists';
 import type { QueryFilter } from './filter';
 import { MAIN_SEARCH, resetSearch, runAnyAngle, runSearch, startSearch, traceSearch, traceShortcuts } from './search';
@@ -35,7 +35,7 @@ export function findNodePath(
     filter: QueryFilter,
     raycastDistance = 0,
 ): boolean {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const { best: bests } = navMesh.searches;
     const { nodes } = out;
     nodes.length = 0;

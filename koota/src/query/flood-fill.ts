@@ -1,9 +1,8 @@
 import type { Entity, World } from 'koota';
 import type { Vec3 } from 'math';
 import { nodeRow } from '../nav-mesh/nodes';
-import { navMeshOf } from '../nav-mesh/tables';
 import { nodesOf } from '../nav-mesh/tiles';
-import { RowsInUse } from '../nav-mesh/traits';
+import { NavMesh, RowsInUse } from '../nav-mesh/traits';
 import { addVisit, CLOSED, MAIN_SEARCH, resetSearch, wasVisited } from './search';
 
 /** The search doesn't use positions. */
@@ -21,7 +20,7 @@ export type FloodFill = {
  * Starts that aren't valid are ignored.
  */
 export function floodFill(world: World, starts: number[]): FloodFill {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const { entity: refs } = navMesh.nodes;
     const { range: ranges } = navMesh.nodeLinks;
     const { to: ends } = navMesh.links;

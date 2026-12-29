@@ -53,7 +53,7 @@ There are no classes. Everything that outlives a call is in a trait, and a world
 - **An entity is the identity, and a row is only where its data is.** What a query returns for a polygon is its entity, and that is what an agent keeps in its path. The entity is spawned and destroyed with its tile, so it isn't valid for what replaces it. Its data is in tables of the world, because a query jumps from one polygon to the next and reads only some of it. Rows stay where they are and are used again ([`shared/rows.ts`](src/shared/rows.ts)), so a link can have the row of the polygon it leads to. Only the tables of the nav mesh and a query that is running have rows.
 - **A query looks up a row once, where it starts.** `world.has(ref) ? ref.get(Node)?.row : -1` takes about 20 ns. After that it follows links from row to row. The string pull has a list of entities, and finds the link that leads to the next one instead of looking up each of them.
 - **The state holds its data.** Only `Crossing` has a start, an end and a time. Only `Waiting` has a search, and leaving that state gives the search back, also when the agent is destroyed.
-- **Queries share a view of the nav mesh.** [`navMeshOf(world)`](src/nav-mesh/tables.ts) gives them the column objects for that world. Koota keeps each object when a table grows, even if it replaces the arrays inside.
+- **Queries share a view of the nav mesh.** The [`NavMesh` world trait](src/nav-mesh/traits.ts) holds the column objects for that world. Queries read it with `world.get(NavMesh)` and pass it to their helpers. Each column object stays live as its table grows. Resetting the world drops the view along with the tables.
 - **Not in traits**: what a query returns, which is a plain object of the caller; `TileData`, which is what a file with a tile would have; and a few vectors that a function needs for a moment.
 - **A query never spawns.** Inside a walk, Koota waits with new entities until the walk ends. So space for searches is made when the nav mesh changes. For the same reason, the path searches of a crowd, which change the state of their agent, run in loops over `query(...).toArray()`.
 
@@ -243,7 +243,7 @@ Rust itself, [as WebAssembly in the same V8](#rust-as-webassembly), takes 1.29x 
 
 The earlier Vite plugin generated copies of each loop so V8 could specialize them for different arrays. Removing it reduced the unminified library from 1.15 MB to 465 kB. Removing the remaining TypeScript loop cache brought it to 447 kB.
 
-These are median times for `world` on Node 24.14 across three runs per case, each in a separate process. Both builds use the Koota optimizer. The earlier build cached functions for each world's arrays and processed spans in batches. The current systems walk the active spans directly.
+These are median times for `world` on Node 24.14 across three runs per case, each in a separate process. Both builds used the Koota optimizer and kept the nav mesh in a registry. The earlier build cached functions for each world's arrays and processed spans in batches. The [systems version](https://github.com/krispya/navcat/commit/33639b60dc13dc002a921423da5e3d08654a4af4) walked the active spans directly.
 
 | Build | Cached functions | Systems |
 | --- | ---: | ---: |
@@ -258,6 +258,22 @@ In separate runs across both scenes, queries took 1% more time and crowd updates
 In an earlier experiment, capturing the row count along with the arrays barely changed the timings. Reading the count at the start of a pass also lets the same code handle a smaller table.
 
 An experiment with [Koota #549](https://github.com/pmndrs/koota/pull/549) also specialized loops at runtime. Its threshold of 2<sup>24</sup> iterations over the same arrays took dozens of builds to reach on `world`.
+
+### World trait lookups
+
+The [`NavMesh` world trait](src/nav-mesh/traits.ts) replaced a registry that remembered the last world. Across 34 queries on Node 24.14, reading the trait took 6–8% more time overall (geometric mean across queries in two runs). Looking up each table separately throughout the algorithms took 3.5 times as long as using the registry. One shared view keeps the cost to a single lookup at each query entry point.
+
+To estimate what a compiler could save, we tested specialized world reads in a local production bundle. For records stored as a whole, the generated code went straight to the record in the world's row when it could. It kept the standard getter as a fallback. Specializing just `world.get(NavMesh)` reduced the query gap from 8% to 5% in the same run.
+
+A solo build of `world` made about 44,000 calls to `world.get` and three to `world.set`. Those counts exclude direct writes to columns. The following times are medians of three separate processes per build. The read and write prototype specialized world reads and routed writes directly to the world setter. A separate experiment skipped redundant zero fills on the first allocation of typed columns.
+
+| Solo build of `world` | Reused world | Fresh world |
+| --- | ---: | ---: |
+| Current systems | 87.3 ms | 124.0 ms |
+| Specialized reads and writes | 87.3 ms | 126.5 ms |
+| Skip redundant zero fills | 86.4 ms | 125.3 ms |
+
+Neither experiment recovered the time saved by caching loops. In a fresh world the largest extra costs were in watershed partitioning, tracing contours and building the polygon and detail meshes. Both experiments reproduced all 68 benchmark checksums.
 
 ### Queries and crowds
 

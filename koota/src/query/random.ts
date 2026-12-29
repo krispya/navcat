@@ -1,8 +1,7 @@
 import type { Entity, World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import { polyRow } from '../nav-mesh/nodes';
-import { type NavMesh, navMeshOf } from '../nav-mesh/tables';
-import { RowsInUse } from '../nav-mesh/traits';
+import { NavMesh, RowsInUse } from '../nav-mesh/traits';
 import { area2, distanceToSegmentSqr } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { isFiniteVec3 } from '../shared/lists';
@@ -63,7 +62,7 @@ function pickPoint(navMesh: NavMesh, out: NearestPoly, index: int, random: Rando
  * that passes the filter.
  */
 export function findRandomPoint(out: NearestPoly, world: World, filter: QueryFilter, random: Random): boolean {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const { surface: surfaces } = navMesh.polygons;
     const { entity: tileEntities } = navMesh.tiles;
     const { polys: tilePolys } = navMesh.tileRows;
@@ -107,7 +106,7 @@ export function findRandomPointAroundCircle(
     filter: QueryFilter,
     random: Random,
 ): boolean {
-    const navMesh = navMeshOf(world);
+    const navMesh = world.get(NavMesh)!;
     const { corners, surface: surfaces } = navMesh.polygons;
     const { range: ranges } = navMesh.nodeLinks;
     const { to: ends, left: lefts, right: rights } = navMesh.links;

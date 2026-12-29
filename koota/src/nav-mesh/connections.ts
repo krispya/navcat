@@ -5,8 +5,7 @@ import { type Vec3, vec3 } from 'math';
 import { nearestPoly } from '../query/closest';
 import { DEFAULT_FILTER } from '../query/filter';
 import { addLink, allocateConnectionNode, nodeRow, releaseNode, removeLinks, reserveNodes } from './nodes';
-import { type NavMesh, navMeshOf } from './tables';
-import { Attached, Attachment, Detached, OffMeshConnection, RowsInUse } from './traits';
+import { Attached, Attachment, Detached, NavMesh, OffMeshConnection, RowsInUse } from './traits';
 
 export type OffMeshConnectionParams = {
     start: Vec3;
@@ -28,7 +27,7 @@ export function addOffMeshConnection(world: World, params: OffMeshConnectionPara
     const { start, end, radius, bidirectional, flags, area } = params;
     const sequence = rows.connectionSequence++;
     const connection = world.spawn(OffMeshConnection({ start, end, radius, bidirectional, flags, area, sequence }), Attachment);
-    attach(navMeshOf(world), connection);
+    attach(world.get(NavMesh)!, connection);
     return connection;
 }
 
@@ -36,15 +35,16 @@ export function addOffMeshConnection(world: World, params: OffMeshConnectionPara
 export function updateOffMeshConnection(world: World, connection: Entity, params: OffMeshConnectionParams): boolean {
     if (!connection.has(Attachment)) return false;
     const { start, end, radius, bidirectional, flags, area } = params;
-    detach(navMeshOf(world), connection);
+    const navMesh = world.get(NavMesh)!;
+    detach(navMesh, connection);
     connection.set(OffMeshConnection, { start, end, radius, bidirectional, flags, area });
-    return attach(navMeshOf(world), connection);
+    return attach(navMesh, connection);
 }
 
 /** Removes an off-mesh connection. Returns whether there was one. */
 export function removeOffMeshConnection(world: World, connection: Entity): boolean {
     if (!connection.has(Attachment)) return false;
-    detach(navMeshOf(world), connection);
+    detach(world.get(NavMesh)!, connection);
     connection.destroy();
     return true;
 }

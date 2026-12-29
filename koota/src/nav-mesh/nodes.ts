@@ -6,8 +6,7 @@ import { reserveSearches } from '../query/search';
 import type { int } from '../shared/integers';
 import { releaseRow, takeRow } from '../shared/rows';
 import { reserve } from '../shared/tables';
-import type { NavMesh } from './tables';
-import { Areas, Details, Links, Node, NodeLinks, Nodes, Openings, PartOf, Polygons, RowsInUse } from './traits';
+import { Areas, Details, Links, type NavMesh, Node, NodeLinks, Nodes, Openings, PartOf, Polygons, RowsInUse } from './traits';
 
 /** Stands for no node. An entity is never -1. */
 export const NO_REF = -1 as Entity;

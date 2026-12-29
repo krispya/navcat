@@ -46,7 +46,7 @@ import {
 } from '../src';
 import { addSpan, createHeightfield, sortSpans } from '../src/generate/heightfield';
 import { Cells, OpenSpans, SolidSpans, SpanScratch } from '../src/generate/traits';
-import { Links, Node, Nodes, Points, TileBounds, Visits } from '../src/nav-mesh/traits';
+import { Links, NavMesh, Node, Nodes, Points, TileBounds, Visits } from '../src/nav-mesh/traits';
 import { ANY_FILTER } from '../src/query/filter';
 import { nameNodes } from './names';
 import { Sections } from './parity';
@@ -103,6 +103,20 @@ test('a build leaves nothing behind for the next one', () => {
         buildFloors(world, 14, [0, 3, 6]);
         expect(serialize(world)).toBe(large);
     }
+    world.destroy();
+});
+
+test('resetting a world drops its nav mesh and the next build uses the new tables', () => {
+    const world = createWorld();
+    const nearest = createNearestPoly();
+    buildFloors(world, 6, [0]);
+    expect(findNearestPoly(nearest, world, [3, 0, 3], [1, 1, 1], ANY_FILTER)).toBe(true);
+
+    world.reset();
+    expect(world.has(NavMesh)).toBe(false);
+    buildFloors(world, 6, [8]);
+    expect(findNearestPoly(nearest, world, [3, 0, 3], [1, 1, 1], ANY_FILTER)).toBe(false);
+    expect(findNearestPoly(nearest, world, [3, 8, 3], [1, 1, 1], ANY_FILTER)).toBe(true);
     world.destroy();
 });
 

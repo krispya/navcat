@@ -19,7 +19,6 @@ import {
     reserveLinks,
     reserveNodes,
 } from './nodes';
-import type { NavMesh } from './tables';
 import {
     EXTERNAL_EDGE,
     POLY,
@@ -36,6 +35,7 @@ import {
     BvNodes,
     Faces,
     FoundTiles,
+    type NavMesh,
     Neighbours,
     Openings,
     OutlineEdges,

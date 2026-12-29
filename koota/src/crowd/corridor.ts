@@ -3,7 +3,7 @@
 import type { World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import { NO_REF, nodeRow } from '../nav-mesh/nodes';
-import type { NavMesh } from '../nav-mesh/tables';
+import type { NavMesh } from '../nav-mesh/traits';
 import type { QueryFilter } from '../query/filter';
 import { mergeCorridorStart, removeFirst } from '../query/path';
 import { raycast } from '../query/raycast';
