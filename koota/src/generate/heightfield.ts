@@ -1,7 +1,7 @@
-import type { World } from 'koota';
+import { system, type World } from 'koota';
 import type { Box3 } from 'math/shapes';
 import type { int } from '../shared/integers';
-import { overTables, reserve } from '../shared/tables';
+import { type ColumnsOf, reserve } from '../shared/tables';
 import { MAX_HEIGHT } from './common';
 import { Cells, Heightfield, SlotPool, SolidSlots, SolidSpans } from './traits';
 
@@ -22,138 +22,118 @@ export function calculateGridSize(bounds: Box3, cellSize: number): [width: numbe
 }
 
 /**
- * Spans per cell that there is space for from the start. Most scenes need fewer. Tables that grow get new columns, and then the
- * loops over them are compiled again.
+ * Initial slots per cell. Reserving space up front lets most scenes reuse the same arrays throughout rasterization.
  */
 export const SPANS_PER_CELL = 1.5;
 
 /** Starts an empty heightfield, to rasterize shapes to. Replaces the last one of the world. */
-export function createHeightfield(
-    world: World,
-    width: number,
-    height: number,
-    bounds: Box3,
-    cellSize: number,
-    cellHeight: number,
-) {
-    world.upsert(Heightfield, { width, height, bounds, cellSize, cellHeight });
-    world.add(Cells, SolidSlots, SlotPool);
-    const count = width * height;
-    const cells = world.get(Cells)!;
-    cells.resize(count + 1);
-    cells.columns.slot.fill(NO_SPAN, 0, count);
-    reserve(world.get(SolidSlots)!, Math.ceil(count * SPANS_PER_CELL) + 1);
-    const pool = world.get(SlotPool)!;
-    pool.resize(1);
-    pool.columns.end[0] = SPAN;
-    pool.columns.unused[0] = NO_SPAN;
-}
+export const createHeightfield = system(
+    (world, width: number, height: number, bounds: Box3, cellSize: number, cellHeight: number) => {
+        world.upsert(Heightfield, { width, height, bounds, cellSize, cellHeight });
+        world.add(Cells, SolidSlots, SlotPool);
+        const count = width * height;
+        const cells = world.get(Cells)!;
+        cells.resize(count + 1);
+        cells.columns.slot.fill(NO_SPAN, 0, count);
+        reserve(world.get(SolidSlots)!, Math.ceil(count * SPANS_PER_CELL) + 1);
+        const pool = world.get(SlotPool)!;
+        pool.resize(1);
+        pool.columns.end[0] = SPAN;
+        pool.columns.unused[0] = NO_SPAN;
+    },
+);
 
 /**
  * Adds a span to the cell `x + z * width`, and merges it with every span it touches. The higher area wins when the tops are
  * within `mergeThreshold` of each other.
  */
 export function addSpan(world: World, cell: number, min: number, max: number, area: number, mergeThreshold: number) {
-    reserveSpans(world, 1);
-    solidLoops(world).addSpan(cell, min, max, area, mergeThreshold);
-}
-
-/** Makes space for `count` more spans, for loops that add them with `spanAdder`. Those have to be made after this. */
-export function reserveSpans(world: World, count: number) {
-    reserve(world.get(SolidSlots)!, world.get(SlotPool)!.columns.end[0] / SPAN + count);
+    const slots = world.get(SolidSlots)!;
+    const pool = world.get(SlotPool)!.columns;
+    reserve(slots, pool.end[0] / SPAN + 1);
+    insertSpan(world.get(Cells)!.columns.slot, slots.columns.span, pool, cell, min, max, area, mergeThreshold);
 }
 
 /** Sorts the spans of the heightfield by cell, for the filters. */
-export function sortSpans(world: World) {
+export const sortSpans = system((world) => {
     const { width, height } = world.get(Heightfield)!;
     world.add(SolidSpans);
     const spans = world.get(SolidSpans)!;
     // Merged spans leave some slots unused, so there can be fewer in the end.
     spans.resize(world.get(SlotPool)!.columns.end[0] / SPAN);
-    const copyRow = sortLoops(world);
+    const cells = width * height;
+    const { slot, solid } = world.get(Cells)!.columns;
+    const { span: slots } = world.get(SolidSlots)!.columns;
+    const { min, max, ceiling, area } = spans.columns;
     let count = 0;
-    for (let z = 0; z < height; z++) count = copyRow(z * width, (z + 1) * width, count);
-    world.get(Cells)!.columns.solid[width * height] = count;
+    for (let cell = 0; cell < cells; cell++) {
+        solid[cell] = count;
+        let span = slot[cell];
+        while (span !== NO_SPAN) {
+            const next = slots[span];
+            min[count] = slots[span + SPAN_MIN];
+            max[count] = slots[span + SPAN_MAX];
+            area[count] = slots[span + SPAN_AREA];
+            ceiling[count] = next === NO_SPAN ? MAX_HEIGHT : slots[next + SPAN_MIN];
+            count++;
+            span = next;
+        }
+    }
+    solid[cells] = count;
     spans.resize(count);
-}
+});
 
-/** Returns the function that adds a span to the heightfield, without checking that there is space for it. */
-export function spanAdder(world: World): SolidLoops['addSpan'] {
-    return solidLoops(world).addSpan;
-}
+/** Insert a span after reserving space for it in the slot pool. */
+export function insertSpan(
+    cells: Int32Array,
+    spans: Int32Array,
+    pool: ColumnsOf<typeof SlotPool>,
+    cell: int,
+    min: int,
+    max: int,
+    area: int,
+    mergeThreshold: int,
+) {
+    const { unused } = pool;
+    let previous = NO_SPAN;
+    let current = cells[cell];
 
-type SolidLoops = { addSpan: (cell: number, min: number, max: number, area: number, mergeThreshold: number) => void };
-
-const solidLoops = overTables([Cells, SolidSlots, SlotPool], ({ slot: cells }, { span: solid }, { end, unused }): SolidLoops => {
-    /** Adds a span without checking that there is space for it. */
-    function addSpan(cell: int, min: int, max: int, area: int, mergeThreshold: int) {
-        // A local variable takes less bytecode than one of the enclosing function, and V8 only inlines this into the loops
-        // that call it while it is small.
-        const spans = solid;
-        let previous = NO_SPAN;
-        let current = cells[cell];
-
-        // Skip the spans below the new one.
-        while (current !== NO_SPAN && spans[current + SPAN_MAX] < min) {
-            previous = current;
-            current = spans[current];
-        }
-
-        // Absorb the spans it touches, reusing the slot of the first.
-        let slot = NO_SPAN;
-        while (current !== NO_SPAN && spans[current + SPAN_MIN] <= max) {
-            const top = spans[current + SPAN_MAX];
-            if (spans[current + SPAN_MIN] < min) min = spans[current + SPAN_MIN];
-            if (top > max) max = top;
-            if (max - top <= mergeThreshold && spans[current + SPAN_AREA] > area) area = spans[current + SPAN_AREA];
-            const next = spans[current];
-            if (slot === NO_SPAN) {
-                slot = current;
-            } else {
-                spans[current] = unused[0];
-                unused[0] = current;
-            }
-            current = next;
-        }
-
-        if (slot === NO_SPAN) slot = allocate();
-        spans[slot] = current;
-        spans[slot + SPAN_MIN] = min;
-        spans[slot + SPAN_MAX] = max;
-        spans[slot + SPAN_AREA] = area;
-        if (previous === NO_SPAN) cells[cell] = slot;
-        else spans[previous] = slot;
+    // Skip the spans below the new one.
+    while (current !== NO_SPAN && spans[current + SPAN_MAX] < min) {
+        previous = current;
+        current = spans[current];
     }
-    // A function of its own, because V8 only inlines `addSpan` into the loops that call it while it is small.
-    function allocate(): number {
-        let slot = unused[0];
-        if (slot !== NO_SPAN) {
-            unused[0] = solid[slot];
+
+    // Absorb the spans it touches, reusing the slot of the first.
+    let slot = NO_SPAN;
+    while (current !== NO_SPAN && spans[current + SPAN_MIN] <= max) {
+        const top = spans[current + SPAN_MAX];
+        if (spans[current + SPAN_MIN] < min) min = spans[current + SPAN_MIN];
+        if (top > max) max = top;
+        if (max - top <= mergeThreshold && spans[current + SPAN_AREA] > area) area = spans[current + SPAN_AREA];
+        const next = spans[current];
+        if (slot === NO_SPAN) {
+            slot = current;
         } else {
-            slot = end[0];
-            end[0] = slot + SPAN;
+            spans[current] = unused[0];
+            unused[0] = current;
         }
-        return slot;
+        current = next;
     }
-    return { addSpan };
-});
 
-const sortLoops = overTables([Cells, SolidSlots, SolidSpans], ({ slot, solid }, { span: slots }, { min, max, ceiling, area }) => {
-    /** Appends the spans of the cells of a row to the `count` sorted ones. Returns the new count. */
-    return function copyRow(firstCell: int, lastCell: int, count: int): number {
-        for (let cell = firstCell; cell < lastCell; cell++) {
-            solid[cell] = count;
-            let span = slot[cell];
-            while (span !== NO_SPAN) {
-                const next = slots[span];
-                min[count] = slots[span + SPAN_MIN];
-                max[count] = slots[span + SPAN_MAX];
-                area[count] = slots[span + SPAN_AREA];
-                ceiling[count] = next === NO_SPAN ? MAX_HEIGHT : slots[next + SPAN_MIN];
-                count++;
-                span = next;
-            }
+    if (slot === NO_SPAN) {
+        slot = unused[0];
+        if (slot === NO_SPAN) {
+            slot = pool.end[0];
+            pool.end[0] = slot + SPAN;
+        } else {
+            unused[0] = spans[slot];
         }
-        return count;
-    };
-});
+    }
+    spans[slot] = current;
+    spans[slot + SPAN_MIN] = min;
+    spans[slot + SPAN_MAX] = max;
+    spans[slot + SPAN_AREA] = area;
+    if (previous === NO_SPAN) cells[cell] = slot;
+    else spans[previous] = slot;
+}

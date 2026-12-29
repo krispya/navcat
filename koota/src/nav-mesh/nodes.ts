@@ -4,12 +4,13 @@ import type { Entity } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import { reserveSearches } from '../query/search';
 import type { int } from '../shared/integers';
-import { overTables } from '../shared/tables';
-import { type NavMesh, reserveNavMeshEntities, reserveTable } from './tables';
-import { Area, Detail, Links, NodeLinks, NodeRef, Openings, PartOf, Polygon, RowsInUse } from './traits';
+import { releaseRow, takeRow } from '../shared/rows';
+import { reserve } from '../shared/tables';
+import type { NavMesh } from './tables';
+import { Areas, Details, Links, Node, NodeLinks, Nodes, Openings, PartOf, Polygons, RowsInUse } from './traits';
 
-/** Stands for no node. */
-export const NO_REF = -1;
+/** Stands for no node. An entity is never -1. */
+export const NO_REF = -1 as Entity;
 
 /** `Links.edge` has this as the side of a link inside a tile. */
 export const INTERNAL_LINK = 0xff;
@@ -19,74 +20,54 @@ export const NEI_WALL = -1;
 /** `Neighbours.node` for an edge that can have neighbours in other tiles. */
 export const NEI_EXTERNAL = -2;
 
-/** The index of a node, from its reference. */
-export function nodeIndex(ref: number): number {
-    return ref >>> 1;
+/** The row of a node, or -1 when it isn't part of the nav mesh any more. */
+export function nodeRow({ world }: NavMesh, ref: number): number {
+    return world.has(ref as Entity) ? ((ref as Entity).get(Node)?.row ?? -1) : -1;
 }
 
-/** Whether a reference is to a polygon, and not to an off-mesh connection. */
-export function isPolyRef(ref: number): boolean {
-    return (ref & 1) === 0;
+/** The row of a polygon that is still part of the nav mesh, or -1. */
+export function polyRow(navMesh: NavMesh, ref: number): number {
+    const { corners } = navMesh.polygons;
+    const row = nodeRow(navMesh, ref);
+    // An off-mesh connection has no corners.
+    return row !== -1 && corners[row * 2 + 1] !== 0 ? row : -1;
 }
 
-/** Whether the reference is to a node that is still part of the nav mesh. */
-export function hasNode(navMesh: NavMesh, ref: number): boolean {
-    const { ref: refs } = navMesh.refs;
-    const index = ref >>> 1;
-    return index < refs.length && refs[index] === ref;
+/** The first link from one node to another, or -1. */
+export function findLink(navMesh: NavMesh, from: int, to: int): number {
+    const { range: ranges } = navMesh.nodeLinks;
+    const { to: ends } = navMesh.links;
+    const first = ranges[from * 2];
+    const end = first + ranges[from * 2 + 1];
+    for (let link = first; link < end; link++) if (ends[link] === to) return link;
+    return -1;
 }
 
-/** Looking up nodes and links for queries, as loops over the columns. The functions above and below are for changing the nav mesh. */
-export const nodeLoops = overTables([NodeRef, NodeLinks, Links], ({ ref: refs }, { range: ranges }, { to: ends }) => {
-    /** Whether the reference is to a node that is still part of the nav mesh. */
-    function hasNode(ref: number): boolean {
-        const index = ref >>> 1;
-        return index < refs.length && refs[index] === ref;
-    }
-
-    /** The index of a polygon that is still part of the nav mesh, or -1. */
-    function polyIndex(ref: number): number {
-        return (ref & 1) === 0 && hasNode(ref) ? ref >>> 1 : -1;
-    }
-
-    /** The first link from one node to another, or -1. */
-    function findLink(from: int, to: int): number {
-        const first = ranges[from * 2];
-        const end = first + ranges[from * 2 + 1];
-        for (let link = first; link < end; link++) if (ends[link] === to) return link;
-        return -1;
-    }
-
-    return { hasNode, polyIndex, findLink };
-});
+/**
+ * The first link from a node to another one, which is given as an entity, or -1. Links only lead to nodes that are part of the nav mesh, so
+ * this also says whether the other node still is, without looking up its row.
+ */
+export function findLinkTo(navMesh: NavMesh, from: int, ref: number): number {
+    const { range: ranges } = navMesh.nodeLinks;
+    const { to: ends } = navMesh.links;
+    const { entity: refs } = navMesh.nodes;
+    const first = ranges[from * 2];
+    const end = first + ranges[from * 2 + 1];
+    for (let link = first; link < end; link++) if (refs[ends[link]] === ref) return link;
+    return -1;
+}
 
 /** Makes space for `count` nodes, and for searches that visit all of them. */
 export function reserveNodes(navMesh: NavMesh, count: number) {
-    reserveNavMeshEntities(navMesh, count, NodeRef, Area, NodeLinks, Polygon, Detail);
+    for (const trait of [Nodes, Areas, NodeLinks, Polygons, Details]) reserve(navMesh.world.get(trait)!, count);
     // A node can be visited from inside its tile, and once for each side of the tile.
     reserveSearches(navMesh, 1, count * 4);
 }
 
-/**
- * Adds a node to a tile, or for an off-mesh connection. Returns its index. There has to be space for it, see `reserveNodes`.
- */
-export function allocateNode(
-    navMesh: NavMesh,
-    owner: Entity,
-    kind: 0 | 1,
-    sequence: number,
-    area: number,
-    flags: number,
-): number {
-    const { refs, areas, nodeLinks, polygons, details } = navMesh;
-    const rows = navMesh.world.get(RowsInUse)!;
-    let index = rows.unusedNode - 1;
-    if (index !== -1) {
-        rows.unusedNode = refs.nextUnused[index];
-    } else {
-        index = rows.nodes++;
-    }
-    refs.ref[index] = sequence * 2 ** 32 + index * 2 + kind;
+/** Adds the node of an off-mesh connection. Returns its row. There has to be space for it, see `reserveNodes`. */
+export function allocateConnectionNode(navMesh: NavMesh, connection: Entity, area: number, flags: number): number {
+    const { world, nodes, areas, nodeLinks, polygons, details } = navMesh;
+    const index = takeRow(world.get(RowsInUse)!.nodes, nodes.nextUnused);
     areas.area[index] = area;
     areas.flags[index] = flags;
     nodeLinks.capacity[index] = 0;
@@ -97,51 +78,37 @@ export function allocateNode(
         details.faces[i] = 0;
         details.edges[i] = 0;
     }
-    navMesh.nodeEntities[index].add(PartOf(owner));
+    nodes.entity[index] = world.spawn(Node({ row: index }), PartOf(connection));
     return index;
 }
 
 /**
- * Adds a node for every polygon of a tile, and writes where they are to `nodes`. There has to be space for them, see
- * `reserveNodes`.
+ * Adds a node for every polygon of a tile, and writes their rows to `rows`. There has to be space for them, see `reserveNodes`.
  */
-export function allocateNodes(
-    navMesh: NavMesh,
-    owner: Entity,
-    sequence: number,
-    areas: Uint8Array,
-    flags: Int32Array,
-    nodes: Int32Array,
-) {
-    const { refs, areas: nodeAreas, nodeLinks, nodeEntities } = navMesh;
-    const rows = navMesh.world.get(RowsInUse)!;
-    const high = sequence * 2 ** 32;
-    for (let poly = 0; poly < nodes.length; poly++) {
-        let index = rows.unusedNode - 1;
-        if (index !== -1) {
-            rows.unusedNode = refs.nextUnused[index];
-        } else {
-            index = rows.nodes++;
-        }
-        refs.ref[index] = high + index * 2;
+export function allocateNodes(navMesh: NavMesh, tile: Entity, areas: Uint8Array, flags: Int32Array, rows: Int32Array) {
+    const { world, areas: nodeAreas, nodeLinks } = navMesh;
+    const { entity: entities, nextUnused } = navMesh.nodes;
+    const { nodes: use } = world.get(RowsInUse)!;
+    for (let poly = 0; poly < rows.length; poly++) {
+        const index = takeRow(use, nextUnused);
         nodeAreas.area[index] = areas[poly];
         nodeAreas.flags[index] = flags[poly];
         nodeLinks.capacity[index] = 0;
         nodeLinks.range[index * 2] = 0;
         nodeLinks.range[index * 2 + 1] = 0;
-        nodeEntities[index].add(PartOf(owner));
-        nodes[poly] = index;
+        entities[index] = world.spawn(Node({ row: index }), PartOf(tile));
+        rows[poly] = index;
     }
 }
 
-export function releaseNode(navMesh: NavMesh, index: number) {
-    const rows = navMesh.world.get(RowsInUse)!;
-    navMesh.refs.ref[index] = NO_REF;
-    navMesh.nodeEntities[index].remove(PartOf('*'));
-    navMesh.refs.nextUnused[index] = rows.unusedNode;
-    navMesh.nodeLinks.range[index * 2 + 1] = 0;
-    navMesh.nodeLinks.capacity[index] = 0;
-    rows.unusedNode = index + 1;
+/** Destroys the node of a row. */
+export function releaseNode(navMesh: NavMesh, row: number) {
+    const { world, nodes, nodeLinks } = navMesh;
+    (nodes.entity[row] as Entity).destroy();
+    nodes.entity[row] = NO_REF;
+    nodeLinks.range[row * 2 + 1] = 0;
+    nodeLinks.capacity[row] = 0;
+    releaseRow(world.get(RowsInUse)!.nodes, nodes.nextUnused, row);
 }
 
 /** Makes space for new links, by leaving out the ones that aren't used any more, and with more rows when that isn't enough. */
@@ -152,11 +119,11 @@ export function reserveLinks(navMesh: NavMesh, count: number) {
     if (end + count <= world.get(Links)!.count) return;
     const { range, capacity } = navMesh.nodeLinks;
     let taken = 0;
-    for (let node = 0; node < rows.nodes; node++) taken += capacity[node];
+    for (let node = 0; node < rows.nodes.count; node++) taken += capacity[node];
     // The links are copied to the rows after them first, because they aren't in the order of the nodes.
-    reserveTable(navMesh, Links, Math.max((taken + count) * (end === 0 ? 1 : 2), end + taken));
+    reserve(world.get(Links)!, Math.max((taken + count) * (end === 0 ? 1 : 2), end + taken));
     let to = end;
-    for (let node = 0; node < rows.nodes; node++) {
+    for (let node = 0; node < rows.nodes.count; node++) {
         copyLinks(navMesh, to, range[node * 2], range[node * 2 + 1]);
         range[node * 2] = to - end;
         to += capacity[node];
@@ -184,7 +151,7 @@ function copyLinks({ links }: NavMesh, to: number, first: number, count: number)
 export function setLinkCapacity(navMesh: NavMesh, node: number, capacity: number) {
     reserveLinks(navMesh, capacity);
     // The openings of an edge have a wall on both sides.
-    reserveTable(navMesh, Openings, capacity + 2);
+    reserve(navMesh.world.get(Openings)!, capacity + 2);
     const { nodeLinks } = navMesh;
     const rows = navMesh.world.get(RowsInUse)!;
     copyLinks(navMesh, rows.links, nodeLinks.range[node * 2], nodeLinks.range[node * 2 + 1]);
@@ -209,13 +176,14 @@ export function addLink(navMesh: NavMesh, from: number, to: number, edge: number
 
 /** Removes the links of a node that lead to a part of `owner`, which is a tile or an off-mesh connection. */
 export function removeLinks(navMesh: NavMesh, from: number, owner: Entity) {
-    const { links, nodeEntities } = navMesh;
+    const { links } = navMesh;
+    const { entity: entities } = navMesh.nodes;
     const { range } = navMesh.nodeLinks;
     const first = range[from * 2];
     const end = first + range[from * 2 + 1];
     let kept = first;
     for (let link = first; link < end; link++) {
-        if (nodeEntities[links.to[link]].targetFor(PartOf) === owner) continue;
+        if ((entities[links.to[link]] as Entity).targetFor(PartOf) === owner) continue;
         if (kept !== link) copyLinks(navMesh, kept, link, 1);
         kept++;
     }

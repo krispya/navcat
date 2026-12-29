@@ -1,4 +1,4 @@
-import type { World } from 'koota';
+import type { Entity, World } from 'koota';
 import type { Vec3 } from 'math';
 
 /**
@@ -12,14 +12,14 @@ export type QueryFilter = {
     /** nodes can't have any of these flags */
     excludeFlags: number;
     /** Whether a node can be entered. Called for nodes with the right flags. */
-    passes: ((world: World, ref: number) => boolean) | null;
+    passes: ((world: World, ref: Entity) => boolean) | null;
     /**
-     * The cost of moving between two points in the node `current`. The nodes before and after it are -1 when there are
+     * The cost of moving between two points in the node `current`. The nodes before and after it are `NO_REF` when there are
      * none. The default is the distance.
      *
      * A path search needs this to be at least the distance to always find the cheapest path. Copy the points to keep them.
      */
-    cost: ((world: World, from: Vec3, to: Vec3, previous: number, current: number, next: number) => number) | null;
+    cost: ((world: World, from: Vec3, to: Vec3, previous: Entity, current: Entity, next: Entity) => number) | null;
 };
 
 export function createFilter(options: Partial<QueryFilter> = {}): QueryFilter {

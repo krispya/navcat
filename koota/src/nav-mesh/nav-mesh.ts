@@ -1,20 +1,19 @@
 import type { World } from 'koota';
 import type { Vec3 } from 'math';
-import { makeLoops } from '../query/loops';
 import { createRaycastResult } from '../query/raycast';
 import { reserveSearches } from '../query/search';
 import { createStraightPath } from '../query/straight-path';
 import { createRefList } from '../shared/lists';
-import { reserveEntities } from '../shared/tables';
-import { hasNode, NO_REF } from './nodes';
+import { takeRow } from '../shared/rows';
+import { NO_REF, nodeRow } from './nodes';
 import { navMeshOf, openTables } from './tables';
 import type { TileData } from './tile';
 import { deleteTile, insertTile } from './tiles';
 import {
-    Area,
+    Areas,
     Attachment,
     BvNodes,
-    Detail,
+    Details,
     emptyGrid,
     Faces,
     Failed,
@@ -22,29 +21,28 @@ import {
     InProgress,
     Links,
     Neighbours,
+    Node,
     NodeLinks,
-    NodeRef,
+    Nodes,
     noRows,
     Openings,
     OpenVisits,
     OutlineEdges,
-    PartOf,
-    PathGoal,
     Points,
-    Polygon,
+    Polygons,
     QueryScratch,
     RowsInUse,
-    Search,
+    Searches,
     SearchPool,
     SearchState,
-    TileAt,
+    Tile,
     TileBounds,
     TileGrid,
-    TileHistory,
     TileNodes,
-    TilePosition,
+    TilePositions,
     TileRows,
-    TileSource,
+    TileSources,
+    Tiles,
     VisitSlots,
     Visits,
 } from './traits';
@@ -79,23 +77,24 @@ function addTables(world: World) {
     );
 
     world.add(Links, Points, Faces, OutlineEdges, Neighbours, BvNodes, TileNodes);
-    world.add(FoundTiles, Openings, Visits, OpenVisits, VisitSlots);
-    // Traits only have columns when an entity has them.
-    reserveEntities(world, 1, TilePosition, TileBounds, TileRows, TileSource);
-    reserveEntities(world, 1, Search, PathGoal);
-    reserveEntities(world, 1, NodeRef, Area, NodeLinks, Polygon, Detail);
-    reserveSearches(openTables(world, makeLoops), 1, 4);
+    world.add(Nodes, Areas, NodeLinks, Polygons, Details);
+    world.add(Tiles, TilePositions, TileBounds, TileRows, TileSources);
+    world.add(FoundTiles, Openings, Searches, Visits, OpenVisits, VisitSlots);
+    const navMesh = openTables(world);
+    reserveSearches(navMesh, 1, 4);
+    // The first search is `MAIN_SEARCH`.
+    takeRow(world.get(SearchPool)!.searches, navMesh.searches.nextUnused);
 }
 
 /** Leaves the tables, but nothing in them that is still in use. */
 function clearNavMesh(world: World) {
     const navMesh = navMeshOf(world);
-    navMesh.refs.ref.fill(NO_REF);
-    world.query(NodeRef).remove(PartOf('*'));
+    world.query(Node).destroyAll();
+    world.query(Tile).destroyAll();
+    navMesh.nodes.entity.fill(NO_REF);
+    navMesh.tiles.entity.fill(NO_REF);
     navMesh.tileSources.data.fill(null);
     navMesh.tileRows.polys.fill(0);
-    world.query(TileAt).remove(TileAt);
-    world.query(TileHistory).destroyAll();
     world.query(Attachment).destroyAll();
     for (const search of world.query(InProgress).toArray()) SearchState.enter(search, Failed);
     Object.assign(navMesh.grid, emptyGrid());
@@ -114,29 +113,42 @@ export function removeTile(world: World, x: number, y: number, layer: number): T
 
 /** Whether the reference is to a node that is still part of the nav mesh. */
 export function isValid(world: World, ref: number): boolean {
-    return hasNode(navMeshOf(world), ref);
+    return nodeRow(navMeshOf(world), ref) !== -1;
+}
+
+/** Whether a node is a polygon, and not an off-mesh connection. */
+export function isPoly(world: World, ref: number): boolean {
+    const navMesh = navMeshOf(world);
+    const row = nodeRow(navMesh, ref);
+    return row !== -1 && navMesh.polygons.corners[row * 2 + 1] !== 0;
 }
 
 /** The flags of a node, for query filters. */
 export function getFlags(world: World, ref: number): number {
-    return navMeshOf(world).areas.flags[ref >>> 1] >>> 0;
+    const navMesh = navMeshOf(world);
+    return navMesh.areas.flags[nodeRow(navMesh, ref)] >>> 0;
 }
 
 /** The area of a node, for query filters. */
 export function getArea(world: World, ref: number): number {
-    return navMeshOf(world).areas.area[ref >>> 1];
+    const navMesh = navMeshOf(world);
+    return navMesh.areas.area[nodeRow(navMesh, ref)];
 }
 
 /** Changes the flags of a node. Returns whether the node exists. */
 export function setFlags(world: World, ref: number, flags: number): boolean {
-    if (!isValid(world, ref)) return false;
-    navMeshOf(world).areas.flags[ref >>> 1] = flags;
+    const navMesh = navMeshOf(world);
+    const row = nodeRow(navMesh, ref);
+    if (row === -1) return false;
+    navMesh.areas.flags[row] = flags;
     return true;
 }
 
 /** Changes the area of a node. Returns whether the node exists. */
 export function setArea(world: World, ref: number, area: number): boolean {
-    if (!isValid(world, ref)) return false;
-    navMeshOf(world).areas.area[ref >>> 1] = area;
+    const navMesh = navMeshOf(world);
+    const row = nodeRow(navMesh, ref);
+    if (row === -1) return false;
+    navMesh.areas.area[row] = area;
     return true;
 }

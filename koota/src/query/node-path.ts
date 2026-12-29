@@ -1,12 +1,10 @@
 import type { World } from 'koota';
 import type { Vec3 } from 'math';
-import { nodeLoops } from '../nav-mesh/nodes';
-import { loopsOf, navMeshOf } from '../nav-mesh/tables';
-import { Search } from '../nav-mesh/traits';
+import { nodeRow } from '../nav-mesh/nodes';
+import { navMeshOf } from '../nav-mesh/tables';
 import { createRefList, isFiniteVec3, pushRef, type RefList } from '../shared/lists';
-import { overTables } from '../shared/tables';
 import type { QueryFilter } from './filter';
-import { MAIN_SEARCH, searchLoops } from './search';
+import { MAIN_SEARCH, resetSearch, runAnyAngle, runSearch, startSearch, traceSearch, traceShortcuts } from './search';
 
 /** The nodes that a path goes through. */
 export type NodePath = {
@@ -20,46 +18,6 @@ export function createNodePath(): NodePath {
 }
 
 const NO_LIMIT = 0x7fffffff;
-
-/** A search from start to end, as a loop over the columns of a world. */
-export const nodePathLoops = overTables([Search], ({ best: bests }, world) => {
-    const { hasNode } = nodeLoops(world);
-    const { resetSearch, startSearch, runSearch, runAnyAngle, traceSearch, traceShortcuts } = searchLoops(world);
-
-    function findNodePath(
-        out: NodePath,
-        startRef: number,
-        endRef: number,
-        start: Vec3,
-        end: Vec3,
-        filter: QueryFilter,
-        raycastDistance: number,
-    ): boolean {
-        const { nodes } = out;
-        nodes.length = 0;
-        out.complete = false;
-        if (!hasNode(startRef) || !hasNode(endRef) || !isFiniteVec3(start) || !isFiniteVec3(end)) return false;
-        resetSearch(MAIN_SEARCH);
-        if (startRef === endRef) {
-            pushRef(nodes, startRef);
-            out.complete = true;
-            return true;
-        }
-
-        startSearch(MAIN_SEARCH, startRef >>> 1, start, end);
-        if (raycastDistance > 0) {
-            runAnyAngle(MAIN_SEARCH, filter, endRef >>> 1, end, false, NO_LIMIT, raycastDistance);
-            traceShortcuts(nodes, MAIN_SEARCH, bests[MAIN_SEARCH], filter, false);
-        } else {
-            runSearch(MAIN_SEARCH, filter, endRef >>> 1, end, false, NO_LIMIT);
-            traceSearch(nodes, MAIN_SEARCH, bests[MAIN_SEARCH]);
-        }
-        out.complete = nodes.length > 0 && nodes.refs[nodes.length - 1] === endRef;
-        return true;
-    }
-
-    return { findNodePath };
-});
 
 /**
  * Finds a path between two nodes. Returns `false` when a node reference or position isn't valid.
@@ -77,5 +35,29 @@ export function findNodePath(
     filter: QueryFilter,
     raycastDistance = 0,
 ): boolean {
-    return loopsOf(navMeshOf(world)).nodePath.findNodePath(out, startRef, endRef, start, end, filter, raycastDistance);
+    const navMesh = navMeshOf(world);
+    const { best: bests } = navMesh.searches;
+    const { nodes } = out;
+    nodes.length = 0;
+    out.complete = false;
+    const first = nodeRow(navMesh, startRef);
+    const last = nodeRow(navMesh, endRef);
+    if (first === -1 || last === -1 || !isFiniteVec3(start) || !isFiniteVec3(end)) return false;
+    resetSearch(navMesh, MAIN_SEARCH);
+    if (startRef === endRef) {
+        pushRef(nodes, startRef);
+        out.complete = true;
+        return true;
+    }
+
+    startSearch(navMesh, MAIN_SEARCH, first, start, end);
+    if (raycastDistance > 0) {
+        runAnyAngle(navMesh, MAIN_SEARCH, filter, last, end, false, NO_LIMIT, raycastDistance);
+        traceShortcuts(navMesh, nodes, MAIN_SEARCH, bests[MAIN_SEARCH], filter, false);
+    } else {
+        runSearch(navMesh, MAIN_SEARCH, filter, last, end, false, NO_LIMIT);
+        traceSearch(navMesh, nodes, MAIN_SEARCH, bests[MAIN_SEARCH]);
+    }
+    out.complete = nodes.length > 0 && nodes.refs[nodes.length - 1] === endRef;
+    return true;
 }

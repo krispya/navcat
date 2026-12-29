@@ -3,9 +3,12 @@
 import { createWorld, type Entity, type World } from 'koota';
 import type { Vec3 } from 'math';
 import { createRandom } from '../../rust/tests/parity/scenes';
-import { avoidance, reserveAvoidance } from '../src/crowd/avoidance';
+import { avoidBody, avoidWall, reserveAvoidance, sampleAdaptive, sampleGrid, startAvoidance } from '../src/crowd/avoidance';
 import { crowdActions, isAgentAtTarget, updateCrowd } from '../src/crowd/crowd';
 import {
+    AvoidedBodies,
+    AvoidedWalls,
+    Avoider,
     Bodies,
     Corners,
     Corridor,
@@ -25,6 +28,7 @@ import {
     Slot,
     Steered,
     Target,
+    VelocitySamples,
     Waiting,
     Walking,
     Walls,
@@ -32,7 +36,7 @@ import {
 import { createNearestPoly } from '../src/query/closest';
 import { DEFAULT_FILTER } from '../src/query/filter';
 import { findRandomPoint, findRandomPointAroundCircle } from '../src/query/random';
-import { refsToArray } from '../src/shared/lists';
+import { nameOf, namesOf } from './names';
 import type { Sections } from './parity';
 
 type Random = () => number;
@@ -135,11 +139,11 @@ export function runCrowd(
             );
             if (update % 5 > 0) continue;
             const corridor = agent.get(Corridor)!;
-            out.add('paths', ...corridor.position, ...corridor.target, corridor.path.length, ...refsToArray(corridor.path));
+            out.add('paths', ...corridor.position, ...corridor.target, corridor.path.length, ...namesOf(world, corridor.path));
             const corners = agent.get(Corners)!;
             for (let i = 0; i < corners.count; i++) {
                 const isOffMesh = (corners.flags[i] & 1) !== 0;
-                out.add('paths', ...corners.positions.slice(i * 3, i * 3 + 3), corners.refs[i], +isOffMesh);
+                out.add('paths', ...corners.positions.slice(i * 3, i * 3 + 3), nameOf(world, corners.refs[i]), +isOffMesh);
             }
             const first = ranges[slot * 2];
             const end = ranges[slot * 2 + 1];
@@ -191,7 +195,10 @@ export function runObstacleAvoidance(out: Sections, seed: number, count: number)
     reserveAvoidance(world, 24);
     world.get(Bodies)!.resize(13);
     const all = world.get(Bodies)!.columns;
-    const { startAvoidance, avoidBody, avoidWall, sampleAdaptive, sampleGrid } = avoidance(world);
+    const avoider = world.get(Avoider)!.columns;
+    const bodies = world.get(AvoidedBodies)!.columns;
+    const avoidedWalls = world.get(AvoidedWalls)!.columns;
+    const samples = world.get(VelocitySamples)!.columns;
     for (let i = 0; i < count; i++) {
         const position = point(1);
         const write = (row: number, position: Vec3, radius: number, velocity: Vec3, desired: Vec3) => {
@@ -222,11 +229,25 @@ export function runObstacleAvoidance(out: Sections, seed: number, count: number)
         const maxSpeed = i % 50 === 7 ? 0 : 1 + rand() * 4;
         const current = point(4);
         write(0, position, radius, current, i % 25 === 3 ? [0, 0, 0] : point(4));
-        startAvoidance(0);
-        for (let j = 0; j < bodyCount; j++) avoidBody(j + 1);
-        for (const [start, end] of walls) avoidWall(start[0], start[2], end[0], end[2]);
-        out.add('adaptive', ...sampleAdaptive(velocity, maxSpeed, weights, 1 + (i % 33), 1 + (i % 4), 1 + (i % 6)));
-        out.add('grid', ...sampleGrid(velocity, maxSpeed, weights, 5 + (i % 20)));
+        startAvoidance(all, avoider, 0);
+        for (let j = 0; j < bodyCount; j++) avoidBody(all, avoider, bodies, j + 1);
+        for (const [start, end] of walls) avoidWall(avoider, avoidedWalls, start[0], start[2], end[0], end[2]);
+        out.add(
+            'adaptive',
+            ...sampleAdaptive(
+                avoider,
+                bodies,
+                avoidedWalls,
+                samples,
+                velocity,
+                maxSpeed,
+                weights,
+                1 + (i % 33),
+                1 + (i % 4),
+                1 + (i % 6),
+            ),
+        );
+        out.add('grid', ...sampleGrid(avoider, bodies, avoidedWalls, samples, velocity, maxSpeed, weights, 5 + (i % 20)));
     }
     world.destroy();
 }

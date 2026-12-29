@@ -1,5 +1,5 @@
 import type { World } from 'koota';
-import { overTables, reserve } from './tables';
+import { type ColumnsOf, reserve } from './tables';
 import { SortItems } from './traits';
 
 /** Runs up to one longer than this are sorted by insertion, before merging them. */
@@ -8,62 +8,67 @@ const RUN = 6;
 /** Makes space to sort up to `count` items. */
 export function reserveSort(world: World, count: number) {
     world.add(SortItems);
-    reserve(world.get(SortItems)!, count);
+    const items = world.get(SortItems)!;
+    reserve(items, count);
+    return items.columns;
 }
 
-/** Sorts items by a number, and keeps items with the same number in order. */
-export const sorter = overTables([SortItems], ({ key: keys, otherKey: otherKeys, other: others }) => {
-    // Comparing numbers that are next to each other is faster than looking up the number of every item.
+export type SortColumns = ColumnsOf<typeof SortItems>;
 
-    /** Sorts the items from `start` to `end` in `order` by number `key` of the `size` numbers that `source` has for each. */
-    return function sort(order: Int32Array, start: number, end: number, source: Float64Array, size: number, key: number) {
-        const count = end - start;
-        // Items are often in order already: the half of a list that was sorted by the same number is.
-        let isSorted = 1;
-        let previous = Number.NEGATIVE_INFINITY;
-        for (let i = 0; i < count; i++) {
-            const value = source[order[start + i] * size + key];
-            keys[i] = value;
-            isSorted &= +(value >= previous);
-            previous = value;
-        }
-        if (isSorted === 1) return;
+/** Stably sorts the items from `start` to `end` in `order` by one of the `size` numbers per item in `source`. */
+export function sort(
+    { key: keys, otherKey: otherKeys, other: others }: SortColumns,
+    order: Int32Array,
+    start: number,
+    end: number,
+    source: Float64Array,
+    size: number,
+    key: number,
+) {
+    const count = end - start;
+    // Items are often in order already: the half of a list that was sorted by the same number is.
+    let isSorted = 1;
+    let previous = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < count; i++) {
+        const value = source[order[start + i] * size + key];
+        keys[i] = value;
+        isSorted &= +(value >= previous);
+        previous = value;
+    }
+    if (isSorted === 1) return;
 
-        // The runs have nearly the same length, and there is a power of two of them. Then every merge is of two parts whose
-        // lengths differ by at most one, which is what `mergeRuns` needs to merge from both ends at once.
-        let shift = 0;
-        while (count >> shift > RUN) shift++;
-        const runs = 1 << shift;
-        for (let r = 0; r < runs; r++) {
-            const run = (r * count) >> shift;
-            const runEnd = ((r + 1) * count) >> shift;
-            for (let i = run + 1; i < runEnd; i++) {
-                const value = keys[i];
-                const item = order[start + i];
-                let j = i - 1;
-                while (j >= run && keys[j] > value) {
-                    keys[j + 1] = keys[j];
-                    order[start + j + 1] = order[start + j];
-                    j--;
-                }
-                keys[j + 1] = value;
-                order[start + j + 1] = item;
+    // The runs have nearly the same length, and there is a power of two of them. Then every merge is of two parts whose
+    // lengths differ by at most one, which is what `mergeRuns` needs to merge from both ends at once.
+    let shift = 0;
+    while (count >> shift > RUN) shift++;
+    const runs = 1 << shift;
+    for (let r = 0; r < runs; r++) {
+        const run = (r * count) >> shift;
+        const runEnd = ((r + 1) * count) >> shift;
+        for (let i = run + 1; i < runEnd; i++) {
+            const value = keys[i];
+            const item = order[start + i];
+            let j = i - 1;
+            while (j >= run && keys[j] > value) {
+                keys[j + 1] = keys[j];
+                order[start + j + 1] = order[start + j];
+                j--;
             }
+            keys[j + 1] = value;
+            order[start + j + 1] = item;
         }
+    }
 
-        // Every round merges pairs of parts from one set of columns into the other.
-        let isInOrder = true;
-        for (let width = 1; width < runs; width *= 2) {
-            if (isInOrder) mergeRuns(keys, order, start, otherKeys, others, 0, width, runs, shift, count);
-            else mergeRuns(otherKeys, others, 0, keys, order, start, width, runs, shift, count);
-            isInOrder = !isInOrder;
-        }
-        if (isInOrder) return;
-        for (let i = 0; i < count; i++) order[start + i] = others[i];
-    };
-});
-
-export type Sort = ReturnType<typeof sorter>;
+    // Every round merges pairs of parts from one set of columns into the other.
+    let isInOrder = true;
+    for (let width = 1; width < runs; width *= 2) {
+        if (isInOrder) mergeRuns(keys, order, start, otherKeys, others, 0, width, runs, shift, count);
+        else mergeRuns(otherKeys, others, 0, keys, order, start, width, runs, shift, count);
+        isInOrder = !isInOrder;
+    }
+    if (isInOrder) return;
+    for (let i = 0; i < count; i++) order[start + i] = others[i];
+}
 
 /** Merges every two parts of `width` runs. A part starts at item `(run * count) >> shift`. */
 function mergeRuns(

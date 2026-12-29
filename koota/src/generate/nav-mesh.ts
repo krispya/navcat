@@ -1,4 +1,4 @@
-import type { World } from 'koota';
+import { system, type World } from 'koota';
 import type { Box3 } from 'math/shapes';
 import { addTile, createNavMesh } from '../nav-mesh/nav-mesh';
 import { createTile, type TileData } from '../nav-mesh/tile';
@@ -61,75 +61,69 @@ export type TiledNavMeshOptions = NavMeshOptions & {
  * `positions` has 3 numbers per vertex, and `indices` has 3 vertices per triangle. The nav mesh becomes the one of the world. What
  * was left on the way stays in the traits of `generate/traits.ts`, until the next build in the same world uses that memory again.
  */
-export function generateSoloNavMesh(
-    world: World,
-    positions: ArrayLike<number>,
-    indices: ArrayLike<number>,
-    options: NavMeshOptions,
-) {
-    clearLogs(world);
-    if (indices.length === 0) return createNavMesh(world, [0, 0, 0], 0, 0);
-    const bounds = calculateMeshBounds([0, 0, 0, 0, 0, 0], positions, indices);
-    const [width, height] = calculateGridSize(bounds, options.cellSize);
-    createHeightfield(world, width, height, bounds, options.cellSize, options.cellHeight);
-    const areas = markInputTriangles(world, positions, indices, indices.length / 3, options.walkableSlopeAngle);
-    rasterizeTriangles(world, positions, indices, areas, toVoxels(options).climb);
+export const generateSoloNavMesh = system(
+    (world, positions: ArrayLike<number>, indices: ArrayLike<number>, options: NavMeshOptions) => {
+        clearLogs(world);
+        if (indices.length === 0) return createNavMesh(world, [0, 0, 0], 0, 0);
+        const bounds = calculateMeshBounds([0, 0, 0, 0, 0, 0], positions, indices);
+        const [width, height] = calculateGridSize(bounds, options.cellSize);
+        createHeightfield(world, width, height, bounds, options.cellSize, options.cellHeight);
+        const areas = markInputTriangles(world, positions, indices, indices.length / 3, options.walkableSlopeAngle);
+        rasterizeTriangles(world, positions, indices, areas, toVoxels(options).climb);
 
-    const tile = buildTile(world, 0, 0, 0, options);
-    const b = tile ? tile.bounds : bounds;
-    createNavMesh(world, [b[0], b[1], b[2]], b[3] - b[0], b[5] - b[2]);
-    if (tile) addTile(world, tile);
-}
+        const tile = buildTile(world, 0, 0, 0, options);
+        const b = tile ? tile.bounds : bounds;
+        createNavMesh(world, [b[0], b[1], b[2]], b[3] - b[0], b[5] - b[2]);
+        if (tile) addTile(world, tile);
+    },
+);
 
 /** Generates a nav mesh with several tiles. This is the better choice for large scenes, and for scenes that change. */
-export function generateTiledNavMesh(
-    world: World,
-    positions: ArrayLike<number>,
-    indices: ArrayLike<number>,
-    options: TiledNavMeshOptions,
-) {
-    clearLogs(world);
-    const { tileSize, cellSize, cellHeight } = options;
-    const size = tileSize * cellSize;
-    if (indices.length === 0) return createNavMesh(world, [0, 0, 0], size, size);
-    const b = calculateMeshBounds([0, 0, 0, 0, 0, 0], positions, indices);
-    const [width, height] = calculateGridSize(b, cellSize);
-    createNavMesh(world, [b[0], b[1], b[2]], size, size);
+export const generateTiledNavMesh = system(
+    (world, positions: ArrayLike<number>, indices: ArrayLike<number>, options: TiledNavMeshOptions) => {
+        clearLogs(world);
+        const { tileSize, cellSize, cellHeight } = options;
+        const size = tileSize * cellSize;
+        if (indices.length === 0) return createNavMesh(world, [0, 0, 0], size, size);
+        const b = calculateMeshBounds([0, 0, 0, 0, 0, 0], positions, indices);
+        const [width, height] = calculateGridSize(b, cellSize);
+        createNavMesh(world, [b[0], b[1], b[2]], size, size);
 
-    buildChunks(world, positions, indices);
-    const { corners } = world.get(ChunkTriangles)!.columns;
-    const areas = markInputTriangles(world, positions, corners, Math.floor(indices.length / 3), options.walkableSlopeAngle);
+        buildChunks(world, positions, indices);
+        const { corners } = world.get(ChunkTriangles)!.columns;
+        const areas = markInputTriangles(world, positions, corners, Math.floor(indices.length / 3), options.walkableSlopeAngle);
 
-    // Tiles need to know about walls next to them, with some space for the outlines to be simplified the same way.
-    const voxels = toVoxels(options);
-    const borderSize = voxels.radius + 3;
-    const border = borderSize * cellSize;
-    const cells = tileSize + borderSize * 2;
-    for (let x = 0; x < Math.ceil(width / tileSize); x++) {
-        for (let y = 0; y < Math.ceil(height / tileSize); y++) {
-            const bounds: Box3 = [
-                b[0] + x * size - border,
-                b[1],
-                b[2] + y * size - border,
-                b[0] + (x + 1) * size + border,
-                b[4],
-                b[2] + (y + 1) * size + border,
-            ];
-            createHeightfield(world, cells, cells, bounds, cellSize, cellHeight);
-            forEachChunkInRect(world, bounds[0], bounds[2], bounds[3], bounds[5], (first, end) => {
-                rasterizeTriangles(
-                    world,
-                    positions,
-                    corners.subarray(first * 3, end * 3),
-                    areas.subarray(first, end),
-                    voxels.climb,
-                );
-            });
-            const tile = buildTile(world, borderSize, x, y, options);
-            if (tile) addTile(world, tile);
+        // Tiles need to know about walls next to them, with some space for the outlines to be simplified the same way.
+        const voxels = toVoxels(options);
+        const borderSize = voxels.radius + 3;
+        const border = borderSize * cellSize;
+        const cells = tileSize + borderSize * 2;
+        for (let x = 0; x < Math.ceil(width / tileSize); x++) {
+            for (let y = 0; y < Math.ceil(height / tileSize); y++) {
+                const bounds: Box3 = [
+                    b[0] + x * size - border,
+                    b[1],
+                    b[2] + y * size - border,
+                    b[0] + (x + 1) * size + border,
+                    b[4],
+                    b[2] + (y + 1) * size + border,
+                ];
+                createHeightfield(world, cells, cells, bounds, cellSize, cellHeight);
+                forEachChunkInRect(world, bounds[0], bounds[2], bounds[3], bounds[5], (first, end) => {
+                    rasterizeTriangles(
+                        world,
+                        positions,
+                        corners.subarray(first * 3, end * 3),
+                        areas.subarray(first, end),
+                        voxels.climb,
+                    );
+                });
+                const tile = buildTile(world, borderSize, x, y, options);
+                if (tile) addTile(world, tile);
+            }
         }
-    }
-}
+    },
+);
 
 /** Finds out which triangles can be walked on. Returns the areas of all of them. */
 function markInputTriangles(

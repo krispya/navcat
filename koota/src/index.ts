@@ -50,8 +50,8 @@ export {
     removeOffMeshConnection,
     updateOffMeshConnection,
 } from './nav-mesh/connections';
-export { addTile, createNavMesh, getArea, getFlags, isValid, removeTile, setArea, setFlags } from './nav-mesh/nav-mesh';
-export { isPolyRef, NO_REF } from './nav-mesh/nodes';
+export { addTile, createNavMesh, getArea, getFlags, isPoly, isValid, removeTile, setArea, setFlags } from './nav-mesh/nav-mesh';
+export { NO_REF } from './nav-mesh/nodes';
 export {
     createTile,
     DETAIL_EDGE_BOUNDARY,
@@ -63,28 +63,32 @@ export {
 } from './nav-mesh/tile';
 // The traits of the nav mesh and the states of the entities in it
 export {
-    Area,
+    Areas,
     Attached,
     Attachment,
     Complete,
     Detached,
-    Detail,
+    Details,
     Failed,
     InProgress,
     Links,
+    Node,
     NodeLinks,
-    NodeRef,
+    Nodes,
     OffMeshConnection,
-    Polygon,
+    PartOf,
+    PathSearch,
+    Polygons,
     Ready,
     SearchState,
+    Tile,
     TileBounds,
     TileGrid,
     TileNodes,
-    TilePosition,
-    TileSource,
+    TilePositions,
+    TileSources,
+    Tiles,
     Unreachable,
-    Unused,
 } from './nav-mesh/traits';
 // Queries
 export {
@@ -100,11 +104,11 @@ export {
     queryPolygons,
 } from './query/closest';
 export { ANY_FILTER, createFilter, DEFAULT_FILTER, type QueryFilter } from './query/filter';
-export * from './query/flood-fill';
+export { type FloodFill, floodFill } from './query/flood-fill';
 export { createWallSegments, findLocalNeighbourhood, getWallSegments, type WallSegments } from './query/neighbourhood';
 export { createNodePath, findNodePath, type NodePath } from './query/node-path';
 export { createPath, findPath, findSmoothPath, type Path, type PathError, type SmoothPathOptions } from './query/path';
-export * from './query/random';
+export { findRandomPoint, findRandomPointAroundCircle, type Random } from './query/random';
 export { createRaycastResult, type RaycastResult, raycast, raycastWithCosts } from './query/raycast';
 export {
     finishPartialSearch,

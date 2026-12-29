@@ -1,13 +1,12 @@
-import type { World } from 'koota';
+import type { Entity, World } from 'koota';
 import { type Vec3, vec3 } from 'math';
-import { NO_REF, nodeLoops } from '../nav-mesh/nodes';
-import { loopsOf, navMeshOf } from '../nav-mesh/tables';
-import { Area, Attached, Links, NodeRef, OffMeshConnection, PartOf } from '../nav-mesh/traits';
+import { findLink, findLinkTo, NO_REF, nodeRow, polyRow } from '../nav-mesh/nodes';
+import { type NavMesh, navMeshOf } from '../nav-mesh/tables';
+import { Attached, OffMeshConnection, PartOf } from '../nav-mesh/traits';
 import { area2, distanceToSegmentSqr, isSamePoint, isSamePosition } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { isFiniteVec3, type RefList, resized } from '../shared/lists';
-import { entitiesOf, overTables } from '../shared/tables';
-import { closestLoops } from './closest';
+import { closestOnBoundary } from './closest';
 
 /** An off-mesh connection starts at the point. The next point is where it ends. */
 export const POINT_OFF_MESH = 1;
@@ -19,14 +18,14 @@ export type PathPoints = {
     /** x, y and z of every point */
     positions: Float64Array;
     /** The node that is entered at each point. A path that ends in the middle of a corner has -1 there. */
-    refs: Float64Array;
+    refs: Int32Array;
     /** `POINT_OFF_MESH` and `POINT_END` */
     flags: Uint8Array;
     length: number;
 };
 
 export function createPathPoints(): PathPoints {
-    return { positions: new Float64Array(24), refs: new Float64Array(8), flags: new Uint8Array(8), length: 0 };
+    return { positions: new Float64Array(24), refs: new Int32Array(8), flags: new Uint8Array(8), length: 0 };
 }
 
 export function pushPoint(points: PathPoints, position: Vec3, ref: number, flags: number) {
@@ -117,267 +116,257 @@ function sideBefore(points: PathPoints, left: Vec3, right: Vec3, start: Vec3): n
     return leftArea >= 0 && rightArea > 0 ? RIGHT : 0;
 }
 
-/** Pulling a string through a path of nodes, as loops over the columns of a world. */
-export const straightLoops = overTables(
-    [NodeRef, Links, Area],
-    ({ ref: nodeRefs }, { left: lefts, right: rights, edge: edges }, { area: areas }, world) => {
-        const { findLink, polyIndex } = nodeLoops(world);
-        const { closestOnBoundary } = closestLoops(world);
-
-        /**
-         * Adds points where the segment from the last point to `end` crosses the edges between nodes. Returns whether the path is
-         * finished.
-         */
-        function addCrossings(
-            out: StraightPath,
-            refs: Float64Array,
-            first: int,
-            last: int,
-            end: Vec3,
-            maxPoints: number,
-            crossings: Crossings,
-        ): boolean {
-            const { points } = out;
-            if (points.length === 0) return false;
-            const startX = points.positions[points.length * 3 - 3];
-            const startZ = points.positions[points.length * 3 - 1];
-            for (let i = first; i < last; i++) {
-                const from = refs[i] >>> 1;
-                const to = refs[i + 1] >>> 1;
-                if (crossings === 'areas' && areas[from] === areas[to]) continue;
-                const link = findLink(from, to);
-                if (link === -1) break;
-                const p = link * 3;
-                const x = lefts[p];
-                const y = lefts[p + 1];
-                const z = lefts[p + 2];
-                const abx = end[0] - startX;
-                const abz = end[2] - startZ;
-                const dcx = rights[p] - x;
-                const dcy = rights[p + 1] - y;
-                const dcz = rights[p + 2] - z;
-                const acx = startX - x;
-                const acz = startZ - z;
-                const denominator = dcz * abx - dcx * abz;
-                if (Math.abs(denominator) < 1e-12) continue;
-                const s = (dcx * acz - dcz * acx) / denominator;
-                const t = (abx * acz - abz * acx) / denominator;
-                if (!(s >= 0 && s <= 1 && t >= 0 && t <= 1)) continue;
-                vec3.set(crossed, x + t * dcx, y + t * dcy, z + t * dcz);
-                if (addPoint(out, crossed, refs[i + 1], refs[i + 1] & 1, maxPoints)) {
-                    out.partial = true;
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /**
-         * Finds the end points of an off-mesh connection when entering it from a node. Returns the polygon it leads to, or -1 when
-         * the connection doesn't exist.
-         */
-        function readCrossing(start: Vec3, end: Vec3, from: int, node: int): number {
-            const connection = entitiesOf(world, NodeRef)[node].targetFor(PartOf);
-            const attached = connection?.get(Attached);
-            if (connection === undefined || attached?.node !== node) return NO_REF;
-            const ends = connection.get(OffMeshConnection)!;
-            const link = findLink(from, node);
-            const isFromStart = link === -1 || (edges[link] & 0xff) === 0;
-            vec3.copy(start, (isFromStart ? ends.start : ends.end) as Vec3);
-            vec3.copy(end, (isFromStart ? ends.end : ends.start) as Vec3);
-            return isFromStart ? attached.endRef : attached.startRef;
-        }
-
-        /** `findStraightPath` for `count` references, starting at `offset`. */
-        function pullString(
-            out: StraightPath,
-            start: Vec3,
-            end: Vec3,
-            refs: Float64Array,
-            offset: int,
-            count: int,
-            maxPoints: number,
-            crossings: Crossings,
-        ): boolean {
-            const { points } = out;
-            points.length = 0;
-            out.partial = false;
-            out.maxPointsReached = false;
-            if (count === 0) return false;
-            const last = offset + count - 1;
-            const firstPoly = polyIndex(refs[offset]);
-            const lastPoly = polyIndex(refs[last]);
-            if (firstPoly === -1 || lastPoly === -1) return false;
-            closestOnBoundary(corner, firstPoly, start);
-            closestOnBoundary(endPosition, lastPoly, end);
-            if (addPoint(out, corner, refs[offset], 0, maxPoints)) {
-                out.partial = true;
-                return true;
-            }
-
-            const hasCrossings = crossings !== 'none';
-            // The funnel: where it starts, and the corners it is between. These are numbers, because V8 only inlines so many
-            // calls into one function.
-            let x = corner[0];
-            let y = corner[1];
-            let z = corner[2];
-            let apexIndex = offset;
-            let leftX = x;
-            let leftY = y;
-            let leftZ = z;
-            let leftIndex = offset;
-            let isLeftAtApex = true;
-            let rightX = x;
-            let rightY = y;
-            let rightZ = z;
-            let rightIndex = offset;
-            let isRightAtApex = true;
-            // The node that is entered at each side. After an off-mesh connection that isn't the one after the portal.
-            let leftRef = refs[offset];
-            let rightRef = leftRef;
-
-            for (let i = offset; i <= last && count > 1; i++) {
-                // The portal to the next node, or the end.
-                let toRef = NO_REF;
-                let toLeftX = endPosition[0];
-                let toLeftY = endPosition[1];
-                let toLeftZ = endPosition[2];
-                let toRightX = toLeftX;
-                let toRightY = toLeftY;
-                let toRightZ = toLeftZ;
-                if (i !== last) {
-                    toRef = refs[i + 1];
-                    const from = refs[i] >>> 1;
-                    const to = toRef >>> 1;
-                    const link = nodeRefs[to] === toRef ? findLink(from, to) : -1;
-                    if (link === -1) {
-                        // The path is broken here: go as far as possible.
-                        const poly = polyIndex(refs[i]);
-                        if (poly === -1) return false;
-                        closestOnBoundary(endPosition, poly, end);
-                        out.partial = true;
-                        if (!hasCrossings || !addCrossings(out, refs, apexIndex, i, endPosition, maxPoints, crossings)) {
-                            addPoint(out, endPosition, refs[i], 0, maxPoints);
-                        }
-                        return true;
-                    }
-
-                    // An off-mesh connection. The reference says so, without reading anything of the node.
-                    if ((toRef & 1) === 1) {
-                        const landingRef = readCrossing(takeoff, landing, from, to);
-                        if (landingRef === NO_REF) return false;
-                        if (hasCrossings && addCrossings(out, refs, apexIndex, i, takeoff, maxPoints, crossings)) return true;
-
-                        // Go around the last corner before the connection.
-                        const left = vec3.fromValues(leftX, leftY, leftZ);
-                        const right = vec3.fromValues(rightX, rightY, rightZ);
-                        const side = sideBefore(points, left, right, takeoff);
-                        if (side === LEFT && addPoint(out, left, leftRef, 0, maxPoints)) return true;
-                        if (side === RIGHT && addPoint(out, right, rightRef, 0, maxPoints)) return true;
-                        if (addPoint(out, takeoff, toRef, POINT_OFF_MESH, maxPoints)) return true;
-                        if (addPoint(out, landing, landingRef, 0, maxPoints)) return true;
-
-                        // Start over from the other end.
-                        x = leftX = rightX = landing[0];
-                        y = leftY = rightY = landing[1];
-                        z = leftZ = rightZ = landing[2];
-                        leftRef = rightRef = landingRef;
-                        apexIndex = leftIndex = rightIndex = i + 1;
-                        isLeftAtApex = isRightAtApex = true;
-                        continue;
-                    }
-                    const p = link * 3;
-                    toLeftX = lefts[p];
-                    toLeftY = lefts[p + 1];
-                    toLeftZ = lefts[p + 2];
-                    toRightX = rights[p];
-                    toRightY = rights[p + 1];
-                    toRightZ = rights[p + 2];
-                }
-                // When starting right at the edge, skip it.
-                if (i === offset && distanceToSegmentSqr(x, z, toLeftX, toLeftZ, toRightX, toRightZ) < 1e-6) continue;
-
-                // Narrow the funnel, or go around the corner when one side crosses the other.
-                let side = 0;
-                if (area2(x, z, rightX, rightZ, toRightX, toRightZ) <= 0) {
-                    if (
-                        isRightAtApex ||
-                        area2(x, z, leftX, leftZ, toRightX, toRightZ) > 0 ||
-                        isSamePoint(x, y, z, rightX, rightY, rightZ)
-                    ) {
-                        isRightAtApex = false;
-                        rightX = toRightX;
-                        rightY = toRightY;
-                        rightZ = toRightZ;
-                        rightRef = toRef;
-                        rightIndex = i;
-                    } else {
-                        side = LEFT;
-                    }
-                }
-                if (side === 0 && area2(x, z, leftX, leftZ, toLeftX, toLeftZ) >= 0) {
-                    if (
-                        isLeftAtApex ||
-                        area2(x, z, rightX, rightZ, toLeftX, toLeftZ) < 0 ||
-                        isSamePoint(x, y, z, leftX, leftY, leftZ)
-                    ) {
-                        isLeftAtApex = false;
-                        leftX = toLeftX;
-                        leftY = toLeftY;
-                        leftZ = toLeftZ;
-                        leftRef = toRef;
-                        leftIndex = i;
-                    } else {
-                        side = RIGHT;
-                    }
-                }
-                if (side === 0) continue;
-
-                // The corner becomes the start of the next funnel.
-                if (side === LEFT) {
-                    x = rightX = leftX;
-                    y = rightY = leftY;
-                    z = rightZ = leftZ;
-                    i = rightIndex = leftIndex;
-                    rightRef = leftRef;
-                } else {
-                    x = leftX = rightX;
-                    y = leftY = rightY;
-                    z = leftZ = rightZ;
-                    i = leftIndex = rightIndex;
-                    leftRef = rightRef;
-                }
-                vec3.set(corner, x, y, z);
-                if (hasCrossings && addCrossings(out, refs, apexIndex, i, corner, maxPoints, crossings)) return true;
-                if (addPoint(out, corner, leftRef, leftRef === NO_REF ? POINT_END : 0, maxPoints)) return true;
-                apexIndex = i;
-                isLeftAtApex = isRightAtApex = true;
-            }
-            if (hasCrossings && count > 1 && addCrossings(out, refs, apexIndex, last, endPosition, maxPoints, crossings))
-                return true;
-            addPoint(out, endPosition, refs[last], POINT_END, maxPoints);
+/**
+ * Adds points where the segment from the last point to `end` crosses the edges between nodes. Returns whether the path is
+ * finished.
+ */
+function addCrossings(
+    navMesh: NavMesh,
+    out: StraightPath,
+    refs: Int32Array,
+    first: int,
+    last: int,
+    end: Vec3,
+    maxPoints: number,
+    crossings: Crossings,
+): boolean {
+    const { to: ends, left: lefts, right: rights } = navMesh.links;
+    const { area: areas } = navMesh.areas;
+    const { corners } = navMesh.polygons;
+    const { points } = out;
+    if (points.length === 0) return false;
+    const startX = points.positions[points.length * 3 - 3];
+    const startZ = points.positions[points.length * 3 - 1];
+    let to = nodeRow(navMesh, refs[first]);
+    if (to === -1) return false;
+    for (let i = first; i < last; i++) {
+        const from = to;
+        const link = findLinkTo(navMesh, from, refs[i + 1]);
+        if (link === -1) break;
+        to = ends[link];
+        if (crossings === 'areas' && areas[from] === areas[to]) continue;
+        const p = link * 3;
+        const x = lefts[p];
+        const y = lefts[p + 1];
+        const z = lefts[p + 2];
+        const abx = end[0] - startX;
+        const abz = end[2] - startZ;
+        const dcx = rights[p] - x;
+        const dcy = rights[p + 1] - y;
+        const dcz = rights[p + 2] - z;
+        const acx = startX - x;
+        const acz = startZ - z;
+        const denominator = dcz * abx - dcx * abz;
+        if (Math.abs(denominator) < 1e-12) continue;
+        const s = (dcx * acz - dcz * acx) / denominator;
+        const t = (abx * acz - abz * acx) / denominator;
+        if (!(s >= 0 && s <= 1 && t >= 0 && t <= 1)) continue;
+        vec3.set(crossed, x + t * dcx, y + t * dcy, z + t * dcz);
+        const flags = corners[to * 2 + 1] === 0 ? POINT_OFF_MESH : 0;
+        if (addPoint(out, crossed, refs[i + 1], flags, maxPoints)) {
+            out.partial = true;
             return true;
         }
+    }
+    return false;
+}
 
-        function findStraightPath(
-            out: StraightPath,
-            start: Vec3,
-            end: Vec3,
-            path: RefList,
-            options?: StraightPathOptions,
-        ): boolean {
-            if (!isFiniteVec3(start) || !isFiniteVec3(end)) {
-                out.points.length = 0;
-                return false;
+/**
+ * Finds the end points of an off-mesh connection when entering it from a node, which can be -1. Returns the polygon it leads to,
+ * or `NO_REF` when the node isn't one of a connection.
+ */
+export function readCrossing(navMesh: NavMesh, start: Vec3, end: Vec3, from: int, node: int): number {
+    const { entity: nodeRefs } = navMesh.nodes;
+    const { edge: edges } = navMesh.links;
+    if (node === -1) return NO_REF;
+    const connection = (nodeRefs[node] as Entity).targetFor(PartOf);
+    const attached = connection?.get(Attached);
+    if (connection === undefined || attached?.node !== nodeRefs[node]) return NO_REF;
+    const ends = connection.get(OffMeshConnection)!;
+    const link = from === -1 ? -1 : findLink(navMesh, from, node);
+    const isFromStart = link === -1 || (edges[link] & 0xff) === 0;
+    vec3.copy(start, (isFromStart ? ends.start : ends.end) as Vec3);
+    vec3.copy(end, (isFromStart ? ends.end : ends.start) as Vec3);
+    return isFromStart ? attached.endRef : attached.startRef;
+}
+
+/** `findStraightPath` for `count` references, starting at `offset`. */
+export function pullString(
+    navMesh: NavMesh,
+    out: StraightPath,
+    start: Vec3,
+    end: Vec3,
+    refs: Int32Array,
+    offset: int,
+    count: int,
+    maxPoints: number,
+    crossings: Crossings,
+): boolean {
+    const { to: ends, left: lefts, right: rights } = navMesh.links;
+    const { corners } = navMesh.polygons;
+    const { points } = out;
+    points.length = 0;
+    out.partial = false;
+    out.maxPointsReached = false;
+    if (count === 0) return false;
+    const last = offset + count - 1;
+    const firstPoly = polyRow(navMesh, refs[offset]);
+    const lastPoly = polyRow(navMesh, refs[last]);
+    if (firstPoly === -1 || lastPoly === -1) return false;
+    closestOnBoundary(navMesh, corner, firstPoly, start);
+    closestOnBoundary(navMesh, endPosition, lastPoly, end);
+    if (addPoint(out, corner, refs[offset], 0, maxPoints)) {
+        out.partial = true;
+        return true;
+    }
+
+    const hasCrossings = crossings !== 'none';
+    // The funnel: where it starts, and the corners it is between. These are numbers, because V8 only inlines so many
+    // calls into one function.
+    let x = corner[0];
+    let y = corner[1];
+    let z = corner[2];
+    let apexIndex = offset;
+    let leftX = x;
+    let leftY = y;
+    let leftZ = z;
+    let leftIndex = offset;
+    let isLeftAtApex = true;
+    let rightX = x;
+    let rightY = y;
+    let rightZ = z;
+    let rightIndex = offset;
+    let isRightAtApex = true;
+    // The node that is entered at each side. After an off-mesh connection that isn't the one after the portal.
+    let leftRef = refs[offset];
+    let rightRef = leftRef;
+    // The rows of the node that the last portal led to, and of the ones after each side.
+    let to = firstPoly;
+    let leftNode = to;
+    let rightNode = to;
+
+    for (let i = offset; i <= last && count > 1; i++) {
+        // The portal to the next node, or the end.
+        let toRef: number = NO_REF;
+        let toLeftX = endPosition[0];
+        let toLeftY = endPosition[1];
+        let toLeftZ = endPosition[2];
+        let toRightX = toLeftX;
+        let toRightY = toLeftY;
+        let toRightZ = toLeftZ;
+        if (i !== last) {
+            toRef = refs[i + 1];
+            const from = to;
+            const link = findLinkTo(navMesh, from, toRef);
+            if (link === -1) {
+                // The path is broken here: go as far as possible.
+                if (corners[from * 2 + 1] === 0) return false;
+                closestOnBoundary(navMesh, endPosition, from, end);
+                out.partial = true;
+                if (!hasCrossings || !addCrossings(navMesh, out, refs, apexIndex, i, endPosition, maxPoints, crossings)) {
+                    addPoint(out, endPosition, refs[i], 0, maxPoints);
+                }
+                return true;
             }
-            const maxPoints = options?.maxPoints || 0x7fffffff;
-            const crossings = options?.crossings ?? 'none';
-            return pullString(out, start, end, path.refs, 0, path.length, maxPoints, crossings);
-        }
 
-        return { readCrossing, pullString, findStraightPath };
-    },
-);
+            to = ends[link];
+
+            // An off-mesh connection.
+            if (corners[to * 2 + 1] === 0) {
+                const landingRef: number = readCrossing(navMesh, takeoff, landing, from, to);
+                if (landingRef === NO_REF) return false;
+                if (hasCrossings && addCrossings(navMesh, out, refs, apexIndex, i, takeoff, maxPoints, crossings)) return true;
+
+                // Go around the last corner before the connection.
+                const left = vec3.fromValues(leftX, leftY, leftZ);
+                const right = vec3.fromValues(rightX, rightY, rightZ);
+                const side = sideBefore(points, left, right, takeoff);
+                if (side === LEFT && addPoint(out, left, leftRef, 0, maxPoints)) return true;
+                if (side === RIGHT && addPoint(out, right, rightRef, 0, maxPoints)) return true;
+                if (addPoint(out, takeoff, toRef, POINT_OFF_MESH, maxPoints)) return true;
+                if (addPoint(out, landing, landingRef, 0, maxPoints)) return true;
+
+                // Start over from the other end.
+                x = leftX = rightX = landing[0];
+                y = leftY = rightY = landing[1];
+                z = leftZ = rightZ = landing[2];
+                leftRef = rightRef = landingRef;
+                apexIndex = leftIndex = rightIndex = i + 1;
+                isLeftAtApex = isRightAtApex = true;
+                continue;
+            }
+            const p = link * 3;
+            toLeftX = lefts[p];
+            toLeftY = lefts[p + 1];
+            toLeftZ = lefts[p + 2];
+            toRightX = rights[p];
+            toRightY = rights[p + 1];
+            toRightZ = rights[p + 2];
+        }
+        // When starting right at the edge, skip it.
+        if (i === offset && distanceToSegmentSqr(x, z, toLeftX, toLeftZ, toRightX, toRightZ) < 1e-6) continue;
+
+        // Narrow the funnel, or go around the corner when one side crosses the other.
+        let side = 0;
+        if (area2(x, z, rightX, rightZ, toRightX, toRightZ) <= 0) {
+            if (
+                isRightAtApex ||
+                area2(x, z, leftX, leftZ, toRightX, toRightZ) > 0 ||
+                isSamePoint(x, y, z, rightX, rightY, rightZ)
+            ) {
+                isRightAtApex = false;
+                rightX = toRightX;
+                rightY = toRightY;
+                rightZ = toRightZ;
+                rightRef = toRef;
+                rightIndex = i;
+                rightNode = to;
+            } else {
+                side = LEFT;
+            }
+        }
+        if (side === 0 && area2(x, z, leftX, leftZ, toLeftX, toLeftZ) >= 0) {
+            if (isLeftAtApex || area2(x, z, rightX, rightZ, toLeftX, toLeftZ) < 0 || isSamePoint(x, y, z, leftX, leftY, leftZ)) {
+                isLeftAtApex = false;
+                leftX = toLeftX;
+                leftY = toLeftY;
+                leftZ = toLeftZ;
+                leftRef = toRef;
+                leftIndex = i;
+                leftNode = to;
+            } else {
+                side = RIGHT;
+            }
+        }
+        if (side === 0) continue;
+
+        // The corner becomes the start of the next funnel.
+        if (side === LEFT) {
+            x = rightX = leftX;
+            y = rightY = leftY;
+            z = rightZ = leftZ;
+            i = rightIndex = leftIndex;
+            to = rightNode = leftNode;
+            rightRef = leftRef;
+        } else {
+            x = leftX = rightX;
+            y = leftY = rightY;
+            z = leftZ = rightZ;
+            i = leftIndex = rightIndex;
+            to = leftNode = rightNode;
+            leftRef = rightRef;
+        }
+        vec3.set(corner, x, y, z);
+        if (hasCrossings && addCrossings(navMesh, out, refs, apexIndex, i, corner, maxPoints, crossings)) return true;
+        if (addPoint(out, corner, leftRef, leftRef === NO_REF ? POINT_END : 0, maxPoints)) return true;
+        apexIndex = i;
+        isLeftAtApex = isRightAtApex = true;
+    }
+    if (hasCrossings && count > 1 && addCrossings(navMesh, out, refs, apexIndex, last, endPosition, maxPoints, crossings))
+        return true;
+    addPoint(out, endPosition, refs[last], POINT_END, maxPoints);
+    return true;
+}
 
 /**
  * Finds the shortest line through a path of nodes, with a point at every corner ("string pulling").
@@ -393,5 +382,12 @@ export function findStraightPath(
     path: RefList,
     options?: StraightPathOptions,
 ): boolean {
-    return loopsOf(navMeshOf(world)).straight.findStraightPath(out, start, end, path, options);
+    const navMesh = navMeshOf(world);
+    if (!isFiniteVec3(start) || !isFiniteVec3(end)) {
+        out.points.length = 0;
+        return false;
+    }
+    const maxPoints = options?.maxPoints || 0x7fffffff;
+    const crossings = options?.crossings ?? 'none';
+    return pullString(navMesh, out, start, end, path.refs, 0, path.length, maxPoints, crossings);
 }

@@ -72,13 +72,13 @@ const tiledOptions = { ...options, tileSize: 64 };
 const isFresh = process.env.FRESH === '1';
 
 /** Calls `build` with the world to build in. */
-const buildIn = <T>(kept: World, build: (world: World) => T): T => {
+function buildIn<T>(kept: World, build: (world: World) => T): T {
     if (!isFresh) return build(kept);
     const world = createWorld();
     const result = build(world);
     world.destroy();
     return result;
-};
+}
 
 /** Times every step of generating a nav mesh. */
 const benchSteps = (scene: string, { positions, indices }: Scene) => {
@@ -94,7 +94,7 @@ const benchSteps = (scene: string, { positions, indices }: Scene) => {
         // The first runs are for warming up.
         if (runs === 3 || (runs > 3 && performance.now() - start < WARMUP)) steps.clear();
         runs++;
-        const time = <T>(step: string, f: () => T): T => {
+        function time<T>(step: string, f: () => T): T {
             const stepStart = performance.now();
             const result = f();
             const ms = performance.now() - stepStart;
@@ -102,7 +102,7 @@ const benchSteps = (scene: string, { positions, indices }: Scene) => {
             if (times) times.push(ms);
             else steps.set(step, [ms]);
             return result;
-        };
+        }
         clearLogs(world);
         const b = calculateMeshBounds([0, 0, 0, 0, 0, 0], positions, indices);
         const [w, h] = calculateGridSize(b, o.cellSize);
@@ -148,7 +148,7 @@ const benchSteps = (scene: string, { positions, indices }: Scene) => {
                     walkableClimb: o.walkableClimb,
                 }),
             );
-            check = world.get(RowsInUse)!.nodes * 1e6 + world.get(DetailVertices)!.count;
+            check = world.get(RowsInUse)!.nodes.count * 1e6 + world.get(DetailVertices)!.count;
         });
     }
     for (const [step, times] of steps) print(name + step, median(times), check);
@@ -156,7 +156,7 @@ const benchSteps = (scene: string, { positions, indices }: Scene) => {
 
 const countLinks = (world: World) => {
     const { range } = navMeshOf(world).nodeLinks;
-    const { nodes } = world.get(RowsInUse)!;
+    const nodes = world.get(RowsInUse)!.nodes.count;
     let count = 0;
     for (let i = 0; i < nodes; i++) count += range[i * 2 + 1];
     return count;
@@ -194,7 +194,9 @@ const benchQueries = (scene: string, getWorld: () => World) => {
         findRandomPoint(point, world, filter, rand);
         return point;
     };
-    const batch = <T>(f: (i: number) => T): T[] => Array.from({ length: BATCH }, (_, i) => f(i));
+    function batch<T>(f: (i: number) => T): T[] {
+        return Array.from({ length: BATCH }, (_, i) => f(i));
+    }
     const far = batch(() => ({ a: random(), b: random() }));
     /** short hops, like following a leader */
     const near = batch(() => {
@@ -267,7 +269,7 @@ const benchQueries = (scene: string, getWorld: () => World) => {
             finishSlicedSearch(nodePath, world, search);
             total += nodePath.nodes.length;
         }
-        releaseSlicedSearch(search);
+        releaseSlicedSearch(world, search);
         return total;
     });
     const paths = far.map(({ a, b }) => {
@@ -431,13 +433,13 @@ const benchCrowd = (name: string, getWorld: () => World, count: number, avoidsOb
     });
 };
 
-const cached = <T>(create: () => T) => {
+function cached<T>(create: () => T) {
     let value: T | undefined;
     return () => {
         value ??= create();
         return value;
     };
-};
+}
 const navTestScene = loadNavTest();
 const worldScene = createBoxes(42, 300, 50);
 const navTest = cached(() => {

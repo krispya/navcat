@@ -1,27 +1,25 @@
 import type { World } from 'koota';
 import type { Vec3 } from 'math';
-import { NEI_EXTERNAL, NO_REF, nodeLoops } from '../nav-mesh/nodes';
-import { loopsOf, navMeshOf } from '../nav-mesh/tables';
-import { Links, Neighbours, NodeLinks, NodeRef, Openings, Points, Polygon } from '../nav-mesh/traits';
+import { NEI_EXTERNAL, NO_REF, nodeRow, polyRow } from '../nav-mesh/nodes';
+import { type NavMesh, navMeshOf } from '../nav-mesh/tables';
 import { distanceToSegmentSqr, polysOverlap } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { isFiniteVec3, pushRef, type RefList, resized } from '../shared/lists';
-import { overTables } from '../shared/tables';
 import type { QueryFilter } from './filter';
-import { filterLoops } from './filter-loops';
-import { MAIN_SEARCH, searchLoops } from './search';
+import { addVisit, MAIN_SEARCH, resetSearch, wasVisited } from './search';
+import { canEnter } from './traversal';
 
 /** Parts of the outline of polygons, in memory that is reused from one query to the next. */
 export type WallSegments = {
     /** the start and end of every segment */
     positions: Float64Array;
-    /** what each segment leads to, or -1 for a wall */
-    refs: Float64Array;
+    /** the node each segment leads to, or -1 for a wall */
+    refs: Int32Array;
     length: number;
 };
 
 export function createWallSegments(): WallSegments {
-    return { positions: new Float64Array(48), refs: new Float64Array(8), length: 0 };
+    return { positions: new Float64Array(48), refs: new Int32Array(8), length: 0 };
 }
 
 function pushSegment(out: WallSegments, ref: number, ax: number, ay: number, az: number, bx: number, by: number, bz: number) {
@@ -53,141 +51,69 @@ function addPart(out: WallSegments, points: Float64Array, a: number, b: number, 
     pushSegment(out, ref, x + s * dx, y + s * dy, z + s * dz, x + t * dx, y + t * dy, z + t * dz);
 }
 
-/** Looking around a polygon, as loops over the columns of a world. */
-export const neighbourhoodLoops = overTables(
-    [NodeRef, Polygon, NodeLinks, Links, Points, Neighbours, Openings],
-    (
-        { ref: refs },
-        { corners: polys, neighbours: starts },
-        { range: ranges },
-        { to: ends, edge: edges, left: lefts, right: rights },
-        { position: points },
-        { node: neis },
-        { min: mins, max: maxs, to: openingEnds },
-        world,
-    ) => {
-        const { hasNode, polyIndex } = nodeLoops(world);
-        const { canEnter } = filterLoops(world);
-        const { resetSearch, addVisit, wasVisited } = searchLoops(world);
-
-        function findLocalNeighbourhood(
-            out: RefList,
-            startRef: number,
-            center: Vec3,
-            radius: number,
-            filter: QueryFilter,
-        ): boolean {
-            const { includeFlags, excludeFlags, passes } = filter;
-            out.length = 0;
-            if (!hasNode(startRef) || !isFiniteVec3(center) || !(radius >= 0 && radius < Number.POSITIVE_INFINITY)) return false;
-
-            resetSearch(MAIN_SEARCH);
-            addVisit(MAIN_SEARCH, startRef >>> 1, center, -1, 0);
-            const x = center[0];
-            const z = center[2];
-            const radiusSqr = radius * radius;
-            // The result doubles as the queue of a breadth-first search.
-            pushRef(out, startRef);
-            for (let current = 0; current < out.length; current++) {
-                const index = out.refs[current] >>> 1;
-                const linksStart = ranges[index * 2];
-                const linksEnd = linksStart + ranges[index * 2 + 1];
-                for (let link = linksStart; link < linksEnd; link++) {
-                    const to = ends[link];
-                    const corners = polys[to * 2 + 1];
-                    if (wasVisited(MAIN_SEARCH, to) || corners === 0 || !canEnter(to, includeFlags, excludeFlags, passes))
-                        continue;
-                    let firstLink = linksStart;
-                    while (ends[firstLink] !== to) firstLink++;
-                    const p = firstLink * 3;
-                    if (distanceToSegmentSqr(x, z, lefts[p], lefts[p + 2], rights[p], rights[p + 2]) > radiusSqr) continue;
-                    addVisit(MAIN_SEARCH, to, center, -1, 0);
-
-                    const first = polys[to * 2] * 3;
-                    let overlaps = false;
-                    for (let i = 0; i < out.length && !overlaps; i++) {
-                        // Connected polygons don't overlap.
-                        const other = out.refs[i] >>> 1;
-                        let isConnected = false;
-                        for (let j = linksStart; j < linksEnd && !isConnected; j++) isConnected = ends[j] === other;
-                        if (isConnected) continue;
-                        const otherCorners = polys[other * 2 + 1];
-                        if (otherCorners === 0) continue;
-                        overlaps = polysOverlap(points, first, corners, polys[other * 2] * 3, otherCorners);
-                    }
-                    if (!overlaps) pushRef(out, refs[to]);
-                }
+/** Adds the walls around a polygon, see `getWallSegments`. */
+export function addWallSegments(navMesh: NavMesh, out: WallSegments, index: int, filter: QueryFilter, includePortals: boolean) {
+    const { entity: refs } = navMesh.nodes;
+    const { corners: polys, neighbours: starts } = navMesh.polygons;
+    const { range: ranges } = navMesh.nodeLinks;
+    const { to: ends, edge: edges } = navMesh.links;
+    const { position: points } = navMesh.points;
+    const { node: neis } = navMesh.neighbours;
+    const { min: mins, max: maxs, to: openingEnds } = navMesh.openings;
+    const { includeFlags, excludeFlags, passes } = filter;
+    const first = polys[index * 2] * 3;
+    const corners = polys[index * 2 + 1];
+    const firstNei = starts[index];
+    for (let i = 0; i < corners; i++) {
+        const edge = i === 0 ? corners - 1 : i - 1;
+        const a = first + edge * 3;
+        const b = first + i * 3;
+        const nei = neis[firstNei + edge];
+        if (nei !== NEI_EXTERNAL) {
+            const ref = nei >= 0 && canEnter(navMesh, nei, includeFlags, excludeFlags, passes) ? refs[nei] : NO_REF;
+            if (ref === NO_REF || includePortals) {
+                pushSegment(out, ref, points[a], points[a + 1], points[a + 2], points[b], points[b + 1], points[b + 2]);
             }
-            return true;
+            continue;
         }
 
-        function getWallSegments(out: WallSegments, ref: number, filter: QueryFilter, includePortals: boolean): boolean {
-            out.length = 0;
-            const index = polyIndex(ref);
-            if (index === -1) return false;
-            addWallSegments(out, index, filter, includePortals);
-            return true;
+        let count = 0;
+        const linksStart = ranges[index * 2];
+        const linksEnd = linksStart + ranges[index * 2 + 1];
+        for (let link = linksStart; link < linksEnd; link++) {
+            const packed = edges[link];
+            const to = ends[link];
+            if ((packed & 0xff) !== edge || polys[to * 2 + 1] === 0 || !canEnter(navMesh, to, includeFlags, excludeFlags, passes))
+                continue;
+            insertOpening(navMesh, count++, (packed >>> 16) & 0xff, packed >>> 24, to);
         }
-
-        /** Adds the walls around a polygon, see `getWallSegments`. */
-        function addWallSegments(out: WallSegments, index: int, filter: QueryFilter, includePortals: boolean) {
-            const { includeFlags, excludeFlags, passes } = filter;
-            const first = polys[index * 2] * 3;
-            const corners = polys[index * 2 + 1];
-            const firstNei = starts[index];
-            for (let i = 0; i < corners; i++) {
-                const edge = i === 0 ? corners - 1 : i - 1;
-                const a = first + edge * 3;
-                const b = first + i * 3;
-                const nei = neis[firstNei + edge];
-                if (nei !== NEI_EXTERNAL) {
-                    const ref = nei >= 0 && canEnter(nei, includeFlags, excludeFlags, passes) ? refs[nei] : NO_REF;
-                    if (ref === NO_REF || includePortals) {
-                        pushSegment(out, ref, points[a], points[a + 1], points[a + 2], points[b], points[b + 1], points[b + 2]);
-                    }
-                    continue;
-                }
-
-                let count = 0;
-                const linksStart = ranges[index * 2];
-                const linksEnd = linksStart + ranges[index * 2 + 1];
-                for (let link = linksStart; link < linksEnd; link++) {
-                    const packed = edges[link];
-                    const to = ends[link];
-                    if ((packed & 0xff) !== edge || polys[to * 2 + 1] === 0 || !canEnter(to, includeFlags, excludeFlags, passes))
-                        continue;
-                    insertOpening(count++, (packed >>> 16) & 0xff, packed >>> 24, to);
-                }
-                insertOpening(count++, -1, 0, -1);
-                insertOpening(count++, 255, 256, -1);
-                for (let j = 1; j < count; j++) {
-                    const before = maxs[j - 1];
-                    const min = mins[j];
-                    const to = openingEnds[j];
-                    if (includePortals && to !== -1) addPart(out, points, a, b, min, maxs[j], refs[to]);
-                    if (before !== min) addPart(out, points, a, b, before, min, NO_REF);
-                }
-            }
+        insertOpening(navMesh, count++, -1, 0, -1);
+        insertOpening(navMesh, count++, 255, 256, -1);
+        for (let j = 1; j < count; j++) {
+            const before = maxs[j - 1];
+            const min = mins[j];
+            const to = openingEnds[j];
+            if (includePortals && to !== -1) addPart(out, points, a, b, min, maxs[j], refs[to]);
+            if (before !== min) addPart(out, points, a, b, before, min, NO_REF);
         }
+    }
+}
 
-        /** Adds a part of an edge to the `count` that are there. There has to be space for it. */
-        function insertOpening(count: int, min: int, max: int, to: int) {
-            let place = 0;
-            while (place < count && max > mins[place]) place++;
-            // There are only a few, for which this is faster than `copyWithin`.
-            for (let i = count; i > place; i--) {
-                mins[i] = mins[i - 1];
-                maxs[i] = maxs[i - 1];
-                openingEnds[i] = openingEnds[i - 1];
-            }
-            mins[place] = min;
-            maxs[place] = max;
-            openingEnds[place] = to;
-        }
-
-        return { findLocalNeighbourhood, getWallSegments, addWallSegments };
-    },
-);
+/** Adds a part of an edge to the `count` that are there. There has to be space for it. */
+function insertOpening(navMesh: NavMesh, count: int, min: int, max: int, to: int) {
+    const { min: mins, max: maxs, to: openingEnds } = navMesh.openings;
+    let place = 0;
+    while (place < count && max > mins[place]) place++;
+    // There are only a few, for which this is faster than `copyWithin`.
+    for (let i = count; i > place; i--) {
+        mins[i] = mins[i - 1];
+        maxs[i] = maxs[i - 1];
+        openingEnds[i] = openingEnds[i - 1];
+    }
+    mins[place] = min;
+    maxs[place] = max;
+    openingEnds[place] = to;
+}
 
 /**
  * Finds the polygons that a circle touches and that are connected to the start, leaving out polygons that overlap others
@@ -201,7 +127,60 @@ export function findLocalNeighbourhood(
     radius: number,
     filter: QueryFilter,
 ): boolean {
-    return loopsOf(navMeshOf(world)).neighbourhood.findLocalNeighbourhood(out, startRef, center, radius, filter);
+    const navMesh = navMeshOf(world);
+    const { entity: refs } = navMesh.nodes;
+    const { corners: polys } = navMesh.polygons;
+    const { range: ranges } = navMesh.nodeLinks;
+    const { to: ends, left: lefts, right: rights } = navMesh.links;
+    const { position: points } = navMesh.points;
+    const { includeFlags, excludeFlags, passes } = filter;
+    out.length = 0;
+    const start = nodeRow(navMesh, startRef);
+    if (start === -1 || !isFiniteVec3(center) || !(radius >= 0 && radius < Number.POSITIVE_INFINITY)) return false;
+
+    resetSearch(navMesh, MAIN_SEARCH);
+    addVisit(navMesh, MAIN_SEARCH, start, center, -1, 0);
+    const x = center[0];
+    const z = center[2];
+    const radiusSqr = radius * radius;
+    // The result doubles as the queue of a breadth-first search. Until the end it has the rows of the polygons.
+    pushRef(out, start);
+    for (let current = 0; current < out.length; current++) {
+        const index = out.refs[current];
+        const linksStart = ranges[index * 2];
+        const linksEnd = linksStart + ranges[index * 2 + 1];
+        for (let link = linksStart; link < linksEnd; link++) {
+            const to = ends[link];
+            const corners = polys[to * 2 + 1];
+            if (
+                wasVisited(navMesh, MAIN_SEARCH, to) ||
+                corners === 0 ||
+                !canEnter(navMesh, to, includeFlags, excludeFlags, passes)
+            )
+                continue;
+            let firstLink = linksStart;
+            while (ends[firstLink] !== to) firstLink++;
+            const p = firstLink * 3;
+            if (distanceToSegmentSqr(x, z, lefts[p], lefts[p + 2], rights[p], rights[p + 2]) > radiusSqr) continue;
+            addVisit(navMesh, MAIN_SEARCH, to, center, -1, 0);
+
+            const first = polys[to * 2] * 3;
+            let overlaps = false;
+            for (let i = 0; i < out.length && !overlaps; i++) {
+                // Connected polygons don't overlap.
+                const other = out.refs[i];
+                let isConnected = false;
+                for (let j = linksStart; j < linksEnd && !isConnected; j++) isConnected = ends[j] === other;
+                if (isConnected) continue;
+                const otherCorners = polys[other * 2 + 1];
+                if (otherCorners === 0) continue;
+                overlaps = polysOverlap(points, first, corners, polys[other * 2] * 3, otherCorners);
+            }
+            if (!overlaps) pushRef(out, to);
+        }
+    }
+    for (let i = 0; i < out.length; i++) out.refs[i] = refs[out.refs[i]];
+    return true;
 }
 
 /**
@@ -215,5 +194,10 @@ export function getWallSegments(
     filter: QueryFilter,
     includePortals: boolean,
 ): boolean {
-    return loopsOf(navMeshOf(world)).neighbourhood.getWallSegments(out, ref, filter, includePortals);
+    const navMesh = navMeshOf(world);
+    out.length = 0;
+    const index = polyRow(navMesh, ref);
+    if (index === -1) return false;
+    addWallSegments(navMesh, out, index, filter, includePortals);
+    return true;
 }

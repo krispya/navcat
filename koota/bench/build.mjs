@@ -6,15 +6,12 @@ import inlineFunctions from 'unplugin-inline-functions/vite';
 import { build } from 'vite';
 import { constantFunctions } from '../vite/constant-functions.ts';
 import { inlineConstants } from '../vite/inline-constants.ts';
-import { tableLoops } from '../vite/table-loops.ts';
 import { wrapIndices } from '../vite/wrap-indices.ts';
 
 const path = (relative) => fileURLToPath(new URL(relative, import.meta.url));
 
-// KOOTA=<folder of a Koota build> uses that build and its plugin. COLUMNS=0 turns off the walks that the plugin writes as loops over
-// columns, to see what they do. LOOPS=1 turns on the loops that are compiled for their arrays while the app runs, in a build of Koota
-// that has them. PLAIN=1 leaves out `tableLoops`, which writes the copies for `overTables`, and WRAP=0 leaves out `wrapIndices`, which
-// rewrites the counters of loops.
+// KOOTA=<folder> selects a Koota build and its optimizer. COLUMNS=0 disables compiled column walks.
+// WRAP=0 leaves loop counters unchanged.
 const clone = process.env.KOOTA;
 const koota = clone ? (await import(`${clone}/vite.js`)).koota : kootaPlugin;
 
@@ -28,11 +25,9 @@ export async function buildBenchmark(outDir, { optimize = true, name = 'compare'
         configFile: false,
         logLevel: 'error',
         plugins: [
-            // The loops are called through `run`, so they don't have to stay small enough for V8 to inline them.
             inlineFunctions({ include: ['src/**/*.ts'], cwd: path('../'), budget: false, cache: false }),
-            process.env.PLAIN !== '1' && tableLoops((file) => file.startsWith(path('../src/')), { holders: ['loopsOf'] }),
             process.env.WRAP !== '0' && wrapIndices((file) => file.startsWith(path('../src/'))),
-            koota({ optimize: optimize && { columns: process.env.COLUMNS !== '0', loops: process.env.LOOPS === '1' } }),
+            koota({ optimize: optimize && { columns: process.env.COLUMNS !== '0' } }),
             ...(process.env.CONSTANTS === '0' ? [] : [inlineConstants(), constantFunctions()]),
         ],
         resolve: clone ? { alias: { koota: `${clone}/index.js` } } : {},

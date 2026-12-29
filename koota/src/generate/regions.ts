@@ -1,8 +1,8 @@
-import type { World } from 'koota';
+import { system, type World } from 'koota';
 import type { int } from '../shared/integers';
-import { type ColumnsOf, overTables } from '../shared/tables';
+import type { ColumnsOf } from '../shared/tables';
 import { BORDER_REGION, NULL_AREA } from './common';
-import { ROWS_PER_CALL, spreadDistancesBackwards } from './compact-heightfield';
+import { spreadDistancesBackwards } from './compact-heightfield';
 import { logError, warn } from './logs';
 import { Cells, CompactHeightfield, DistanceLevels, OpenSpans, RegionCounts, Regions, SpanScratch } from './traits';
 
@@ -10,84 +10,57 @@ import { Cells, CompactHeightfield, DistanceLevels, OpenSpans, RegionCounts, Reg
 const MAX_REGIONS = 0x10000;
 
 /** Computes how far each span is from the border of its area, for `buildRegions`. */
-export function buildDistanceField(world: World) {
-    const { width, height } = world.get(CompactHeightfield)!;
-    const { open: cells } = world.get(Cells)!.columns;
-    const { forwards, blur } = distanceLoops(world);
-    // A missing neighbour is far away from everything.
-    world.get(SpanScratch)!.columns.value[0] = 0xffff;
-    // Several rows per call. A span at the start of a row has no span to its left, so it doesn't use what the row before
-    // left in `previous`.
-    for (let z = 0; z < height; z += ROWS_PER_CALL) {
-        forwards(cells[z * width], cells[Math.min(height, z + ROWS_PER_CALL) * width]);
+export const buildDistanceField = system((world) => {
+    const {
+        count,
+        columns: { area: areas, neighbours, distance: target },
+    } = world.get(OpenSpans)!;
+    const { value: source } = world.get(SpanScratch)!.columns;
+    source[0] = 0xffff;
+    let previous = 0xffff;
+    for (let i = 1; i < count; i++) {
+        const area = areas[i];
+        const left = neighbours[i << 2];
+        const up = neighbours[(i << 2) + 1];
+        const right = neighbours[(i << 2) + 2];
+        const down = neighbours[(i << 2) + 3];
+        const isConnected = +(((left - 1) | (up - 1) | (right - 1) | (down - 1)) >= 0);
+        const otherAreas = (areas[left] ^ area) | (areas[up] ^ area) | (areas[right] ^ area) | (areas[down] ^ area);
+        const current = -(isConnected & +(otherAreas === 0)) & 0xffff;
+        const a = source[down] + 2;
+        const b = source[neighbours[(left << 2) + 3]] + 3;
+        const c = source[neighbours[(down << 2) + 2]] + 3;
+        const rest = Math.min(Math.min(current, a), Math.min(b, c));
+        const straight = (left === i - 1 ? previous : source[left]) + 2;
+        previous = Math.min(straight, rest);
+        source[i] = previous;
     }
-    spreadDistancesBackwards(world);
+    spreadDistancesBackwards(count, areas, neighbours, source);
+
+    // Average each distance with its eight neighbours.
     let max = 0;
-    for (let z = 0; z < height; z += ROWS_PER_CALL) {
-        max = Math.max(max, blur(cells[z * width], cells[Math.min(height, z + ROWS_PER_CALL) * width]));
+    for (let i = 1; i < count; i++) {
+        const center = source[i];
+        max = Math.max(max, center);
+        if (center <= 2) {
+            target[i] = center;
+            continue;
+        }
+        // Missing neighbours are span 0, and they count as the span itself.
+        source[0] = center;
+        const a = neighbours[i << 2];
+        const b = neighbours[(i << 2) + 1];
+        const c = neighbours[(i << 2) + 2];
+        const d = neighbours[(i << 2) + 3];
+        const straight = source[a] + source[b] + source[c] + source[d];
+        const diagonal =
+            source[neighbours[(a << 2) + 1]] +
+            source[neighbours[(b << 2) + 2]] +
+            source[neighbours[(c << 2) + 3]] +
+            source[neighbours[d << 2]];
+        target[i] = ((center + straight + diagonal + 5.5) * (1 / 9)) | 0;
     }
     world.set(CompactHeightfield, { maxDistance: max });
-}
-
-const distanceLoops = overTables([OpenSpans, SpanScratch], ({ area: areas, neighbours, distance: target }, { value: source }) => {
-    /**
-     * The first pass for the distances to the edge of an area, from the first span to the last.
-     *
-     * A span starts with a large distance when it has a neighbour of the same area on every side, and with 0 otherwise. That
-     * isn't stored first: the pass only looks at spans before the current one, which already have their distance from it. So
-     * the start of each span is found here, right before it is used.
-     *
-     * Each span waits for the distance of the one before it, which is the slowest part. So everything else is done first. The
-     * distance of the last span stays in `previous` to not read it from memory right after writing it. A span that starts with
-     * 0 isn't skipped: which ones do is hard to predict, and a wrong guess costs more than the work.
-     */
-    function forwards(start: int, end: int) {
-        let previous = 0xffff;
-        for (let i = start; i < end; i++) {
-            const area = areas[i];
-            const left = neighbours[i << 2];
-            const up = neighbours[(i << 2) + 1];
-            const right = neighbours[(i << 2) + 2];
-            const down = neighbours[(i << 2) + 3];
-            const isConnected = +(((left - 1) | (up - 1) | (right - 1) | (down - 1)) >= 0);
-            const otherAreas = (areas[left] ^ area) | (areas[up] ^ area) | (areas[right] ^ area) | (areas[down] ^ area);
-            const current = -(isConnected & +(otherAreas === 0)) & 0xffff;
-            const a = source[down] + 2;
-            const b = source[neighbours[(left << 2) + 3]] + 3;
-            const c = source[neighbours[(down << 2) + 2]] + 3;
-            const rest = Math.min(Math.min(current, a), Math.min(b, c));
-            const straight = (left === i - 1 ? previous : source[left]) + 2;
-            previous = Math.min(straight, rest);
-            source[i] = previous;
-        }
-    }
-    /** Averages each distance with the 8 around it. Returns the largest distance before that. */
-    function blur(start: int, end: int): number {
-        let max = 0;
-        for (let i = start; i < end; i++) {
-            const center = source[i];
-            max = Math.max(max, center);
-            if (center <= 2) {
-                target[i] = center;
-                continue;
-            }
-            // Missing neighbours are span 0, and they count as the span itself.
-            source[0] = center;
-            const a = neighbours[i << 2];
-            const b = neighbours[(i << 2) + 1];
-            const c = neighbours[(i << 2) + 2];
-            const d = neighbours[(i << 2) + 3];
-            const straight = source[a] + source[b] + source[c] + source[d];
-            const diagonal =
-                source[neighbours[(a << 2) + 1]] +
-                source[neighbours[(b << 2) + 2]] +
-                source[neighbours[(c << 2) + 3]] +
-                source[neighbours[d << 2]];
-            target[i] = ((center + straight + diagonal + 5.5) * (1 / 9)) | 0;
-        }
-        return max;
-    }
-    return { forwards, blur };
 });
 
 const EXPAND_ITERATIONS = 8;
@@ -103,8 +76,8 @@ const REGION_MASK = 0xffff;
 const DISTANCE_SHIFT = 16;
 
 /** Partitions the walkable space into regions with watershed partitioning. */
-export function buildRegions(world: World, borderSize: number, minRegionArea: number, mergeRegionArea: number) {
-    const { width, height, maxDistance } = world.get(CompactHeightfield)!;
+export const buildRegions = system((world, borderSize: number, minRegionArea: number, mergeRegionArea: number) => {
+    const { maxDistance } = world.get(CompactHeightfield)!;
 
     // Sort the spans without a region by level, which is half of their distance. The spans of a level are the ones from
     // `starts[level + 1]` to `starts[level]` at the start of `queue`, so that the highest level comes first.
@@ -116,34 +89,38 @@ export function buildRegions(world: World, borderSize: number, minRegionArea: nu
     const levels = world.get(DistanceLevels)!;
     levels.resize(0);
     levels.resize(Math.max(MIN_LEVELS, lastLevel + 2));
-    const loops = watershedLoops(world);
-    const { open: cells } = world.get(Cells)!.columns;
-    const { label: labels, queue } = world.get(SpanScratch)!.columns;
+    const {
+        count: spanCount,
+        columns: { area: areas, region: regions, distance: distances, neighbours },
+    } = world.get(OpenSpans)!;
+    const {
+        count: capacity,
+        columns: { label: labels, queue, changes, stack },
+    } = world.get(SpanScratch)!;
     const { start: starts, next } = levels.columns;
-    labels.fill(0, 0, world.get(OpenSpans)!.count);
+    labels.fill(0, 0, spanCount);
     let nextRegion = paintBorders(world, borderSize, labels);
-    for (let z = 0; z < height; z += ROWS_PER_CALL) {
-        loops.countLevels(cells[z * width], cells[Math.min(height, z + ROWS_PER_CALL) * width], lastLevel);
+    for (let i = 1; i < spanCount; i++) {
+        if (areas[i] !== NULL_AREA && labels[i] === 0) starts[Math.min(lastLevel, distances[i] >> 1)]++;
     }
     for (let level = lastLevel; level >= 0; level--) starts[level] += starts[level + 1];
     next.set(starts.subarray(1, lastLevel + 2));
-    for (let z = 0; z < height; z += ROWS_PER_CALL) {
-        loops.insertByLevel(cells[z * width], cells[Math.min(height, z + ROWS_PER_CALL) * width], lastLevel);
+    for (let i = 1; i < spanCount; i++) {
+        if (areas[i] !== NULL_AREA && labels[i] === 0) queue[next[Math.min(lastLevel, distances[i] >> 1)]++] = i;
     }
 
     // The other two lists in `queue`: the spans that are being worked on, and the ones that didn't get a region before.
-    const capacity = world.get(SpanScratch)!.count;
     let open = capacity;
     let leftover = capacity * 2;
     let leftoverLength = 0;
     for (let level = firstLevel; level >= 0; level--) {
-        const count = loops.addUnlabeled(open, 0, starts[level + 1], starts[level]);
-        let length = loops.addUnlabeled(open, count, leftover, leftover + leftoverLength);
+        const count = addUnlabeled(open, 0, starts[level + 1], starts[level]);
+        let length = addUnlabeled(open, count, leftover, leftover + leftoverLength);
         if ((firstLevel - level) % SORT_INTERVAL === 0 && length > count) queue.subarray(open, open + length).sort();
 
         // Grow the existing regions before starting new ones.
-        length = loops.expandRegions(level > 0 ? EXPAND_ITERATIONS : NO_LIMIT, open, length);
-        nextRegion = loops.startRegions(open, length, level * 2, nextRegion);
+        length = expandRegions(level > 0 ? EXPAND_ITERATIONS : NO_LIMIT, open, length);
+        nextRegion = startRegions(open, length, level * 2, nextRegion);
         if (nextRegion === TOO_MANY_REGIONS) throw overflow(world);
         [open, leftover] = [leftover, open];
         leftoverLength = length;
@@ -151,169 +128,130 @@ export function buildRegions(world: World, borderSize: number, minRegionArea: nu
 
     // Expand until every span that can be reached has a region.
     let length = 0;
-    for (let z = 0; z < height; z += ROWS_PER_CALL) {
-        const end = cells[Math.min(height, z + ROWS_PER_CALL) * width];
-        length = loops.findWithoutRegion(cells[z * width], end, open, length);
+    for (let i = 1; i < spanCount; i++) {
+        if ((labels[i] & REGION_MASK) === 0 && areas[i] !== NULL_AREA) queue[open + length++] = i;
     }
-    loops.expandRegions(NO_LIMIT, open, length);
-
-    for (let z = 0; z < height; z += ROWS_PER_CALL) {
-        loops.copyRegions(cells[z * width], cells[Math.min(height, z + ROWS_PER_CALL) * width]);
-    }
+    expandRegions(NO_LIMIT, open, length);
+    for (let i = 1; i < spanCount; i++) regions[i] = labels[i];
     world.set(CompactHeightfield, { borderSize, maxRegions: nextRegion });
     mergeAndFilterRegions(world, minRegionArea, mergeRegionArea);
-}
+
+    /**
+     * Appends the spans from `start` to `end` of `queue` that have no label to the list at `target`, which has `length` spans.
+     * Returns the new length.
+     */
+    function addUnlabeled(target: int, length: int, start: int, end: int): number {
+        for (let k = start; k < end; k++) {
+            const i = queue[k];
+            if (labels[i] === 0) queue[target + length++] = i;
+        }
+        return length;
+    }
+
+    /** Starts a region at every span of a list that still has no label. Returns the next region id. */
+    function startRegions(open: int, length: int, level: int, nextRegion: int): number {
+        for (let k = open; k < open + length; k++) {
+            const i = queue[k];
+            if (labels[i] !== 0 || !floodRegion(i, level, nextRegion)) continue;
+            if (nextRegion === 0xffff) return TOO_MANY_REGIONS;
+            nextRegion++;
+        }
+        return nextRegion;
+    }
+
+    /**
+     * Fills a new region from `start`, over connected spans that are at most 2 levels lower. Returns false when it only
+     * contains spans that touch another region.
+     */
+    function floodRegion(start: int, level: int, region: int): boolean {
+        const area = areas[start];
+        const minDistance = Math.max(0, level - 2);
+        let count = 0;
+        let top = 0;
+        labels[start] = region;
+        stack[top++] = start;
+        while (top > 0) {
+            const i = stack[--top];
+            if (touchesOtherRegion(i, area, region)) {
+                labels[i] = 0;
+                continue;
+            }
+            count++;
+            for (let k = i << 2; k < (i << 2) + 4; k++) {
+                const n = neighbours[k];
+                if (areas[n] !== area || distances[n] < minDistance || (labels[n] & REGION_MASK) !== 0) continue;
+                labels[n] = region;
+                stack[top++] = n;
+            }
+        }
+        return count > 0;
+    }
+
+    function touchesOtherRegion(i: int, area: int, region: int): boolean {
+        for (let dir = 0; dir < 4; dir++) {
+            const a = neighbours[(i << 2) + dir];
+            if (areas[a] !== area) continue;
+            const r = labels[a] & REGION_MASK;
+            if ((r & BORDER_REGION) !== 0) continue;
+            if (r !== 0 && r !== region) return true;
+            const b = neighbours[(a << 2) + ((dir + 1) & 3)];
+            if (areas[b] !== area) continue;
+            const diagonal = labels[b] & REGION_MASK;
+            if (diagonal !== 0 && diagonal !== region) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Grows regions into the spans of a list, one ring per iteration. Removes the spans that got a region from the list, and
+     * returns its new length.
+     */
+    function expandRegions(maxIterations: int, open: int, length: int): number {
+        for (let iteration = 0; iteration < maxIterations && length > 0; iteration++) {
+            const kept = findRing(open, length);
+            // Each span that wasn't kept is in `changes`, followed by its label.
+            const changed = (length - kept) * 2;
+            length = kept;
+            if (changed === 0) break;
+            // Applied afterwards, so that the result doesn't depend on the order of the spans.
+            for (let k = 0; k < changed; k += 2) labels[changes[k]] = changes[k + 1];
+        }
+        return length;
+    }
+
+    /** Moves the spans next to a region from a list to `changes`. Returns the new length of the list. */
+    function findRing(open: int, length: int): number {
+        let changed = 0;
+        let kept = open;
+        for (let k = open; k < open + length; k++) {
+            const i = queue[k];
+            const area = areas[i];
+            let region = 0;
+            let distance = 0xffff;
+            for (let dir = 0; dir < 4; dir++) {
+                const n = neighbours[(i << 2) + dir];
+                const label = labels[n];
+                const r = label & REGION_MASK;
+                if (r === 0 || (r & BORDER_REGION) !== 0 || areas[n] !== area) continue;
+                const d = (label >>> DISTANCE_SHIFT) + 2;
+                if (d < distance) {
+                    region = r;
+                    distance = d;
+                }
+            }
+            if (region === 0) {
+                queue[kept++] = i;
+            } else {
+                changes[changed++] = i;
+                changes[changed++] = region | (distance << DISTANCE_SHIFT);
+            }
+        }
+        return kept - open;
+    }
+});
 
 const NO_LIMIT = 0x7fffffff;
 const TOO_MANY_REGIONS = -1;
-
-const watershedLoops = overTables(
-    [OpenSpans, SpanScratch, DistanceLevels],
-    (
-        { area: areas, region: regions, distance: distances, neighbours },
-        { label: labels, queue, changes, stack },
-        { start: levelStarts, next: levelNext },
-    ) => {
-        function countLevels(start: int, end: int, lastLevel: int) {
-            for (let i = start; i < end; i++) {
-                if (areas[i] !== NULL_AREA && labels[i] === 0) levelStarts[Math.min(lastLevel, distances[i] >> 1)]++;
-            }
-        }
-
-        function insertByLevel(start: int, end: int, lastLevel: int) {
-            for (let i = start; i < end; i++) {
-                if (areas[i] !== NULL_AREA && labels[i] === 0) queue[levelNext[Math.min(lastLevel, distances[i] >> 1)]++] = i;
-            }
-        }
-
-        /**
-         * Appends the spans from `start` to `end` of `queue` that have no label to the list at `target`, which has `length` spans.
-         * Returns the new length.
-         */
-        function addUnlabeled(target: int, length: int, start: int, end: int): number {
-            for (let k = start; k < end; k++) {
-                const i = queue[k];
-                if (labels[i] === 0) queue[target + length++] = i;
-            }
-            return length;
-        }
-
-        function findWithoutRegion(start: int, end: int, target: int, length: int): number {
-            for (let i = start; i < end; i++) {
-                if ((labels[i] & REGION_MASK) === 0 && areas[i] !== NULL_AREA) queue[target + length++] = i;
-            }
-            return length;
-        }
-
-        /** Copies the low 16 bits of the labels, which are the regions. */
-        function copyRegions(start: int, end: int) {
-            for (let i = start; i < end; i++) regions[i] = labels[i];
-        }
-
-        /** Starts a region at every span of a list that still has no label. Returns the next region id. */
-        function startRegions(open: int, length: int, level: int, nextRegion: int): number {
-            for (let k = open; k < open + length; k++) {
-                const i = queue[k];
-                if (labels[i] !== 0 || !floodRegion(i, level, nextRegion)) continue;
-                if (nextRegion === 0xffff) return TOO_MANY_REGIONS;
-                nextRegion++;
-            }
-            return nextRegion;
-        }
-
-        /**
-         * Fills a new region from `start`, over connected spans that are at most 2 levels lower. Returns false when it only
-         * contains spans that touch another region.
-         */
-        function floodRegion(start: int, level: int, region: int): boolean {
-            const area = areas[start];
-            const minDistance = Math.max(0, level - 2);
-            let count = 0;
-            let top = 0;
-            labels[start] = region;
-            stack[top++] = start;
-            while (top > 0) {
-                const i = stack[--top];
-                if (touchesOtherRegion(i, area, region)) {
-                    labels[i] = 0;
-                    continue;
-                }
-                count++;
-                for (let k = i << 2; k < (i << 2) + 4; k++) {
-                    const n = neighbours[k];
-                    if (areas[n] !== area || distances[n] < minDistance || (labels[n] & REGION_MASK) !== 0) continue;
-                    labels[n] = region;
-                    stack[top++] = n;
-                }
-            }
-            return count > 0;
-        }
-
-        function touchesOtherRegion(i: int, area: int, region: int): boolean {
-            for (let dir = 0; dir < 4; dir++) {
-                const a = neighbours[(i << 2) + dir];
-                if (areas[a] !== area) continue;
-                const r = labels[a] & REGION_MASK;
-                if ((r & BORDER_REGION) !== 0) continue;
-                if (r !== 0 && r !== region) return true;
-                const b = neighbours[(a << 2) + ((dir + 1) & 3)];
-                if (areas[b] !== area) continue;
-                const diagonal = labels[b] & REGION_MASK;
-                if (diagonal !== 0 && diagonal !== region) return true;
-            }
-            return false;
-        }
-
-        /**
-         * Grows regions into the spans of a list, one ring per iteration. Removes the spans that got a region from the list, and
-         * returns its new length.
-         */
-        function expandRegions(maxIterations: int, open: int, length: int): number {
-            for (let iteration = 0; iteration < maxIterations && length > 0; iteration++) {
-                const kept = findRing(open, length);
-                // Each span that wasn't kept is in `changes`, followed by its label.
-                const changed = (length - kept) * 2;
-                length = kept;
-                if (changed === 0) break;
-                // Applied afterwards, so that the result doesn't depend on the order of the spans.
-                for (let k = 0; k < changed; k += 2) labels[changes[k]] = changes[k + 1];
-            }
-            return length;
-        }
-
-        /** Moves the spans next to a region from a list to `changes`. Returns the new length of the list. */
-        function findRing(open: int, length: int): number {
-            let changed = 0;
-            let kept = open;
-            for (let k = open; k < open + length; k++) {
-                const i = queue[k];
-                const area = areas[i];
-                let region = 0;
-                let distance = 0xffff;
-                for (let dir = 0; dir < 4; dir++) {
-                    const n = neighbours[(i << 2) + dir];
-                    const label = labels[n];
-                    const r = label & REGION_MASK;
-                    if (r === 0 || (r & BORDER_REGION) !== 0 || areas[n] !== area) continue;
-                    const d = (label >>> DISTANCE_SHIFT) + 2;
-                    if (d < distance) {
-                        region = r;
-                        distance = d;
-                    }
-                }
-                if (region === 0) {
-                    queue[kept++] = i;
-                } else {
-                    changes[changed++] = i;
-                    changes[changed++] = region | (distance << DISTANCE_SHIFT);
-                }
-            }
-            return kept - open;
-        }
-
-        return { countLevels, insertByLevel, addUnlabeled, findWithoutRegion, copyRegions, startRegions, expandRegions };
-    },
-);
 
 function overflow(world: World): Error {
     const message = 'the heightfield has too many regions, use smaller tiles';
@@ -437,193 +375,195 @@ function mergeAndFilterRegions(world: World, minRegionArea: number, mergeRegionA
 /** Finds the size, the neighbours and the floors of each region. */
 function findConnections(world: World, regions: RegionColumns, count: number) {
     const { width, height } = world.get(CompactHeightfield)!;
-    const { scanRegions, findStacks, walkContour, findFloors } = connectionLoops(world);
     const { open: cells } = world.get(Cells)!.columns;
-    const { area: areas } = world.get(OpenSpans)!.columns;
+    const { queue } = world.get(SpanScratch)!.columns;
+    const {
+        count: spanCount,
+        columns: { area: areas, region: ids, neighbours },
+    } = world.get(OpenSpans)!;
     const { spans: regionCounts, start: regionStarts } = world.get(RegionCounts)!.columns;
     regionCounts.fill(0, 0, count);
     regionStarts.fill(0, 0, count);
     // Spans without a region have no outline.
     regionStarts[0] = 1;
     let stacks = 0;
-    for (let z = 0; z < height; z += ROWS_PER_CALL) {
-        scanRegions(cells[z * width], cells[Math.min(height, z + ROWS_PER_CALL) * width]);
-    }
+    scanRegions(ids, neighbours, regionCounts, regionStarts, spanCount);
     // A row per call, because cells are only compared with the ones before them in their row.
-    for (let z = 0; z < height; z++) stacks = findStacks(z * width, (z + 1) * width, 0, stacks);
+    for (let z = 0; z < height; z++) stacks = findStacks(cells, ids, queue, z * width, (z + 1) * width, 0, stacks);
 
     for (let id = 1; id < count; id++) {
         regions.spanCount[id] = regionCounts[id];
         if (regionCounts[id] === 0) continue;
         const start = regionStarts[id] - 1;
         regions.area[id] = areas[start >> 2];
-        walkContour(start >> 2, start & 3, regions.connections[id]);
+        walkContour(world, ids, neighbours, start >> 2, start & 3, regions.connections[id]);
     }
 
-    findFloors(0, stacks, count, regions.floors, regions.overlaps);
+    findFloors(cells, ids, queue, stacks, count, regions.floors, regions.overlaps);
 }
 
-const connectionLoops = overTables(
-    [Cells, OpenSpans, SpanScratch, RegionCounts],
-    (
-        { open: cells },
-        { region: regions, neighbours },
-        { queue },
-        { spans: regionCounts, start: regionStarts, newId: regionIds },
-        world,
-    ) => {
-        /**
-         * Counts the spans of each region, and finds a span and a direction where each region ends: 1 plus 4 times the span plus
-         * the direction, in `RegionCounts.start`.
-         */
-        function scanRegions(start: int, end: int) {
-            // Spans next to each other mostly have the same region. Adding 1 to its count in memory for each of them would make
-            // every span wait for the one before it. So the spans of a run are counted here, and added when the region changes.
-            let runId = 0;
-            let run = 0;
-            for (let i = start; i < end; i++) {
-                const id = regions[i];
-                if (id !== runId) {
-                    regionCounts[runId] += run;
-                    runId = id;
-                    run = 0;
-                }
-                run++;
-                if (regionStarts[id] !== 0) continue;
-                for (let dir = 0; dir < 4; dir++) {
-                    if (regions[neighbours[(i << 2) + dir]] === id) continue;
-                    regionStarts[id] = ((i << 2) | dir) + 1;
-                    break;
-                }
-            }
+/**
+ * Counts the spans of each region, and finds a span and a direction where each region ends: 1 plus 4 times the span plus
+ * the direction, in `RegionCounts.start`.
+ */
+function scanRegions(regions: Uint16Array, neighbours: Int32Array, regionCounts: Int32Array, regionStarts: Int32Array, end: int) {
+    // Spans next to each other mostly have the same region. Adding 1 to its count in memory for each of them would make
+    // every span wait for the one before it. So the spans of a run are counted here, and added when the region changes.
+    let runId = 0;
+    let run = 0;
+    for (let i = 1; i < end; i++) {
+        const id = regions[i];
+        if (id !== runId) {
             regionCounts[runId] += run;
+            runId = id;
+            run = 0;
         }
+        run++;
+        if (regionStarts[id] !== 0) continue;
+        for (let dir = 0; dir < 4; dir++) {
+            if (regions[neighbours[(i << 2) + dir]] === id) continue;
+            regionStarts[id] = ((i << 2) | dir) + 1;
+            break;
+        }
+    }
+    regionCounts[runId] += run;
+}
 
-        /**
-         * Appends the cells from `start` to `end` that have more than one span to the list at `target`, which has `count` cells.
-         * Returns the new count.
-         */
-        function findStacks(start: int, end: int, target: int, count: int): number {
-            // Cells next to each other mostly have the same two regions, and adding those again would change nothing.
-            let last = -1;
-            // A cell ends where the next one starts, so each start is read once.
-            let next = cells[start];
-            for (let cell = start; cell < end; cell++) {
-                const first = next;
-                next = cells[cell + 1];
-                const spans: int = next - first;
-                if (spans < 2) continue;
-                const pair = spans === 2 ? regions[first] | (regions[first + 1] << 16) : -1;
-                if (pair === last && pair !== -1) continue;
-                last = pair;
-                queue[target + count++] = cell;
+/**
+ * Appends the cells from `start` to `end` that have more than one span to the list at `target`, which has `count` cells.
+ * Returns the new count.
+ */
+function findStacks(
+    cells: Int32Array,
+    regions: Uint16Array,
+    queue: Int32Array,
+    start: int,
+    end: int,
+    target: int,
+    count: int,
+): number {
+    // Cells next to each other mostly have the same two regions, and adding those again would change nothing.
+    let last = -1;
+    // A cell ends where the next one starts, so each start is read once.
+    let next = cells[start];
+    for (let cell = start; cell < end; cell++) {
+        const first = next;
+        next = cells[cell + 1];
+        const spans: int = next - first;
+        if (spans < 2) continue;
+        const pair = spans === 2 ? regions[first] | (regions[first + 1] << 16) : -1;
+        if (pair === last && pair !== -1) continue;
+        last = pair;
+        queue[target + count++] = cell;
+    }
+    return count;
+}
+
+/**
+ * Counts the spans of each region and stores the last span of each in `RegionCounts.start`. Appends the spans that have another
+ * region next to them to the `count` ones at the start of `queue`. Returns the new count.
+ */
+function findRegionEdges(
+    regions: Uint16Array,
+    neighbours: Int32Array,
+    queue: Int32Array,
+    regionCounts: Int32Array,
+    regionStarts: Int32Array,
+    start: int,
+    end: int,
+    count: int,
+): number {
+    for (let i = start; i < end; i++) {
+        const id = regions[i];
+        regionCounts[id]++;
+        regionStarts[id] = i;
+        const a = regions[neighbours[i << 2]];
+        const b = regions[neighbours[(i << 2) + 1]];
+        const c = regions[neighbours[(i << 2) + 2]];
+        const d = regions[neighbours[(i << 2) + 3]];
+        const isEdge =
+            (+(a !== id) & +(a !== 0)) | (+(b !== id) & +(b !== 0)) | (+(c !== id) & +(c !== 0)) | (+(d !== id) & +(d !== 0));
+        if (isEdge !== 0) queue[count++] = i;
+    }
+    return count;
+}
+
+/** Collects the regions around the contour that starts at a span. */
+function walkContour(world: World, regions: Uint16Array, neighbours: Int32Array, start: int, startDir: int, contour: number[]) {
+    // The walk never leaves the region of the span it starts at.
+    const own = regions[start];
+    const first = (start << 2) + startDir;
+    let across = regions[neighbours[first]];
+    contour.push(across);
+
+    // Where floors overlap, the walk can miss the start and go around in circles. That is found by comparing with an
+    // earlier step (Brent's algorithm).
+    let earlier = -1;
+    let steps = 0;
+    let limit = 8;
+    let i = start;
+    let dir = startDir;
+    for (let step = 1; step < 40000; step++) {
+        const n = neighbours[(i << 2) + dir];
+        const region = regions[n];
+        if (region !== own) {
+            if (region !== across) {
+                across = region;
+                contour.push(region);
+                earlier = -1;
+                steps = 0;
+                limit = 8;
             }
-            return count;
-        }
-
-        /**
-         * Counts the spans of each region and stores the last span of each in `RegionCounts.start`. Appends the spans that have another
-         * region next to them to the `count` ones at the start of `queue`. Returns the new count.
-         */
-        function findRegionEdges(start: int, end: int, count: int): number {
-            for (let i = start; i < end; i++) {
-                const id = regions[i];
-                regionCounts[id]++;
-                regionStarts[id] = i;
-                const a = regions[neighbours[i << 2]];
-                const b = regions[neighbours[(i << 2) + 1]];
-                const c = regions[neighbours[(i << 2) + 2]];
-                const d = regions[neighbours[(i << 2) + 3]];
-                const isEdge =
-                    (+(a !== id) & +(a !== 0)) |
-                    (+(b !== id) & +(b !== 0)) |
-                    (+(c !== id) & +(c !== 0)) |
-                    (+(d !== id) & +(d !== 0));
-                if (isEdge !== 0) queue[count++] = i;
+            dir = (dir + 1) & 3; // rotate clockwise
+        } else {
+            if (n === 0) {
+                warn(world, 'walkContour: a neighbour is not connected');
+                return;
             }
-            return count;
+            i = n;
+            dir = (dir + 3) & 3; // rotate counter-clockwise
         }
-
-        /** Replaces the regions that aren't borders with the ones in `RegionCounts.newId`. */
-        function replaceRegions(start: int, end: int) {
-            for (let i = start; i < end; i++) {
-                const region = regions[i];
-                if ((region & BORDER_REGION) === 0) regions[i] = regionIds[region];
-            }
+        const position = (i << 2) + dir;
+        if (position === first || position === earlier) break;
+        if (++steps === limit) {
+            earlier = position;
+            steps = 0;
+            limit *= 2;
         }
+    }
+    if (contour.length > 1) removeAdjacentDuplicates(contour, 0);
+}
 
-        /** Collects the regions around the contour that starts at a span. */
-        function walkContour(start: int, startDir: int, contour: number[]) {
-            // The walk never leaves the region of the span it starts at.
-            const own = regions[start];
-            const first = (start << 2) + startDir;
-            let across = regions[neighbours[first]];
-            contour.push(across);
-
-            // Where floors overlap, the walk can miss the start and go around in circles. That is found by comparing with an
-            // earlier step (Brent's algorithm).
-            let earlier = -1;
-            let steps = 0;
-            let limit = 8;
-            let i = start;
-            let dir = startDir;
-            for (let step = 1; step < 40000; step++) {
-                const n = neighbours[(i << 2) + dir];
-                const region = regions[n];
-                if (region !== own) {
-                    if (region !== across) {
-                        across = region;
-                        contour.push(region);
-                        earlier = -1;
-                        steps = 0;
-                        limit = 8;
-                    }
-                    dir = (dir + 1) & 3; // rotate clockwise
-                } else {
-                    if (n === 0) {
-                        warn(world, 'walkContour: a neighbour is not connected');
-                        return;
-                    }
-                    i = n;
-                    dir = (dir + 3) & 3; // rotate counter-clockwise
-                }
-                const position = (i << 2) + dir;
-                if (position === first || position === earlier) break;
-                if (++steps === limit) {
-                    earlier = position;
-                    steps = 0;
-                    limit *= 2;
-                }
-            }
-            if (contour.length > 1) removeAdjacentDuplicates(contour, 0);
-        }
-
-        /**
-         * Finds the regions above and below each other, in the cells from `start` to `end` of `queue`, which have several spans.
-         * `floors` and `overlaps` are the columns of the regions.
-         */
-        function findFloors(start: int, end: int, count: int, floors: number[][], overlaps: Uint8Array) {
-            for (let k = start; k < end; k++) {
-                const cell = queue[k];
-                const first = cells[cell];
-                const last = cells[cell + 1];
-                for (let i = first; i < last; i++) {
-                    const id = regions[i];
-                    if (id === 0 || id >= count) continue;
-                    const list = floors[id];
-                    for (let j = first; j < last; j++) {
-                        const floor = regions[j];
-                        if (i === j || floor === 0 || floor >= count) continue;
-                        if (floor === id) overlaps[id] = 1;
-                        addFloor(list, floor);
-                    }
-                }
+/**
+ * Finds the regions above and below each other, in the cells from `start` to `end` of `queue`, which have several spans.
+ * `floors` and `overlaps` are the columns of the regions.
+ */
+function findFloors(
+    cells: Int32Array,
+    regions: Uint16Array,
+    queue: Int32Array,
+    end: int,
+    count: int,
+    floors: number[][],
+    overlaps: Uint8Array,
+) {
+    for (let k = 0; k < end; k++) {
+        const cell = queue[k];
+        const first = cells[cell];
+        const last = cells[cell + 1];
+        for (let i = first; i < last; i++) {
+            const id = regions[i];
+            if (id === 0 || id >= count) continue;
+            const list = floors[id];
+            for (let j = first; j < last; j++) {
+                const floor = regions[j];
+                if (i === j || floor === 0 || floor >= count) continue;
+                if (floor === id) overlaps[id] = 1;
+                addFloor(list, floor);
             }
         }
-
-        return { scanRegions, findStacks, findRegionEdges, replaceRegions, walkContour, findFloors };
-    },
-);
+    }
+}
 
 /** Removes groups of connected regions that are too small. */
 function removeSmallRegions({ id, spanCount, isVisited, connections }: RegionColumns, count: number, minRegionArea: number) {
@@ -716,8 +656,6 @@ function mergeSmallRegions(regions: RegionColumns, count: number, mergeRegionAre
 
 /** Renumbers the regions without gaps, and gives the spans the new ids. */
 function compressRegionIds(world: World, { id }: RegionColumns, count: number) {
-    const { width, height } = world.get(CompactHeightfield)!;
-    const { open: cells } = world.get(Cells)!.columns;
     const { spans: newIds, newId: regionIds } = world.get(RegionCounts)!.columns;
     newIds.fill(0, 0, count);
     let last = 0;
@@ -729,9 +667,13 @@ function compressRegionIds(world: World, { id }: RegionColumns, count: number) {
     world.set(CompactHeightfield, { maxRegions: last });
 
     for (let r = 0; r < count; r++) regionIds[r] = id[r];
-    const { replaceRegions } = connectionLoops(world);
-    for (let z = 0; z < height; z += ROWS_PER_CALL) {
-        replaceRegions(cells[z * width], cells[Math.min(height, z + ROWS_PER_CALL) * width]);
+    const {
+        count: spanCount,
+        columns: { region: regions },
+    } = world.get(OpenSpans)!;
+    for (let i = 1; i < spanCount; i++) {
+        const region = regions[i];
+        if ((region & BORDER_REGION) === 0) regions[i] = regionIds[region];
     }
 }
 
@@ -746,10 +688,11 @@ function sweepRows(world: World, borderSize: number) {
     const { width, height } = world.get(CompactHeightfield)!;
     world.add(RegionCounts);
     world.get(RegionCounts)!.resize(MAX_REGIONS);
-    const { sweepRow } = sweepLoops(world);
+    const { queue: regionAbove, stack: sampleCounts } = world.get(SpanScratch)!.columns;
+    const { spans: samplesBelow } = world.get(RegionCounts)!.columns;
     const { open: cells } = world.get(Cells)!.columns;
     const spans = world.get(OpenSpans)!;
-    const { region: regions } = spans.columns;
+    const { region: regions, area: areas, neighbours } = spans.columns;
     regions.fill(0, 0, spans.count);
     let nextRegion = paintBorders(world, borderSize, regions);
 
@@ -760,92 +703,81 @@ function sweepRows(world: World, borderSize: number) {
         }
     }
     world.set(CompactHeightfield, { borderSize, maxRegions: nextRegion });
-}
 
-const sweepLoops = overTables(
-    [OpenSpans, SpanScratch, RegionCounts],
-    ({ region: regions, area: areas, neighbours }, { queue, stack }, { spans: samplesBelow }) => {
-        // For each run of a row the region above it, and how many of its spans touch that. The first run has number 1.
-        const regionAbove = queue;
-        const sampleCounts = stack;
+    /**
+     * Assigns regions to the spans of a row, from `start` to `end`. Returns the next region id.
+     *
+     * The three passes over a row are one function, so that a row is one call.
+     */
+    function sweepRow(start: int, end: int, nextRegion: int): number {
+        samplesBelow.fill(0, 0, nextRegion);
 
-        /**
-         * Assigns regions to the spans of a row, from `start` to `end`. Returns the next region id.
-         *
-         * The three passes over a row are one function, so that a row is one call.
-         */
-        function sweepRow(start: int, end: int, nextRegion: int): number {
-            samplesBelow.fill(0, 0, nextRegion);
+        // Number the runs of connected spans in the row, and store the numbers as their regions.
+        let runs = 1;
+        for (let i = start; i < end; i++) {
+            const area = areas[i];
+            if (area === NULL_AREA) continue;
 
-            // Number the runs of connected spans in the row, and store the numbers as their regions.
-            let runs = 1;
-            for (let i = start; i < end; i++) {
-                const area = areas[i];
-                if (area === NULL_AREA) continue;
-
-                // Every value is read once, also the ones that are only needed sometimes.
-                const left = neighbours[i << 2];
-                const down = neighbours[(i << 2) + 3];
-                const leftRegion = regions[left];
-                const downRegion = regions[down];
-                let run = areas[left] === area && (leftRegion & BORDER_REGION) === 0 ? leftRegion : 0;
-                if (run === 0) {
-                    run = runs++;
-                    regionAbove[run] = 0;
-                    sampleCounts[run] = 0;
-                }
-
-                const region = areas[down] === area && (downRegion & BORDER_REGION) === 0 ? downRegion : 0;
-                if (region !== 0) {
-                    const above = regionAbove[run];
-                    if (above === 0 || above === region) {
-                        regionAbove[run] = region;
-                        sampleCounts[run]++;
-                        samplesBelow[region]++;
-                    } else {
-                        regionAbove[run] = SEVERAL;
-                    }
-                }
-                regions[i] = run;
+            // Every value is read once, also the ones that are only needed sometimes.
+            const left = neighbours[i << 2];
+            const down = neighbours[(i << 2) + 3];
+            const leftRegion = regions[left];
+            const downRegion = regions[down];
+            let run = areas[left] === area && (leftRegion & BORDER_REGION) === 0 ? leftRegion : 0;
+            if (run === 0) {
+                run = runs++;
+                regionAbove[run] = 0;
+                sampleCounts[run] = 0;
             }
 
-            // Give each run the region above it when that is the only one and it has no other run below it, and a new region
-            // otherwise. They replace the sample counts.
-            for (let run = 1; run < runs; run++) {
-                const region = regionAbove[run];
-                if (region !== SEVERAL && region !== 0 && samplesBelow[region] === sampleCounts[run]) {
-                    sampleCounts[run] = region;
+            const region = areas[down] === area && (downRegion & BORDER_REGION) === 0 ? downRegion : 0;
+            if (region !== 0) {
+                const above = regionAbove[run];
+                if (above === 0 || above === region) {
+                    regionAbove[run] = region;
+                    sampleCounts[run]++;
+                    samplesBelow[region]++;
                 } else {
-                    if (nextRegion === 0xffff) return TOO_MANY_REGIONS;
-                    sampleCounts[run] = nextRegion++;
+                    regionAbove[run] = SEVERAL;
                 }
             }
-
-            // Replace the numbers of the runs with their regions. Which spans have no run is hard to predict, so 0 stands for
-            // itself here, and they are replaced like the others.
-            sampleCounts[0] = 0;
-            for (let i = start; i < end; i++) {
-                const run = regions[i];
-                if (run < runs) regions[i] = sampleCounts[run];
-            }
-            return nextRegion;
+            regions[i] = run;
         }
 
-        return { sweepRow };
-    },
-);
+        // Give each run the region above it when that is the only one and it has no other run below it, and a new region
+        // otherwise. They replace the sample counts.
+        for (let run = 1; run < runs; run++) {
+            const region = regionAbove[run];
+            if (region !== SEVERAL && region !== 0 && samplesBelow[region] === sampleCounts[run]) {
+                sampleCounts[run] = region;
+            } else {
+                if (nextRegion === 0xffff) return TOO_MANY_REGIONS;
+                sampleCounts[run] = nextRegion++;
+            }
+        }
+
+        // Replace the numbers of the runs with their regions. Which spans have no run is hard to predict, so 0 stands for
+        // itself here, and they are replaced like the others.
+        sampleCounts[0] = 0;
+        for (let i = start; i < end; i++) {
+            const run = regions[i];
+            if (run < runs) regions[i] = sampleCounts[run];
+        }
+        return nextRegion;
+    }
+}
 
 /**
  * Partitions the walkable space into regions with monotone partitioning. Faster than `buildRegions` and never creates
  * overlapping regions, but the regions can be long and thin.
  */
-export function buildRegionsMonotone(world: World, borderSize: number, minRegionArea: number, mergeRegionArea: number) {
+export const buildRegionsMonotone = system((world, borderSize: number, minRegionArea: number, mergeRegionArea: number) => {
     sweepRows(world, borderSize);
     mergeAndFilterRegions(world, minRegionArea, mergeRegionArea);
-}
+});
 
 /** Partitions the walkable space into layers of regions that don't overlap. */
-export function buildLayerRegions(world: World, borderSize: number, minRegionArea: number) {
+export const buildLayerRegions = system((world, borderSize: number, minRegionArea: number) => {
     sweepRows(world, borderSize);
     const count = world.get(CompactHeightfield)!.maxRegions + 1;
     const regions = resetRegions(world, count);
@@ -883,12 +815,11 @@ export function buildLayerRegions(world: World, borderSize: number, minRegionAre
     }
     for (let r = 0; r < count; r++) if (isRemoved[id[r]] !== 0) id[r] = 0;
     compressRegionIds(world, regions, count);
-}
+});
 
 /** Finds the size, the neighbours and the floors of each region. */
 function findLayerConnections(world: World, regions: RegionColumns, count: number) {
     const { width, height } = world.get(CompactHeightfield)!;
-    const { findRegionEdges, findStacks } = connectionLoops(world);
     const { open: cells } = world.get(Cells)!.columns;
     const { area: areas, region: ids, neighbours } = world.get(OpenSpans)!.columns;
     const { queue } = world.get(SpanScratch)!.columns;
@@ -899,8 +830,17 @@ function findLayerConnections(world: World, regions: RegionColumns, count: numbe
     let edges = 0;
     let stacks = 0;
     for (let z = 0; z < height; z++) {
-        edges = findRegionEdges(cells[z * width], cells[(z + 1) * width], edges);
-        stacks = findStacks(z * width, (z + 1) * width, capacity, stacks);
+        edges = findRegionEdges(
+            ids,
+            neighbours,
+            queue,
+            regionCounts,
+            regionStarts,
+            cells[z * width],
+            cells[(z + 1) * width],
+            edges,
+        );
+        stacks = findStacks(cells, ids, queue, z * width, (z + 1) * width, capacity, stacks);
     }
     for (let id = 1; id < count; id++) {
         regions.spanCount[id] = regionCounts[id];

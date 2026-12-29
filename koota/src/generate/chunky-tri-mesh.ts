@@ -1,7 +1,7 @@
 // Triangles sorted into chunks that are near each other on the xz plane, for finding the triangles in a tile.
 
-import type { World } from 'koota';
-import { reserveSort, type Sort, sorter } from '../shared/sort';
+import { system, type World } from 'koota';
+import { reserveSort, type SortColumns, sort } from '../shared/sort';
 import { Chunks, ChunkTriangles } from './traits';
 
 /** Numbers per triangle and per chunk in `bounds`. */
@@ -11,29 +11,31 @@ const RECT = 4;
  * Sorts triangles into chunks of up to `trianglesPerChunk`. Afterwards `ChunkTriangles.corners` has three vertices per triangle,
  * one chunk after another.
  */
-export function buildChunks(world: World, positions: ArrayLike<number>, indices: ArrayLike<number>, trianglesPerChunk = 256) {
-    const count = Math.floor(indices.length / 3);
-    world.add(ChunkTriangles, Chunks);
-    const triangles = world.get(ChunkTriangles)!;
-    triangles.resize(count);
-    world.get(Chunks)!.resize(count > 0 ? countChunks(count, trianglesPerChunk) : 0);
-    reserveSort(world, count);
-    const { corners, bounds: rects, order } = triangles.columns;
-    for (let t = 0; t < count; t++) {
-        const a = indices[t * 3] * 3;
-        const b = indices[t * 3 + 1] * 3;
-        const c = indices[t * 3 + 2] * 3;
-        rects[t * RECT] = Math.min(positions[a], positions[b], positions[c]);
-        rects[t * RECT + 1] = Math.min(positions[a + 2], positions[b + 2], positions[c + 2]);
-        rects[t * RECT + 2] = Math.max(positions[a], positions[b], positions[c]);
-        rects[t * RECT + 3] = Math.max(positions[a + 2], positions[b + 2], positions[c + 2]);
-        order[t] = t;
-    }
-    if (count > 0) subdivide(world, sorter(world), 0, 0, count, trianglesPerChunk);
-    for (let i = 0; i < count; i++) {
-        for (let corner = 0; corner < 3; corner++) corners[i * 3 + corner] = indices[order[i] * 3 + corner];
-    }
-}
+export const buildChunks = system(
+    (world, positions: ArrayLike<number>, indices: ArrayLike<number>, trianglesPerChunk: number = 256) => {
+        const count = Math.floor(indices.length / 3);
+        world.add(ChunkTriangles, Chunks);
+        const triangles = world.get(ChunkTriangles)!;
+        triangles.resize(count);
+        world.get(Chunks)!.resize(count > 0 ? countChunks(count, trianglesPerChunk) : 0);
+        const scratch = reserveSort(world, count);
+        const { corners, bounds: rects, order } = triangles.columns;
+        for (let t = 0; t < count; t++) {
+            const a = indices[t * 3] * 3;
+            const b = indices[t * 3 + 1] * 3;
+            const c = indices[t * 3 + 2] * 3;
+            rects[t * RECT] = Math.min(positions[a], positions[b], positions[c]);
+            rects[t * RECT + 1] = Math.min(positions[a + 2], positions[b + 2], positions[c + 2]);
+            rects[t * RECT + 2] = Math.max(positions[a], positions[b], positions[c]);
+            rects[t * RECT + 3] = Math.max(positions[a + 2], positions[b + 2], positions[c + 2]);
+            order[t] = t;
+        }
+        if (count > 0) subdivide(world, scratch, 0, 0, count, trianglesPerChunk);
+        for (let i = 0; i < count; i++) {
+            for (let corner = 0; corner < 3; corner++) corners[i * 3 + corner] = indices[order[i] * 3 + corner];
+        }
+    },
+);
 
 function countChunks(count: number, trianglesPerChunk: number): number {
     if (count <= trianglesPerChunk) return 1;
@@ -45,7 +47,14 @@ function countChunks(count: number, trianglesPerChunk: number): number {
  * Writes the chunks for the triangles from `start` to `end` in `ChunkTriangles.order` from index `chunk`, and sorts them along the
  * way. Returns the index after the last one.
  */
-function subdivide(world: World, sort: Sort, chunk: number, start: number, end: number, trianglesPerChunk: number): number {
+function subdivide(
+    world: World,
+    scratch: SortColumns,
+    chunk: number,
+    start: number,
+    end: number,
+    trianglesPerChunk: number,
+): number {
     const { bounds: rects, order } = world.get(ChunkTriangles)!.columns;
     let minX = Number.POSITIVE_INFINITY;
     let minZ = Number.POSITIVE_INFINITY;
@@ -68,10 +77,10 @@ function subdivide(world: World, sort: Sort, chunk: number, start: number, end: 
     let after = chunk + 1;
     if (count[chunk] === 0) {
         // The order of equal triangles has an effect on the result, so the sort has to be stable.
-        sort(order, start, end, rects, RECT, maxZ - minZ > maxX - minX ? 1 : 0);
+        sort(scratch, order, start, end, rects, RECT, maxZ - minZ > maxX - minX ? 1 : 0);
         const middle = start + ((end - start) >> 1);
-        after = subdivide(world, sort, after, start, middle, trianglesPerChunk);
-        after = subdivide(world, sort, after, middle, end, trianglesPerChunk);
+        after = subdivide(world, scratch, after, start, middle, trianglesPerChunk);
+        after = subdivide(world, scratch, after, middle, end, trianglesPerChunk);
     }
     next[chunk] = after;
     return after;

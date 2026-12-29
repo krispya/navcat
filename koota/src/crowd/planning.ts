@@ -1,9 +1,10 @@
 import { type Entity, Not, R, Self, system, type World } from 'koota';
 import { type Vec3, vec3 } from 'math';
-import { NO_REF } from '../nav-mesh/nodes';
-import { loopsOf, navMeshOf } from '../nav-mesh/tables';
+import { isPoly, isValid } from '../nav-mesh/nav-mesh';
+import { NO_REF, nodeRow, polyRow } from '../nav-mesh/nodes';
+import { navMeshOf } from '../nav-mesh/tables';
 import { Failed, InProgress, Unreachable } from '../nav-mesh/traits';
-import { createNearestPoly, findNearestPoly } from '../query/closest';
+import { closestOnPoly, createNearestPoly, findNearestPoly } from '../query/closest';
 import {
     finishPartialSearch,
     finishSlicedSearch,
@@ -12,6 +13,7 @@ import {
     takeSlicedSearch,
     updateSlicedSearch,
 } from '../query/sliced-search';
+import { canEnter } from '../query/traversal';
 import { copyRefs, isFiniteVec3, pushRef, type RefList } from '../shared/lists';
 import { firstOf, fixStart, isPathValid, lastOf, optimizePath, resetPath } from './corridor';
 import {
@@ -59,7 +61,7 @@ export const checkPaths = system((world, dt: number) => {
             const { path } = corridor;
             goal.pathTime += dt;
             let isReplan = false;
-            if (!loopsOf(navMesh).nodes.hasNode(firstOf(path))) {
+            if (nodeRow(navMesh, firstOf(path)) === -1) {
                 walls.count = 0;
                 walls.polyCount = 0;
                 motion.position.read(position);
@@ -77,14 +79,10 @@ export const checkPaths = system((world, dt: number) => {
             }
             if (agent.has(Idle) || agent.has(Steered)) return;
 
-            const { nodes, filter: filters } = loopsOf(navMesh);
-            if (
-                !agent.has(Lost) &&
-                !(
-                    nodes.hasNode(goal.ref) &&
-                    filters.canEnter(goal.ref >>> 1, filter.includeFlags, filter.excludeFlags, filter.passes)
-                )
-            ) {
+            const goalRow = nodeRow(navMesh, goal.ref);
+            const canEnterGoal =
+                goalRow !== -1 && canEnter(navMesh, goalRow, filter.includeFlags, filter.excludeFlags, filter.passes);
+            if (!agent.has(Lost) && !canEnterGoal) {
                 goal.position.read(target);
                 if (!findNearestPoly(nearest, world, target, halfExtents, filter)) {
                     Navigation.enter(agent, Idle);
@@ -169,20 +167,18 @@ function startPath(world: World, agent: Entity) {
     else finishSlicedSearch(found, world, search);
 
     const { nodes } = found;
-    // After the search, which can make new loops.
-    const loops = loopsOf(navMesh);
-    trimConnections(nodes);
+    trimConnections(world, nodes);
     const last = lastOf(nodes);
     const isComplete = last === endRef && nodes.length > 0;
     if (isComplete) {
         vec3.copy(corridorEnd, end as Vec3);
     } else {
-        const poly = nodes.length === 0 ? -1 : loops.nodes.polyIndex(last);
+        const poly = nodes.length === 0 ? -1 : polyRow(navMesh, last);
         if (poly === -1) {
             vec3.copy(corridorEnd, start as Vec3);
             resetPath(nodes, first);
         } else {
-            loops.closest.closestOnPoly(corridorEnd, poly, end as Vec3);
+            closestOnPoly(navMesh, corridorEnd, poly, end as Vec3);
         }
     }
     copyRefs(path, nodes);
@@ -195,7 +191,7 @@ function startPath(world: World, agent: Entity) {
         Navigation.enter(agent, Following);
         return;
     }
-    if (loops.nodes.hasNode(lastOf(path)) && loops.nodes.hasNode(endRef) && isFiniteVec3(end as Vec3)) {
+    if (isValid(world, lastOf(path)) && isValid(world, endRef) && isFiniteVec3(end as Vec3)) {
         Navigation.enter(agent, Waiting({ startRef: lastOf(path), start: vec3.clone(corridorEnd), isReplan }));
         return;
     }
@@ -239,7 +235,7 @@ function continuePath(world: World, agent: Entity, iterations: number): number {
 export function releasePathSearches(world: World) {
     world.onRemove(Waiting, (agent) => {
         const { search } = agent.get(Waiting)!;
-        if (search !== null) releaseSlicedSearch(search);
+        if (search !== null) releaseSlicedSearch(world, search);
     });
 }
 
@@ -249,7 +245,7 @@ function extendPath(world: World, agent: Entity, end: Vec3, endRef: number): boo
     const { path: found, merged } = world.get(CrowdScratch)!;
     const { nodes } = found;
     const { path } = agent.get(Corridor)!;
-    trimConnections(nodes);
+    trimConnections(world, nodes);
     if (lastOf(path) !== nodes.refs[0]) return false;
     copyRefs(merged, path);
     merged.length--;
@@ -260,10 +256,9 @@ function extendPath(world: World, agent: Entity, end: Vec3, endRef: number): boo
     if (last === endRef) {
         vec3.copy(corridorEnd, end);
     } else {
-        const loops = loopsOf(navMesh);
-        const poly = loops.nodes.polyIndex(last);
+        const poly = polyRow(navMesh, last);
         if (poly === -1) return false;
-        loops.closest.closestOnPoly(corridorEnd, poly, end);
+        closestOnPoly(navMesh, corridorEnd, poly, end);
     }
     agent.set(Corridor, { target: corridorEnd });
     copyRefs(path, merged);
@@ -271,8 +266,8 @@ function extendPath(world: World, agent: Entity, end: Vec3, endRef: number): boo
 }
 
 /** A path that doesn't reach its target can end on an off-mesh connection, but there is nowhere to stand on those. */
-function trimConnections(path: RefList) {
-    while (path.length > 1 && (path.refs[path.length - 1] & 1) === 1) path.length--;
+function trimConnections(world: World, path: RefList) {
+    while (path.length > 1 && isValid(world, lastOf(path)) && !isPoly(world, lastOf(path))) path.length--;
 }
 
 /** Removes steps back to the node before. */

@@ -4,142 +4,71 @@
 
 import type { Entity, World } from 'koota';
 import { type Vec3, vec3 } from 'math';
-import { nodeLoops } from '../nav-mesh/nodes';
-import { loopsOf, navMeshOf } from '../nav-mesh/tables';
+import { nodeRow } from '../nav-mesh/nodes';
+import { type NavMesh, navMeshOf } from '../nav-mesh/tables';
 import {
     Complete,
+    createPathSearch,
     Failed,
     InProgress,
-    PathGoal,
+    PathSearch,
     Ready,
-    Search,
     SearchPool,
     SearchState,
     Unreachable,
-    Unused,
-    Visits,
 } from '../nav-mesh/traits';
 import type { int } from '../shared/integers';
 import { isFiniteVec3, type RefList } from '../shared/lists';
-import { overTables } from '../shared/tables';
+import { releaseRow, takeRow } from '../shared/rows';
 import { DEFAULT_FILTER, type QueryFilter } from './filter';
 import type { NodePath } from './node-path';
-import { EXHAUSTED, FOUND, reserveSearches, searchLoops } from './search';
+import {
+    EXHAUSTED,
+    FOUND,
+    reserveSearches,
+    resetSearch,
+    runAnyAngle,
+    runSearch,
+    startSearch,
+    traceSearch,
+    traceShortcuts,
+} from './search';
 
 const ANY_ANGLE_RAYCAST_DISTANCE = 5;
 
 /**
- * Takes a search that nobody uses. Give it back with `releaseSlicedSearch`.
+ * Adds a path search. Give its memory back with `releaseSlicedSearch`.
  *
  * Call `startSlicedSearch`, then `updateSlicedSearch` while the search is `InProgress`, and `finishSlicedSearch`.
  */
 export function takeSlicedSearch(world: World): Entity {
-    // With `Search`, Koota only looks at the rows of the searches. A state alone is looked for among all entities.
-    const unused = world.queryFirst(Unused, Search);
-    if (unused !== undefined) {
-        SearchState.enter(unused, Ready);
-        return unused;
-    }
     const navMesh = navMeshOf(world);
-    const { count, size } = world.get(SearchPool)!;
-    reserveSearches(navMesh, count + 1, size);
-    const search = navMesh.searchEntities[count];
-    search.add(SearchState);
-    return search;
+    const pool = world.get(SearchPool)!;
+    if (pool.searches.unused === 0) reserveSearches(navMesh, pool.searches.count + 1, pool.size);
+    const row = takeRow(pool.searches, navMesh.searches.nextUnused);
+    return world.spawn(PathSearch(createPathSearch(row)), SearchState);
 }
 
-export function releaseSlicedSearch(search: Entity) {
-    SearchState.enter(search, Unused);
+/** Destroys a path search. Another one can then use its memory. */
+export function releaseSlicedSearch(world: World, search: Entity) {
+    const { row } = search.get(PathSearch)!;
+    releaseRow(world.get(SearchPool)!.searches, navMeshOf(world).searches.nextUnused, row);
+    search.destroy();
 }
 
-/** The steps of a search that is spread out over time, as loops over the columns of a world. */
-export const slicedLoops = overTables(
-    [PathGoal, Search, Visits],
-    (
-        { startRef: startRefs, endRef: endRefs, end: goals, filter: filters, isAnyAngle: anyAngles },
-        { first: firsts, count: counts, openCount: openCounts, best: bests, iterations: iterationCounts },
-        { ref: visitRefs },
-        world,
-    ) => {
-        const { hasNode } = nodeLoops(world);
-        const { resetSearch, startSearch, runSearch, runAnyAngle, traceSearch, traceShortcuts } = searchLoops(world);
-
-        function startSlicedSearch(
-            search: Entity,
-            startRef: number,
-            endRef: number,
-            start: Vec3,
-            end: Vec3,
-            filter: QueryFilter,
-            isAnyAngle: boolean,
-        ) {
-            const row = navMeshOf(world).searchRow.get(search)!;
-            resetSearch(row);
-            startRefs[row] = startRef;
-            endRefs[row] = endRef;
-            vec3.copy(goals[row], end);
-            filters[row] = filter;
-            anyAngles[row] = isAnyAngle;
-            if (!hasNode(startRef) || !hasNode(endRef) || !isFiniteVec3(start) || !isFiniteVec3(end)) {
-                SearchState.enter(search, Failed);
-                return;
-            }
-            startSearch(row, startRef >>> 1, start, end);
-            SearchState.enter(search, startRef === endRef ? Complete : InProgress);
-        }
-
-        function updateSlicedSearch(search: Entity, maxIterations: number): number {
-            if (!search.has(InProgress)) return 0;
-            const row = navMeshOf(world).searchRow.get(search)!;
-            const endRef = endRefs[row];
-            if (!hasNode(startRefs[row]) || !hasNode(endRef)) {
-                SearchState.enter(search, Failed);
-                return 0;
-            }
-            const end = goals[row];
-            const filter = filters[row];
-            const result = anyAngles[row]
-                ? runAnyAngle(row, filter, endRef >>> 1, end, true, maxIterations, ANY_ANGLE_RAYCAST_DISTANCE)
-                : runSearch(row, filter, endRef >>> 1, end, true, maxIterations);
-            if (result === FOUND) SearchState.enter(search, Complete);
-            else if (result === EXHAUSTED || openCounts[row] === 0) SearchState.enter(search, Unreachable);
-            return iterationCounts[row];
-        }
-
-        function finishSlicedSearch(out: NodePath, search: Entity): boolean {
-            const row = navMeshOf(world).searchRow.get(search)!;
-            return finishAt(out, search, row, bests[row]);
-        }
-
-        function finishPartialSearch(out: NodePath, search: Entity, existingPath: RefList): boolean {
-            const row = navMeshOf(world).searchRow.get(search)!;
-            const first = firsts[row];
-            const count = counts[row];
-            for (let i = existingPath.length - 1; i >= 0; i--) {
-                const ref = existingPath.refs[i];
-                for (let visit = 0; visit < count; visit++) {
-                    if (visitRefs[first + visit] === ref) return finishAt(out, search, row, visit);
-                }
-            }
-            return finishSlicedSearch(out, search);
-        }
-
-        function finishAt(out: NodePath, search: Entity, row: int, visit: int): boolean {
-            const { nodes } = out;
-            const hasFailed = search.has(Failed) || visit === -1;
-            SearchState.enter(search, Ready);
-            nodes.length = 0;
-            out.complete = false;
-            if (hasFailed) return false;
-            if (anyAngles[row]) traceShortcuts(nodes, row, visit, filters[row], true);
-            else traceSearch(nodes, row, visit, true);
-            out.complete = nodes.length > 0 && nodes.refs[nodes.length - 1] === endRefs[row];
-            return true;
-        }
-
-        return { startSlicedSearch, updateSlicedSearch, finishSlicedSearch, finishPartialSearch };
-    },
-);
+function finishAt(navMesh: NavMesh, out: NodePath, search: Entity, visit: int): boolean {
+    const { row, endRef, filter, isAnyAngle } = search.get(PathSearch)!;
+    const { nodes } = out;
+    const hasFailed = search.has(Failed) || visit === -1;
+    SearchState.enter(search, Ready);
+    nodes.length = 0;
+    out.complete = false;
+    if (hasFailed) return false;
+    if (isAnyAngle) traceShortcuts(navMesh, nodes, row, visit, filter, true);
+    else traceSearch(navMesh, nodes, row, visit, true);
+    out.complete = nodes.length > 0 && nodes.refs[nodes.length - 1] === endRef;
+    return true;
+}
 
 /** Starts a new search. With `isAnyAngle`, the search takes shortcuts found with raycasts, for straighter paths. */
 export function startSlicedSearch(
@@ -152,17 +81,48 @@ export function startSlicedSearch(
     filter: QueryFilter = DEFAULT_FILTER,
     isAnyAngle = false,
 ) {
-    loopsOf(navMeshOf(world)).sliced.startSlicedSearch(search, startRef, endRef, start, end, filter, isAnyAngle);
+    const navMesh = navMeshOf(world);
+    const goal = search.get(PathSearch)!;
+    const { row } = goal;
+    resetSearch(navMesh, row);
+    goal.startRef = startRef;
+    goal.endRef = endRef;
+    vec3.copy(goal.end, end);
+    goal.filter = filter;
+    goal.isAnyAngle = isAnyAngle;
+    const first = nodeRow(navMesh, startRef);
+    if (first === -1 || nodeRow(navMesh, endRef) === -1 || !isFiniteVec3(start) || !isFiniteVec3(end)) {
+        SearchState.enter(search, Failed);
+        return;
+    }
+    startSearch(navMesh, row, first, start, end);
+    SearchState.enter(search, startRef === endRef ? Complete : InProgress);
 }
 
 /** Visits up to `maxIterations` nodes. Returns how many were visited. */
 export function updateSlicedSearch(world: World, search: Entity, maxIterations: number): number {
-    return loopsOf(navMeshOf(world)).sliced.updateSlicedSearch(search, maxIterations);
+    const navMesh = navMeshOf(world);
+    const { openCount: openCounts, iterations: iterationCounts } = navMesh.searches;
+    if (!search.has(InProgress)) return 0;
+    const { row, startRef, endRef, end, filter, isAnyAngle } = search.get(PathSearch)!;
+    const last = nodeRow(navMesh, endRef);
+    if (nodeRow(navMesh, startRef) === -1 || last === -1) {
+        SearchState.enter(search, Failed);
+        return 0;
+    }
+    const result = isAnyAngle
+        ? runAnyAngle(navMesh, row, filter, last, end, true, maxIterations, ANY_ANGLE_RAYCAST_DISTANCE)
+        : runSearch(navMesh, row, filter, last, end, true, maxIterations);
+    if (result === FOUND) SearchState.enter(search, Complete);
+    else if (result === EXHAUSTED || openCounts[row] === 0) SearchState.enter(search, Unreachable);
+    return iterationCounts[row];
 }
 
 /** Finds the path to the end, or to the node nearest to the end that was visited. Returns `false` when the search failed. */
 export function finishSlicedSearch(out: NodePath, world: World, search: Entity): boolean {
-    return loopsOf(navMeshOf(world)).sliced.finishSlicedSearch(out, search);
+    const navMesh = navMeshOf(world);
+    const { best: bests } = navMesh.searches;
+    return finishAt(navMesh, out, search, bests[search.get(PathSearch)!.row]);
 }
 
 /**
@@ -170,5 +130,17 @@ export function finishSlicedSearch(out: NodePath, world: World, search: Entity):
  * the same as `finishSlicedSearch`.
  */
 export function finishPartialSearch(out: NodePath, world: World, search: Entity, existingPath: RefList): boolean {
-    return loopsOf(navMeshOf(world)).sliced.finishPartialSearch(out, search, existingPath);
+    const navMesh = navMeshOf(world);
+    const { first: firsts, count: counts } = navMesh.searches;
+    const { ref: visitRefs } = navMesh.visits;
+    const { row } = search.get(PathSearch)!;
+    const first = firsts[row];
+    const count = counts[row];
+    for (let i = existingPath.length - 1; i >= 0; i--) {
+        const ref = existingPath.refs[i];
+        for (let visit = 0; visit < count; visit++) {
+            if (visitRefs[first + visit] === ref) return finishAt(navMesh, out, search, visit);
+        }
+    }
+    return finishSlicedSearch(out, world, search);
 }

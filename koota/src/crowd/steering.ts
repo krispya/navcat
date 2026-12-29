@@ -1,15 +1,18 @@
 import { Not, R, Self, system } from 'koota';
 import { type Vec3, vec3 } from 'math';
-import { NO_REF } from '../nav-mesh/nodes';
-import { loopsOf, type NavMesh, navMeshOf } from '../nav-mesh/tables';
+import { NO_REF, nodeRow } from '../nav-mesh/nodes';
+import { type NavMesh, navMeshOf } from '../nav-mesh/tables';
 import type { QueryFilter } from '../query/filter';
-import { findLocalNeighbourhood } from '../query/neighbourhood';
+import { addWallSegments, findLocalNeighbourhood } from '../query/neighbourhood';
 import { POINT_END, POINT_OFF_MESH } from '../query/straight-path';
 import { distanceToSegmentSqr } from '../shared/geometry';
-import { avoidance, MAX_AVOIDED } from './avoidance';
+import { avoidBody, avoidWall, MAX_AVOIDED, sampleAdaptive, startAvoidance } from './avoidance';
 import { areValid, findCorners, firstOf, moveOverOffMeshConnection, takeShortcut } from './corridor';
 import {
     Agent,
+    AvoidedBodies,
+    AvoidedWalls,
+    Avoider,
     Bodies,
     Corners,
     Corridor,
@@ -27,6 +30,7 @@ import {
     Separation,
     Slot,
     Steered,
+    VelocitySamples,
     Walking,
     Walls,
 } from './traits';
@@ -79,8 +83,7 @@ function findNearestWalls(
     filter: QueryFilter,
 ): number {
     found.length = 0;
-    const { addWallSegments } = loopsOf(navMesh).neighbourhood;
-    for (let i = 0; i < polyCount; i++) addWallSegments(found, nearby.refs[i] >>> 1, filter, false);
+    for (let i = 0; i < polyCount; i++) addWallSegments(navMesh, found, nodeRow(navMesh, nearby.refs[i]), filter, false);
     const { positions } = found;
     let count = 0;
     for (let i = 0; i < found.length; i++) {
@@ -267,18 +270,22 @@ export const shareVelocities = system((world) => {
 /** Changes the velocity of agents that would run into others or a wall. */
 export const avoidObstacles = system((world) => {
     if (world.query(ObstacleAvoidance).length === 0) return;
-    const { nearby: ranges } = world.get(Bodies)!.columns;
+    const all = world.get(Bodies)!.columns;
+    const { nearby: ranges } = all;
     const { body: neighbours, distanceSqr: distancesSqr } = world.get(NearbyBodies)!.columns;
-    const { startAvoidance, avoidBody, avoidWall, sampleAdaptive } = avoidance(world);
+    const avoider = world.get(Avoider)!.columns;
+    const bodies = world.get(AvoidedBodies)!.columns;
+    const avoidedWalls = world.get(AvoidedWalls)!.columns;
+    const samples = world.get(VelocitySamples)!.columns;
     world
         .query(Walking, R(ObstacleAvoidance), R(Slot), R(Agent), R(Walls), Motion)
         .each((weights, { index: slot }, { maxSpeed }, { count, segments }, { position, newVelocity }) => {
-            startAvoidance(slot);
+            startAvoidance(all, avoider, slot);
             const first = ranges[slot * 2];
             const end = ranges[slot * 2 + 1];
             // Only the nearest ones.
             if (end - first > MAX_AVOIDED) sortByDistance(neighbours, distancesSqr, first, end);
-            for (let i = first; i < Math.min(end, first + MAX_AVOIDED); i++) avoidBody(neighbours[i]);
+            for (let i = first; i < Math.min(end, first + MAX_AVOIDED); i++) avoidBody(all, avoider, bodies, neighbours[i]);
 
             const x = position.$0;
             const z = position.$2;
@@ -288,9 +295,20 @@ export const avoidObstacles = system((world) => {
                 const bx = segments.at(i + 3);
                 const bz = segments.at(i + 5);
                 // Only walls that face the agent.
-                if ((x - ax) * (bz - az) - (z - az) * (bx - ax) >= 0) avoidWall(ax, az, bx, bz);
+                if ((x - ax) * (bz - az) - (z - az) * (bx - ax) >= 0) avoidWall(avoider, avoidedWalls, ax, az, bx, bz);
             }
-            sampleAdaptive(velocity, maxSpeed, weights, weights.divisions, weights.rings, weights.depth);
+            sampleAdaptive(
+                avoider,
+                bodies,
+                avoidedWalls,
+                samples,
+                velocity,
+                maxSpeed,
+                weights,
+                weights.divisions,
+                weights.rings,
+                weights.depth,
+            );
             newVelocity.write(velocity);
         });
 });

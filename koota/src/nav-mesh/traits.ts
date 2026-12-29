@@ -1,61 +1,81 @@
 // The data of a nav mesh, and of the queries on it. A world has one nav mesh.
 //
-// What there are many of are entities of their own, see `shared/tables.ts`: their index is the row in their table. What a node or a
-// tile is made of are several traits on the same entity, so that a query only has to know about the ones it uses. All nodes have
-// the same traits, and so do all tiles.
+// What others refer to is an entity: a node, a tile, an off-mesh connection or a path search. It lives as long as the thing itself, so
+// a reference to one that is gone isn't valid for what replaces it. What there is a lot of about them is in tables of the world, and the
+// entity knows its row there, see `shared/rows.ts`. Rows are for the data of a nav mesh that is only used together. Nothing keeps
+// one for longer than the entity it belongs to.
 //
 // The Koota optimizer reads traits from files that import only packages, types, and files that import only packages themselves.
 
 import { f64, i32, identifier, machine, relation, trait, u8 } from 'koota';
-import { createFilter, type QueryFilter } from '../query/filter';
+import type { Vec3 } from 'math';
+import { DEFAULT_FILTER } from '../query/filter';
 import type { RaycastResult } from '../query/raycast';
 import type { StraightPath } from '../query/straight-path';
 import type { RefList } from '../shared/lists';
+import { createRowUse } from '../shared/rows';
 import type { TileData } from './tile';
 
 // --- nodes: the polygons and off-mesh connections that paths go through ---
 
-export const NodeRef = trait({
-    /** What queries call the node. It has a sequence number to tell when the node is replaced. -1 when it isn't in use. */
-    ref: f64(-1),
-    /** when it isn't in use, 1 plus the next one that isn't, or 0 */
-    nextUnused: i32(0),
+/** A node, which queries call by its entity. */
+export const Node = trait({
+    /** its row in `Nodes`, `Areas`, `NodeLinks`, `Polygons` and `Details` */
+    row: i32(-1),
 });
 
-/** From a node to its tile, or to its `OffMeshConnection`. */
+/** The entity of each row of a node. */
+export const Nodes = trait([
+    {
+        /** -1 when the row isn't in use */
+        entity: i32(-1),
+        /** see `takeRow` */
+        nextUnused: i32(0),
+    },
+]);
+
+/** From a node to its `Tile`, or to its `OffMeshConnection`. */
 export const PartOf = relation({ exclusive: true });
 
 /** What it is like to walk on a node, for query filters. */
-export const Area = trait({
-    area: i32(0),
-    flags: i32(0),
-});
+export const Areas = trait([
+    {
+        area: i32(0),
+        flags: i32(0),
+    },
+]);
 
 /** The ways out of a node. */
-export const NodeLinks = trait({
-    /** the first `Links`, and how many there are */
-    range: i32([0, 0]),
-    /** how many there is space for */
-    capacity: i32(0),
-});
+export const NodeLinks = trait([
+    {
+        /** the first `Links`, and how many there are */
+        range: i32([0, 0]),
+        /** how many there is space for */
+        capacity: i32(0),
+    },
+]);
 
 /** The outline of a node. An off-mesh connection has no corners. */
-export const Polygon = trait({
-    /** Its first row of `Points`, and how many corners there are. The extra points for height detail come after the corners. */
-    corners: i32([0, 0]),
-    /** the row of `Neighbours` for the first edge */
-    neighbours: i32(0),
-    /** twice the area */
-    surface: f64(0),
-});
+export const Polygons = trait([
+    {
+        /** Its first row of `Points`, and how many corners there are. The extra points for height detail come after the corners. */
+        corners: i32([0, 0]),
+        /** the row of `Neighbours` for the first edge */
+        neighbours: i32(0),
+        /** twice the area */
+        surface: f64(0),
+    },
+]);
 
 /** The height detail of a polygon. */
-export const Detail = trait({
-    /** its first row of `Faces`, and the end */
-    faces: i32([0, 0]),
-    /** its first row of `OutlineEdges`, and the end */
-    edges: i32([0, 0]),
-});
+export const Details = trait([
+    {
+        /** its first row of `Faces`, and the end */
+        faces: i32([0, 0]),
+        /** its first row of `OutlineEdges`, and the end */
+        edges: i32([0, 0]),
+    },
+]);
 
 /** A way from one node into another. */
 export const Links = trait([
@@ -132,45 +152,59 @@ export const BvNodes = trait([
 
 // --- tiles: the parts of a nav mesh that can be added and removed on their own ---
 
-export const TilePosition = trait({
-    x: i32(0),
-    y: i32(0),
-    /** there can be several tiles at a position, on different layers */
-    layer: i32(0),
-    /** increases with every tile that is added */
-    order: f64(0),
+/** A tile. */
+export const Tile = trait({
+    /** its row in `Tiles`, `TilePositions`, `TileBounds`, `TileRows` and `TileSources` */
+    row: i32(-1),
 });
+
+/** The entity of each row of a tile. */
+export const Tiles = trait([
+    {
+        /** -1 when the row isn't in use */
+        entity: i32(-1),
+        /** see `takeRow` */
+        nextUnused: i32(0),
+    },
+]);
+
+export const TilePositions = trait([
+    {
+        x: i32(0),
+        y: i32(0),
+        /** there can be several tiles at a position, on different layers */
+        layer: i32(0),
+        /** increases with every tile that is added */
+        order: f64(0),
+    },
+]);
 
 /** For finding the polygons of a tile that touch a box. */
-export const TileBounds = trait({
-    bounds: f64([0, 0, 0, 0, 0, 0]),
-    /** the units of the bounding volume tree per world unit */
-    quantFactor: f64(0),
-    /** its first row of `BvNodes`, and the end */
-    bvNodes: i32([0, 0]),
-    walkableClimb: f64(0),
-});
+export const TileBounds = trait([
+    {
+        bounds: f64([0, 0, 0, 0, 0, 0]),
+        /** the units of the bounding volume tree per world unit */
+        quantFactor: f64(0),
+        /** its first row of `BvNodes`, and the end */
+        bvNodes: i32([0, 0]),
+        walkableClimb: f64(0),
+    },
+]);
 
 /** Which rows a tile has. Those of `Points`, `Faces`, `OutlineEdges` and `Neighbours` are for all of its polygons together. */
-export const TileRows = trait({
-    /** the first `TileNodes`, and how many there are */
-    polys: i32([0, 0]),
-    /** where the other rows start */
-    points: i32(0),
-    faces: i32(0),
-    edges: i32(0),
-    neighbours: i32(0),
-    /**
-     * `TILE_IN_USE`, or 1 plus the next tile that isn't in use, or 0. The queries that visit every tile ask this, which takes V8
-     * less than asking whether `TileSource.data` is `null`: that is in an array of objects.
-     */
-    nextUnused: i32(0),
-});
+export const TileRows = trait([
+    {
+        /** the first `TileNodes`, and how many there are */
+        polys: i32([0, 0]),
+        /** where the other rows start */
+        points: i32(0),
+        faces: i32(0),
+        edges: i32(0),
+        neighbours: i32(0),
+    },
+]);
 
-/** `TileRows.nextUnused` of a tile that is in use. */
-export const TILE_IN_USE = -1;
-
-/** The node of a polygon of a tile. `PartOf` leads the other way. */
+/** The row of the node of each polygon of a tile. `PartOf` leads the other way. */
 export const TileNodes = trait([
     {
         node: i32(0),
@@ -178,22 +212,15 @@ export const TileNodes = trait([
 ]);
 
 /** What a tile was made from. */
-export const TileSource = trait({
-    /** `null` when the tile isn't in use */
-    data: (): TileData | null => null,
-});
+export const TileSources = trait([
+    {
+        /** `null` when the tile isn't in use */
+        data: (): TileData | null => null,
+    },
+]);
 
 /** Finds the tiles at a position. See `positionKey` for the numbers. */
 export const TileAt = identifier<number>({ exclusive: false });
-
-/** Finds the `TileHistory` of a position and layer. */
-export const TileKey = identifier();
-
-/** What is left when a tile is removed, so that references to its polygons aren't valid for the tile that replaces it. */
-export const TileHistory = trait({
-    /** the last sequence number */
-    sequence: -1,
-});
 
 // --- off-mesh connections ---
 
@@ -217,10 +244,10 @@ export const Detached = trait();
 /** Paths can go over the connection. */
 export const Attached = trait({
     /** its node */
-    node: -1,
+    node: i32(-1),
     /** the polygons at both ends */
-    startRef: -1,
-    endRef: -1,
+    startRef: i32(-1),
+    endRef: i32(-1),
 });
 
 /** Whether an off-mesh connection is part of the nav mesh, which can change with every tile that is added or removed. */
@@ -243,44 +270,44 @@ export const BvItems = trait([
 // --- searches ---
 
 /**
- * A search through the nodes. The first one is for queries that are done right away, and the others are for path searches that are
- * spread out over time.
+ * A search through the nodes. The first one is for queries that are done right away, and the others belong to a `PathSearch`.
  *
  * Every search has `SearchPool.size` rows of `Visits`, `OpenVisits` and `VisitSlots`. Indices of visits are relative to the first one.
  */
-export const Search = trait({
-    /** the first `Visits`, `OpenVisits` and `VisitSlots` */
-    first: i32(0),
-    /** how many visits there are */
-    count: i32(0),
-    /** how many of them are open */
-    openCount: i32(0),
-    /** what the visits of this search are numbered from in `VisitSlots`. Smaller numbers are from earlier searches. */
-    base: i32(1),
-    /** the visit nearest to the end so far, and its estimated distance */
-    best: i32(-1),
-    bestHeuristic: f64(Number.POSITIVE_INFINITY),
-    /** how many nodes it visited the last time that it ran */
-    iterations: i32(0),
-});
+export const Searches = trait([
+    {
+        /** the first `Visits`, `OpenVisits` and `VisitSlots` */
+        first: i32(0),
+        /** how many visits there are */
+        count: i32(0),
+        /** how many of them are open */
+        openCount: i32(0),
+        /** what the visits of this search are numbered from in `VisitSlots`. Smaller numbers are from earlier searches. */
+        base: i32(1),
+        /** the visit nearest to the end so far, and its estimated distance */
+        best: i32(-1),
+        bestHeuristic: f64(Number.POSITIVE_INFINITY),
+        /** how many nodes it visited the last time that it ran */
+        iterations: i32(0),
+        /** see `takeRow` */
+        nextUnused: i32(0),
+    },
+]);
 
-/** What a path search that is spread out over time looks for. */
-export const PathGoal = trait<{
-    startRef: number;
-    endRef: number;
-    end: () => [number, number, number];
-    filter: () => QueryFilter;
-    isAnyAngle: boolean;
-}>({
+/** `PathSearch` for a row that wasn't started yet. */
+export const createPathSearch = (row = -1) => ({
+    /** its row in `Searches` */
+    row,
     startRef: -1,
     endRef: -1,
-    end: () => [0, 0, 0],
-    filter: createFilter,
+    end: [0, 0, 0] as Vec3,
+    filter: DEFAULT_FILTER,
     isAnyAngle: false,
 });
 
-/** Nobody uses the search. */
-export const Unused = trait();
+/** A path search that is spread out over time, and what it looks for. */
+export const PathSearch = trait(createPathSearch);
+
 /** It can be started, or the path was taken from it. */
 export const Ready = trait();
 /** It has to be updated until it is in another state. */
@@ -294,15 +321,14 @@ export const Failed = trait();
 
 /** How far along a path search is. */
 export const SearchState = machine({
-    states: { Unused, Ready, InProgress, Complete, Unreachable, Failed },
+    states: { Ready, InProgress, Complete, Unreachable, Failed },
     initial: Ready,
     transitions: {
-        Unused: [Ready],
-        Ready: [Unused, Ready, InProgress, Complete, Failed],
-        InProgress: [Unused, Ready, InProgress, Complete, Unreachable, Failed],
-        Complete: [Unused, Ready, InProgress, Complete, Failed],
-        Unreachable: [Unused, Ready, InProgress, Complete, Failed],
-        Failed: [Unused, Ready, InProgress, Complete, Failed],
+        Ready: [Ready, InProgress, Complete, Failed],
+        InProgress: [Ready, InProgress, Complete, Unreachable, Failed],
+        Complete: [Ready, InProgress, Complete, Failed],
+        Unreachable: [Ready, InProgress, Complete, Failed],
+        Failed: [Ready, InProgress, Complete, Failed],
     },
 });
 
@@ -318,8 +344,9 @@ export const Visits = trait([
         cost: f64(0),
         /** the cost plus the estimated cost to the end */
         total: f64(0),
-        /** The reference of the node, only for sliced searches: the nav mesh can change in between, and use an index again. */
-        ref: f64(0),
+        /** The entity of the node, only for sliced searches: the nav mesh can change in between, and use a row again. */
+        ref: i32(0),
+        /** the row of the node */
         node: i32(0),
         /** the visit it was reached from, or -1 */
         parent: i32(0),
@@ -338,7 +365,7 @@ export const OpenVisits = trait([
     },
 ]);
 
-/** The visit for every node and side, plus `Search.base`. A node has four, see `Visits.state`. */
+/** The visit for every node and side, plus `Searches.base`. A node has four, see `Visits.state`. */
 export const VisitSlots = trait([
     {
         visit: i32(0),
@@ -387,9 +414,10 @@ export const TileGrid = trait(emptyGrid);
 
 /** `RowsInUse` of an empty nav mesh. */
 export const noRows = () => ({
+    /** see `takeRow` */
+    nodes: createRowUse(),
+    tiles: createRowUse(),
     /** how many rows were ever used. There are only gaps where something was removed. */
-    nodes: 0,
-    tiles: 0,
     links: 0,
     polys: 0,
     points: 0,
@@ -397,10 +425,7 @@ export const noRows = () => ({
     edges: 0,
     neighbours: 0,
     bvNodes: 0,
-    /** 1 plus the first row that isn't used any more, or 0 */
-    unusedNode: 0,
-    unusedTile: 0,
-    /** the next `TilePosition.order` and `OffMeshConnection.sequence` */
+    /** the next `TilePositions.order` and `OffMeshConnection.sequence` */
     tileOrder: 0,
     connectionSequence: 0,
 });
@@ -409,7 +434,9 @@ export const noRows = () => ({
 export const RowsInUse = trait(noRows);
 
 export const SearchPool = trait(() => ({
-    /** how many searches there are */
+    /** see `takeRow` */
+    searches: createRowUse(),
+    /** how many searches there is space for */
     count: 0,
     /** how many visits each of them has space for */
     size: 0,

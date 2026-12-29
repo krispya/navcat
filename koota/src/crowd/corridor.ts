@@ -2,14 +2,15 @@
 
 import type { World } from 'koota';
 import { type Vec3, vec3 } from 'math';
-import { NO_REF } from '../nav-mesh/nodes';
-import { loopsOf, type NavMesh } from '../nav-mesh/tables';
+import { NO_REF, nodeRow } from '../nav-mesh/nodes';
+import type { NavMesh } from '../nav-mesh/tables';
 import type { QueryFilter } from '../query/filter';
 import { mergeCorridorStart, removeFirst } from '../query/path';
 import { raycast } from '../query/raycast';
 import { finishPartialSearch, startSlicedSearch, updateSlicedSearch } from '../query/sliced-search';
-import { POINT_OFF_MESH } from '../query/straight-path';
+import { POINT_OFF_MESH, pullString, readCrossing } from '../query/straight-path';
 import { moveAlongSurface } from '../query/surface';
+import { canEnter } from '../query/traversal';
 import { growRefs, pushRef, type RefList } from '../shared/lists';
 import type { CrowdScratch } from './traits';
 
@@ -51,7 +52,7 @@ export function movePosition(world: World, { move }: CrowdScratch, path: RefList
 export function findCorners(navMesh: NavMesh, path: RefList, position: Vec3, target: Vec3, maxCorners: number): number {
     const { corners } = navMesh.scratch;
     const { points } = corners;
-    if (!loopsOf(navMesh).straight.pullString(corners, position, target, path.refs, 0, path.length, maxCorners, 'none')) {
+    if (!pullString(navMesh, corners, position, target, path.refs, 0, path.length, maxCorners, 'none')) {
         points.length = 0;
         return 0;
     }
@@ -74,11 +75,11 @@ export function isPathValid(navMesh: NavMesh, path: RefList, maxLookAhead: numbe
 }
 
 /** Whether nodes still exist and pass the filter. */
-export function areValid(navMesh: NavMesh, refs: Float64Array, first: number, count: number, filter: QueryFilter): boolean {
-    const { nodes, filter: filters } = loopsOf(navMesh);
+export function areValid(navMesh: NavMesh, refs: Int32Array, first: number, count: number, filter: QueryFilter): boolean {
     const { includeFlags, excludeFlags, passes } = filter;
     for (let i = first; i < first + count; i++) {
-        if (!nodes.hasNode(refs[i]) || !filters.canEnter(refs[i] >>> 1, includeFlags, excludeFlags, passes)) return false;
+        const node = nodeRow(navMesh, refs[i]);
+        if (node === -1 || !canEnter(navMesh, node, includeFlags, excludeFlags, passes)) return false;
     }
     return true;
 }
@@ -105,9 +106,7 @@ export function moveOverOffMeshConnection(end: Vec3, navMesh: NavMesh, path: Ref
     if (index === 0 || index === path.length) return false;
     const before = path.refs[index - 1];
     removeFirst(path, index + 1);
-    const { nodes, straight } = loopsOf(navMesh);
-    if (!nodes.hasNode(connection)) return false;
-    return straight.readCrossing(from, end, before >>> 1, connection >>> 1) !== NO_REF;
+    return readCrossing(navMesh, from, end, nodeRow(navMesh, before), nodeRow(navMesh, connection)) !== NO_REF;
 }
 
 /** Looks for a shorter path nearby. Agents that are pushed off their path can end up with a detour. */

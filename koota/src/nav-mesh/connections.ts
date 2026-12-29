@@ -2,10 +2,10 @@
 
 import type { Entity, World } from 'koota';
 import { type Vec3, vec3 } from 'math';
+import { nearestPoly } from '../query/closest';
 import { DEFAULT_FILTER } from '../query/filter';
-import { addLink, allocateNode, hasNode, nodeIndex, releaseNode, removeLinks, reserveNodes } from './nodes';
-import { loopsOf, type NavMesh, navMeshOf } from './tables';
-import { MAX_SEQUENCE } from './tiles';
+import { addLink, allocateConnectionNode, nodeRow, releaseNode, removeLinks, reserveNodes } from './nodes';
+import { type NavMesh, navMeshOf } from './tables';
 import { Attached, Attachment, Detached, OffMeshConnection, RowsInUse } from './traits';
 
 export type OffMeshConnectionParams = {
@@ -26,8 +26,7 @@ export type OffMeshConnectionParams = {
 export function addOffMeshConnection(world: World, params: OffMeshConnectionParams): Entity {
     const rows = world.get(RowsInUse)!;
     const { start, end, radius, bidirectional, flags, area } = params;
-    const sequence = rows.connectionSequence;
-    rows.connectionSequence = (sequence + 1) % MAX_SEQUENCE;
+    const sequence = rows.connectionSequence++;
     const connection = world.spawn(OffMeshConnection({ start, end, radius, bidirectional, flags, area, sequence }), Attachment);
     attach(navMeshOf(world), connection);
     return connection;
@@ -55,7 +54,7 @@ export function attachConnections(navMesh: NavMesh) {
     const { world } = navMesh;
     for (const connection of world.query(OffMeshConnection, Attachment).sortBy(OffMeshConnection, bySequence).toArray()) {
         const attached = connection.get(Attached);
-        if (attached && hasNode(navMesh, attached.startRef) && hasNode(navMesh, attached.endRef)) continue;
+        if (attached && nodeRow(navMesh, attached.startRef) !== -1 && nodeRow(navMesh, attached.endRef) !== -1) continue;
         detach(navMesh, connection);
         attach(navMesh, connection);
     }
@@ -64,16 +63,15 @@ export function attachConnections(navMesh: NavMesh) {
 const bySequence = ({ sequence }: Readonly<{ sequence: number }>) => sequence;
 
 function attach(navMesh: NavMesh, connection: Entity): boolean {
-    const { start, end, radius, bidirectional, flags, area, sequence } = connection.get(OffMeshConnection)!;
+    const { start, end, radius, bidirectional, flags, area } = connection.get(OffMeshConnection)!;
     const halfExtents = vec3.fromValues(radius, radius, radius);
     const position = vec3.create();
-    const { nearestPoly } = loopsOf(navMesh).closest;
-    const from = nearestPoly(position, start as Vec3, halfExtents, DEFAULT_FILTER);
-    const to = nearestPoly(position, end as Vec3, halfExtents, DEFAULT_FILTER);
+    const from = nearestPoly(navMesh, position, start as Vec3, halfExtents, DEFAULT_FILTER);
+    const to = nearestPoly(navMesh, position, end as Vec3, halfExtents, DEFAULT_FILTER);
     if (from === -1 || to === -1) return false;
 
-    reserveNodes(navMesh, navMesh.world.get(RowsInUse)!.nodes + 1);
-    const node = allocateNode(navMesh, connection, 1, sequence, area, flags);
+    reserveNodes(navMesh, navMesh.world.get(RowsInUse)!.nodes.count + 1);
+    const node = allocateConnectionNode(navMesh, connection, area, flags);
     // The edge is 0 at the start of the connection, and 1 at the end.
     addLink(navMesh, from, node, 0, start as Vec3, start as Vec3, start as Vec3);
     addLink(navMesh, node, to, 1, end as Vec3, end as Vec3, end as Vec3);
@@ -81,17 +79,19 @@ function attach(navMesh: NavMesh, connection: Entity): boolean {
         addLink(navMesh, to, node, 1, end as Vec3, end as Vec3, end as Vec3);
         addLink(navMesh, node, from, 0, start as Vec3, start as Vec3, start as Vec3);
     }
-    const { ref: refs } = navMesh.refs;
-    Attachment.enter(connection, Attached({ node, startRef: refs[from], endRef: refs[to] }));
+    const { entity: refs } = navMesh.nodes;
+    Attachment.enter(connection, Attached({ node: refs[node], startRef: refs[from], endRef: refs[to] }));
     return true;
 }
 
 function detach(navMesh: NavMesh, connection: Entity) {
     const attached = connection.get(Attached);
     if (!attached) return;
-    // One of the polygons can be gone already, and its index can be in use for another one.
-    removeLinks(navMesh, nodeIndex(attached.startRef), connection);
-    removeLinks(navMesh, nodeIndex(attached.endRef), connection);
-    releaseNode(navMesh, attached.node);
+    for (const ref of [attached.startRef, attached.endRef]) {
+        // One of the polygons can be gone already.
+        const poly = nodeRow(navMesh, ref);
+        if (poly !== -1) removeLinks(navMesh, poly, connection);
+    }
+    releaseNode(navMesh, nodeRow(navMesh, attached.node));
     Attachment.enter(connection, Detached);
 }

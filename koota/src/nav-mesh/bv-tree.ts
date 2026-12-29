@@ -1,5 +1,5 @@
 import type { World } from 'koota';
-import { reserveSort, type Sort, sorter } from '../shared/sort';
+import { reserveSort, type SortColumns, sort } from '../shared/sort';
 import { BvItems } from './traits';
 
 /**
@@ -36,9 +36,9 @@ export function buildBvTree(world: World): Int32Array {
     const nodes = new Int32Array((count * 2 - 1) * BV);
     const { bounds, order } = columns;
     for (let i = 0; i < count; i++) order[i] = i;
-    reserveSort(world, count);
+    const scratch = reserveSort(world, count);
     if (count === 1) writeLeaf(nodes, 0, bounds, 0);
-    else subdivide(nodes, 0, bounds, order, 0, count, sorter(world));
+    else subdivide(nodes, 0, bounds, order, 0, count, scratch);
     return nodes;
 }
 
@@ -53,7 +53,7 @@ function subdivide(
     order: Int32Array,
     start: number,
     end: number,
-    sort: Sort,
+    scratch: SortColumns,
 ): number {
     let minX = Number.POSITIVE_INFINITY;
     let minY = Number.POSITIVE_INFINITY;
@@ -90,13 +90,13 @@ function subdivide(
         nodes[node + BV_INDEX] = -3;
         return node + BV * 3;
     }
-    sort(order, start, end, boxes, 6, axis);
+    sort(scratch, order, start, end, boxes, 6, axis);
     const middle = start + ((end - start) >> 1);
     let next = node + BV * 2;
     if (middle - start === 1) writeLeaf(nodes, node + BV, boxes, order[start]);
-    else next = subdivide(nodes, node + BV, boxes, order, start, middle, sort);
+    else next = subdivide(nodes, node + BV, boxes, order, start, middle, scratch);
     // The second half has at least two boxes.
-    next = subdivide(nodes, next, boxes, order, middle, end, sort);
+    next = subdivide(nodes, next, boxes, order, middle, end, scratch);
     nodes[node + BV_INDEX] = -((next - node) / BV);
     return next;
 }

@@ -4,9 +4,9 @@ An experiment: [navcat](../README.md) rebuilt on [Koota](https://github.com/pmnd
 
 Results are **bit-identical** to navcat and the Rust port. The tests compare digests of every value in the same 17 scenarios.
 
-This isn't published. It uses Koota's canary (1f86959) as a build in `vendor/`, without changes of its own. The port needs its [tables that a trait owns](https://github.com/pmndrs/koota/pull/548), see [what they bring](#owned-tables-and-compiled-loops-measured).
+This port is unpublished. It uses the Koota canary in `vendor/` (1f86959) for [tables as records](https://github.com/pmndrs/koota/pull/548). See [what they bring](#tables-as-records-measured).
 
-The benchmark tables are from an older canary (9ff129e), when every span and corner was still an entity. Only the rows for a new world are from this version. The rest was compared with the version before it and didn't change: the geometric mean is within 0.5% for the steps of a build, the queries and the crowds.
+See [loops over spans](#loops-over-spans) for the current systems and their timings. Most other measurements are historical and used canary 9ff129e, when every span and corner was an entity. The new-world measurements used 1f86959.
 
 ## Usage
 
@@ -38,24 +38,41 @@ There are no classes. Everything that outlives a call is in a trait, and a world
 
 | what | how it is stored |
 | --- | --- |
-| a polygon or off-mesh connection that paths go through | an entity with `NodeRef`, `Area`, `Links`, `Polygon` and `Detail` |
+| a polygon or off-mesh connection that paths go through | an entity with `Node`, which has its row in the tables `Areas`, `NodeLinks`, `Polygons` and `Details` |
 | the tile or off-mesh connection a node belongs to | the relation `PartOf`, from the node to the entity of its tile or connection |
 | links, points, triangles, edges, bounding volumes | a table each, which a trait of the world owns, see [`nav-mesh/traits.ts`](src/nav-mesh/traits.ts) |
-| a tile | an entity with `TilePosition`, `TileBounds`, `TileRows` and `TileSource` |
+| a tile | an entity with `Tile`, which has its row in the tables `TilePositions`, `TileBounds`, `TileRows` and `TileSources` |
 | the tiles at a position | the identifier `TileAt` |
-| how often a tile was replaced | `TileHistory`, found with the identifier `TileKey` |
 | an off-mesh connection | an entity with the machine `Attachment`: `Detached` or `Attached` |
-| a search that is spread out over time | an entity with the machine `SearchState`: `Unused`, `Ready`, `InProgress`, `Complete`, `Unreachable`, `Failed` |
+| a search that is spread out over time | an entity with `PathSearch` and the machine `SearchState`: `Ready`, `InProgress`, `Complete`, `Unreachable`, `Failed` |
 | an agent | an entity with the machines `Locomotion` (`Walking`, `Crossing`, `OffNavMesh`) and `Navigation` (`Idle`, `Steered`, `Requested`, `Waiting`, `Following`, `Lost`) |
 | the steps of a build: spans, regions, contours, meshes | a table per kind of element too, see [`generate/traits.ts`](src/generate/traits.ts) |
 | the grid, counts, scratch lists | small traits of the world |
 
 - **What has an identity is an entity, and everything else is a row.** Others refer to a polygon, a tile, a search or an agent, and it can have states and relations. A span or a corner is only ever reached by its index, so it is a row of a table that the world has as a trait: `trait([{ x: u16(0), y: u16(0) }])`. A step of a build adds the tables it fills and sets their size with `resize`, and `count` is how many there are.
-- **The index of a polygon is a row too.** All polygons are in one table and are never destroyed one by one, so the index is the row of the entity ([`shared/tables.ts`](src/shared/tables.ts)). Removed ones are used again.
+- **An entity is the identity, and a row is only where its data is.** What a query returns for a polygon is its entity, and that is what an agent keeps in its path. The entity is spawned and destroyed with its tile, so it isn't valid for what replaces it. Its data is in tables of the world, because a query jumps from one polygon to the next and reads only some of it. Rows stay where they are and are used again ([`shared/rows.ts`](src/shared/rows.ts)), so a link can have the row of the polygon it leads to. Only the tables of the nav mesh and a query that is running have rows.
+- **A query looks up a row once, where it starts.** `world.has(ref) ? ref.get(Node)?.row : -1` takes about 20 ns. After that it follows links from row to row. The string pull has a list of entities, and finds the link that leads to the next one instead of looking up each of them.
 - **The state holds its data.** Only `Crossing` has a start, an end and a time. Only `Waiting` has a search, and leaving that state gives the search back, also when the agent is destroyed.
-- **`navMeshOf(world)` is not data.** It keeps the column objects of the tables, because looking them up takes 9–12 ns each, and the loops of the queries that were made for those tables (`loopsOf`). Koota keeps the column objects when a table grows. The loops are made again then.
+- **Queries share a view of the nav mesh.** [`navMeshOf(world)`](src/nav-mesh/tables.ts) gives them the column objects for that world. Koota keeps each object when a table grows, even if it replaces the arrays inside.
 - **Not in traits**: what a query returns, which is a plain object of the caller; `TileData`, which is what a file with a tile would have; and a few vectors that a function needs for a moment.
 - **A query never spawns.** Inside a walk, Koota waits with new entities until the walk ends. So space for searches is made when the nav mesh changes. For the same reason, the path searches of a crowd, which change the state of their agent, run in loops over `query(...).toArray()`.
+
+### Entities as references, measured
+
+Against the version before, where a reference was the row and a sequence number:
+
+| | time |
+| --- | ---: |
+| building a nav mesh | the same. The last step takes 1.23x as long in `world`, which is less than 1% of the build |
+| searching a path, finding the nearest polygon, picking random points | within 5%, except 1.07x for a random point around a circle in `world` |
+| `findStraightPath` | 0.88x in `world`, 1.09x in `nav-test` |
+| queries that take less than 0.2 µs, like `raycast` and `getClosestPointOnPoly` | 1.1–1.4x: one lookup is 20 ns |
+| crowds | 1.02x to 1.11x: every agent checks up to 26 polygons in every update |
+| replacing a tile | 1.16x: 28 µs instead of 24 |
+
+All of it in the queries and crowds is the lookup. With an array from entity to row instead, crowds and `raycast` take 0.99–1.01x.
+
+A reference isn't valid forever: an entity has 8 bits to tell how often its number was used. **After the same tile was replaced 256 times, a reference from before is valid again.** Before, there were 20 bits. Agents check their path in every update, so this is only a risk for references that an app keeps for a long time.
 
 ### Relations, identifiers and machines, measured
 
@@ -67,7 +84,7 @@ There are no classes. Everything that outlives a call is in a trait, and a world
 | **`TileAt` identifier**, not a hash table | 32 ns to find the tiles under a box instead of 14. A JavaScript `Map` takes 22 | yes |
 | **Machines**, not numbers in a column | 51 ns to enter a state instead of 3.5. Walking over agents in a state takes 1.9 ns per agent instead of 6.0 | yes |
 
-`PartOf` is a relation again. It was one until the [comparison with WebAssembly](#can-koota-win-everywhere), where it was the largest part of the one step that Rust did three times as fast, and a column of `NodeRef` after that. Two changes in Koota that came out of this brought it back. [#532](https://github.com/pmndrs/koota/pull/532) compiles `entity.add(PartOf(tile))` to a function of its own, and [#535](https://github.com/pmndrs/koota/pull/535) keeps Koota's tables by entity packed, which V8 had turned into hash tables at high entity ids.
+`PartOf` is a relation again. It was one until the [comparison with WebAssembly](#can-koota-win-everywhere), where it was the largest part of the one step that Rust did three times as fast, and a column after that. Two changes in Koota that came out of this brought it back. [#532](https://github.com/pmndrs/koota/pull/532) compiles `entity.add(PartOf(tile))` to a function of its own, and [#535](https://github.com/pmndrs/koota/pull/535) keeps Koota's tables by entity packed, which V8 had turned into hash tables at high entity ids.
 
 What is left are 27 µs for the 2,413 polygons of `world`, measured by writing each part into the loop by hand:
 
@@ -91,37 +108,37 @@ Fields of a trait are separate arrays, and a tuple is one array. That is a choic
 
 ## How the source becomes fast
 
-The source stays plain, and the build prepares it for V8, which is the part that LLVM has for Rust. An app that bundles the sources needs the same plugins, see [`vite.config.ts`](vite.config.ts).
+A [build](src/generate/nav-mesh.ts) calls Koota systems in order. Each system reads the tables it needs and sizes the ones it writes. For example, [`erodeWalkableArea`](src/generate/areas.ts) reads the current span count and passes the arrays to a function that measures distance from obstacles.
 
-- **The Koota optimizer** compiles queries, walks and reads.
-- **[`table-loops`](vite/table-loops.ts)** prepares loops over tables, which are written as functions inside `overTables([traits], (columns) => { ... })`. V8 builds the address and length of an array into a function that closes over it, but only while there is one closure of that function. So the plugin copies them, and the first four sets of arrays get loops of their own. A new world needs a set, and so does a table that grew. After four, all share one set of loops that V8 can't specialize. The plugin also makes every loop read its arrays before it starts. And a function that only calls a loop of a nav mesh (`loopsOf(navMesh).raycast.castRay(...)`) becomes a `switch` over the copies: with one call for all of them, V8 stops putting the loop into its caller once it has seen two.
+Queries and crowd systems pass the nav mesh to ordinary functions. A function can follow links or visit neighbouring cells by index. It reads the arrays it needs for that call.
+
+### [Build optimizations](vite.config.ts)
+
+- **The Koota optimizer** compiles queries, walks, reads and spawning.
 - **[`wrap-indices`](vite/wrap-indices.ts)** makes integers of indices, and of parameters with the type [`int`](src/shared/integers.ts).
 - **[`inline-constants`](vite/inline-constants.ts) and [`constant-functions`](vite/constant-functions.ts)** let V8 treat numbers and functions of a module as constants.
 - **[`unplugin-inline-functions`](https://www.npmjs.com/package/unplugin-inline-functions)** puts functions marked `/* @inline */` into their callers.
 
-In the source, these made a difference:
+### Source optimizations
 
-- **Reserve rows before a step**, because a table that grows gets new arrays, and its loops are made again. Where the size isn't known, [`reserve`](src/shared/tables.ts) at least doubles it. When it only added what was missing, every triangle grew the heightfield, and the first large build took 103 ms instead of 91.
+- **Reserve space before reading the arrays.** When the size is unknown, [`reserve`](src/shared/tables.ts) at least doubles the table. [Rasterization](src/generate/rasterize-triangles.ts) reserves enough slots for a row, then reads the current span array.
 - **Don't shrink a table that is about to grow again.** Rows that come back get their defaults, so making the arrays for scratch data exact cost 3–7% in two steps.
-- **Look a table up once per step, not once per item.** Asking Koota for columns or for space per contour or polygon was 2–18% of the mesh steps. Koota is now under 2% of every step.
-- **Queries are loops over tables too.** Each query is made once per nav mesh for its arrays (`loopsOf`), like the steps of a build. That made most queries 10–34% faster and crowds 8–15%.
+- **Look up tables outside the inner loop.** A filter can use the same columns for every cell in a row.
 - **Avoid branches that are hard to predict.** Where the outcome looks random, the comparisons are combined as numbers: `+(t >= 0) & +(t <= 1)`.
-- **Call a loop once per row of the grid, not once per build.** V8 has to see a call to use the code it made for those arrays.
+- **Visit spans in order.** The [distance passes](src/generate/compact-heightfield.ts) skip the missing neighbour at index zero and stop at the active span count. Scratch space can be larger.
 - **Put loops that search in a loop of their own, without calls.**
-- **Call a loop for several rows of the grid at once.** A call costs about 7 ns, which counts when a row has few spans. Eight rows per call is enough.
 - **Write the four directions out.** A small array of offsets in a hot loop (`OFFSETS[direction]`) costs a check of its kind and its length every time.
 - **Keep hot functions small enough for V8 to inline**, and move their rare case to a function of its own. A function that isn't inlined gets its 64-bit floats as objects on the heap.
 - **A loop for a few elements, not `fill`, `copyWithin` or `subarray`.** The first two cost about 12 ns per call whatever the size, and `subarray` makes an object.
 - **One buffer for the arrays of a tile.** Making a typed array costs more than filling a small one. A tile had about fifteen.
 - **Read a value once when the loop writes to another array.** V8 can't tell that two typed arrays don't share memory, so it reads `starts[poly + 1]` again after every write.
 - **Write small helpers into large functions at build time.** V8 stops inlining when the caller is large, and a call makes an object of every 64-bit float that it passes. For the helper that compares two points in the string pull, that was 15% of a crowd update.
-- **Ask for a state together with a table trait.** `queryFirst(Unused)` looks at all entities, `queryFirst(Unused, Search)` only at the searches.
 - **Do in one pass what two passes did.** Finding the spans at a border is part of the first pass that spreads distances, and removing what is too close to a wall is part of the last.
 - **Distances are 64-bit floats while they spread.** V8 has one instruction for the smaller of two of those, and a branch or three instructions for integers. This made that step 7–14% faster. Rust stays with 16-bit integers, which are its fastest.
 
 ### Workarounds that are gone
 
-The optimizer got better since this port was written ([what changed](#what-koota-could-do-better)), so the source has about 100 lines less, with the same results and the same speed. Crowds where some agents are replaced in every update take 3% less time.
+Some of these changes came from [improvements in Koota](#what-koota-could-do-better). The cost of removing the loop cache is [measured below](#loops-over-spans).
 
 | instead of | now |
 | --- | --- |
@@ -132,16 +149,15 @@ The optimizer got better since this port was written ([what changed](#what-koota
 | rows of a table for the agents that look for a path, and an array of row numbers to sort them | `query(Target, Waiting).toArray().sort(byTurn)` |
 | `agent.has(State)` as the last condition, because it was the slow one | wherever it reads best |
 | copies of the default filter and of an empty path in the traits | `trait(createFilter)` and `path: createRefList` |
-| `NodeRef.owner`, a column with the entity of a node's tile | the relation `PartOf`, see [above](#relations-identifiers-and-machines-measured) |
+| a column with the entity of a node's tile | the relation `PartOf`, see [above](#relations-identifiers-and-machines-measured) |
 | an entity for every span, corner and triangle | a row of a table that the world owns |
 | `ChunkyTriMesh` and `PolyMeshDetail`, and counts in three other traits, for how many rows are in use | `count` of the table |
 | `growingColumns`, which kept the columns of a table while rows were added to it | `resize(count + 1)` |
 | `setStorage('table')` on 36 traits | nothing. Koota keeps a trait in tables unless entities keep gaining and losing it, and a query that called `tables()` holds its traits there |
-
-These were tried and stay:
-
-- **`tileLoops`**, which finds the tiles under a box with functions made for one world. As a plain function, `findNearestPoly` and `queryPolygons` take 3–16% longer.
-- **Loops over tables by index**, in the builds and in the queries. The optimizer compiles walks, which visit every row once. These jump from a cell or a polygon to its neighbours.
+| references made of a row and a sequence number, and a `TileHistory` for each place that had a tile | the entity of the polygon |
+| entities that were never destroyed, so that their row stayed the same, with a first one to get the columns | entities that come and go, and a table that the world owns |
+| the state `Unused` for searches that wait for the next path | a search is destroyed, and its rows are used again |
+| cached functions for each world's arrays and checks to rebuild them after growth | build systems and ordinary functions that read the current columns |
 
 ## Benchmarks
 
@@ -203,14 +219,14 @@ Rust itself, [as WebAssembly in the same V8](#rust-as-webassembly), takes 1.29x 
 | **tiled** | 8.47 ms | 1.86 ms | 1.86 ms | 2.59 ms | 2.53 ms | 1.36x | 1.39x |
 | **tiled**, new world every time | | 1.86 ms | | | 4.22 ms | 2.27x | |
 
-- **A new world takes longer**: 91 ms instead of 58.1 ms for `world`, and 3.82 ms instead of 1.91 ms for `nav-test`. Rust hardly notices whether memory is new. Here, the new arrays are filled first, and the loops have to be compiled for them. It was twice as much when every span and corner was an entity.
+- **A new world took longer in this benchmark.** A solo build took 91 ms on `world` and 3.82 ms on `nav-test`. Creating a world includes allocating and filling new arrays.
 - **Splitting the nav mesh into traits** shows in "build and add tile". For `world` it took 1.36 ms with a class and 2.26 ms as traits with a relation per polygon. It takes 1.04 ms now, see [below](#can-koota-win-everywhere).
 
-### Owned tables and compiled loops, measured
+### Tables as records, measured
 
 [#548](https://github.com/pmndrs/koota/pull/548) lets a trait own a table. Before, a span was an entity with one trait, only to have a row. The version with entities takes as long on the canary as on the build with #548, so all of the difference is the tables:
 
-| | entities | owned tables | |
+| | entities | tables as records | |
 | --- | ---: | ---: | ---: |
 | first build in a new process, `world` | 298 ms | 173 ms | 0.58x |
 | first build in a new process, `world` in tiles | 211 ms | 188 ms | 0.89x |
@@ -223,21 +239,25 @@ Rust itself, [as WebAssembly in the same V8](#rust-as-webassembly), takes 1.29x 
 | in a world that had a nav mesh, `world` | 67.0 ms | 66.1 ms | 0.99x |
 | memory of the process after `world` | 551 MB | 211 MB | 0.38x |
 
-[#549](https://github.com/pmndrs/koota/pull/549), which isn't merged, compiles a loop for the arrays of its table while the app runs, which is what `overTables` does here with copies made at build time. So the loops of the filters, the compact heightfield, erosion and the distance field were also written as plain loops:
+### Loops over spans
 
-| relative to `overTables` | plain | plain, with #549 |
+The earlier Vite plugin generated copies of each loop so V8 could specialize them for different arrays. Removing it reduced the unminified library from 1.15 MB to 465 kB. Removing the remaining TypeScript loop cache brought it to 447 kB.
+
+These are median times for `world` on Node 24.14 across three runs per case, each in a separate process. Both builds use the Koota optimizer. The earlier build cached functions for each world's arrays and processed spans in batches. The current systems walk the active spans directly.
+
+| Build | Cached functions | Systems |
 | --- | ---: | ---: |
-| filter spans | 1.25–1.35x | the same |
-| build compact heightfield | 1.46–1.58x | the same |
-| erode walkable area | 1.28–1.36x | the same |
-| build distance field | 1.27–1.36x | the same |
-| **solo**, `world` | 1.21x | 1.21x |
+| Solo, same world | 73.4 ms | 84.1 ms |
+| Tiled, same world | 98.0 ms | 93.3 ms |
+| Solo, new world each time | 95.7 ms | 121.4 ms |
 
-- **It waits for 2<sup>24</sup> iterations over the same arrays**, so that compiling pays off. A nav mesh of this size gets there after dozens of builds in the same world, and a small one after thousands.
-- **When it does compile, it is as fast as `overTables`**: with a much lower limit, erosion and the distance field took exactly as long. But then building in new worlds took 1.07–1.17x as long, because every world compiles again.
-- **It leaves out loops** with a call to a small function (`minInt`), a labeled `continue`, a `break` or an end like `i >= start`, which the filters and the compact heightfield have.
+The largest cost was building a single mesh in a fresh world. The tiled build was a little faster without the cache.
 
-So the port keeps `overTables`. `PLAIN=1` and `WRAP=0` build the benchmark without `table-loops` and without `wrap-indices`. `LOOPS=1` turns on #549, and needs a build of Koota that has it (`KOOTA=<folder>`).
+In separate runs across both scenes, queries took 1% more time and crowd updates took 4% less time (geometric means over 34 queries and four crowd cases). All 68 benchmark checksums matched the previous build.
+
+In an earlier experiment, capturing the row count along with the arrays barely changed the timings. Reading the count at the start of a pass also lets the same code handle a smaller table.
+
+An experiment with [Koota #549](https://github.com/pmndrs/koota/pull/549) also specialized loops at runtime. Its threshold of 2<sup>24</sup> iterations over the same arrays took dozens of builds to reach on `world`.
 
 ### Queries and crowds
 
@@ -340,7 +360,7 @@ Both ports do the same work in every benchmark. What made the TypeScript faster 
 
 What it took here, largest first:
 
-- **Queries as loops over tables**, made once per nav mesh: most queries 10–34% faster, crowds 8–15%.
+- **An earlier experiment with per-mesh query functions** cut 10–34% from most queries and 8–15% from crowd updates in that build. [The current comparison](#loops-over-spans) uses the same functions across worlds.
 - **A cheaper relation for the tile of a polygon.** Adding and removing `PartOf` was 0.37 ms of the 2.26 ms of the tile step. The port used a column until Koota made the relation cheap enough, which is 0.03 ms now.
 - **Helpers written into the string pull at build time**: `findStraightPath` from 207 to 110 ns, and 15% of a crowd update.
 - **One lookup per step, not per item**, in the three mesh steps: 2–18%.
@@ -390,7 +410,7 @@ The reasons, by where they come from:
   - It makes a branch where LLVM makes a select, and has no vector instructions for a loop.
   - It can't prove that a callback or an object stays the same while a loop runs, so it checks and reads them again for every item, even when the callback is inlined. `findRandomPoint` draws a random number for every polygon of a tile, about 140 per query, and its loop has about 80 instructions per polygon. About 20 of them check that `random` is still the same function and that its state is still an `Int32Array`, and the state of the generator is read from memory and written back. In Rust, the types say that nothing else can change the closure during the loop, so LLVM does all of this once, before the loop. The filter had the same problem, about 15 instructions to read its fields again. The query functions now take them out of the filter first, which made this query 7% faster on `nav-test` and 1% on `world`. Written that way by hand, with only this benchmark in the process, a query on `nav-test` goes from 426 to 351 ns without the checks of the callback, and to 311 ns with the state in a local. On `world` it goes from 335 to 257 and 211 ns. This loop reads columns by index, so none of it is Koota's.
   - A buffer is zeroed when it is made, and freed memory isn't used again before a collection. The 1.3 MB of a tile of `world` take 22 µs to make.
-  - Its inlining has a budget per function. Two worlds in one process make two copies of the loops, and the benchmark that calls both runs out: `raycast` and `getClosestPointOnPoly` on `world` are level or ahead when they run alone (22.8 and 19.4–20.7 ns).
+  - Its inlining has a budget per function. In the earlier build, two worlds in one process used two copies of the loops. The benchmark that called both ran out of budget. On `world`, `raycast` and `getClosestPointOnPoly` were level or ahead when run alone (22.8 and 19.4–20.7 ns).
 - **Koota**, see [below](#what-koota-could-do-better): states in walks and `has(State)`, spawning and destroying, and finding the tiles at a position.
 - **Open**: `moveAlongSurface`, and the search with ray cast shortcuts. That one runs the ray cast for every link, which V8 doesn't put into the search because of its size.
 

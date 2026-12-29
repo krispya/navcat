@@ -6,7 +6,7 @@ import { addOffMeshConnection, removeOffMeshConnection } from '../src/nav-mesh/c
 import { addTile, getFlags, removeTile } from '../src/nav-mesh/nav-mesh';
 import { navMeshOf } from '../src/nav-mesh/tables';
 import type { TileData } from '../src/nav-mesh/tile';
-import { Attached, Complete, InProgress, RowsInUse, TileSource, Unreachable } from '../src/nav-mesh/traits';
+import { Attached, Complete, InProgress, RowsInUse, TileSources, Unreachable } from '../src/nav-mesh/traits';
 import {
     createClosestPoint,
     createNearestPoly,
@@ -41,43 +41,44 @@ import {
 } from '../src/query/straight-path';
 import { createSurfaceMove, moveAlongSurface } from '../src/query/surface';
 import { createRefList, refsToArray, setRefs } from '../src/shared/lists';
-import { columnsOf } from '../src/shared/tables';
+import { nameOf, namesOf } from './names';
 import type { Sections } from './parity';
 
 const bool = (v: unknown) => (v ? 1 : 0);
 
 /** What the tiles of a nav mesh were made from. */
 export function getTileData(world: World): TileData[] {
-    return columnsOf(world, TileSource)
-        .data.slice(0, world.get(RowsInUse)!.tiles)
+    return world
+        .get(TileSources)!
+        .columns.data.slice(0, world.get(RowsInUse)!.tiles.count)
         .filter((data) => data !== null);
 }
 
 export function recordNavMesh(out: Sections, section: string, world: World) {
-    const { refs: nodeRefs, areas, nodeLinks, links } = navMeshOf(world);
-    const { ref: refs } = nodeRefs;
-    for (let index = 0; index < world.get(RowsInUse)!.nodes; index++) {
+    const { nodes, areas, nodeLinks, links } = navMeshOf(world);
+    const { entity: refs } = nodes;
+    for (let index = 0; index < world.get(RowsInUse)!.nodes.count; index++) {
         if (refs[index] === -1) {
             out.add(section, -1);
             continue;
         }
         const first = nodeLinks.range[index * 2];
         const count = nodeLinks.range[index * 2 + 1];
-        out.add(section, refs[index], areas.area[index], areas.flags[index] >>> 0, count);
+        out.add(section, nameOf(world, refs[index]), areas.area[index], areas.flags[index] >>> 0, count);
         for (let link = first; link < first + count; link++) {
             const packed = links.edge[link];
-            const to = refs[links.to[link]];
+            const to = nameOf(world, refs[links.to[link]]);
             out.add(section, to, packed & 0xff, (packed >>> 8) & 0xff, (packed >>> 16) & 0xff, packed >>> 24);
         }
     }
 }
 
-function addPoints(out: Sections, section: string, points: PathPoints) {
+function addPoints(out: Sections, section: string, world: World, points: PathPoints) {
     for (let i = 0; i < points.length; i++) {
         const isOffMesh = bool(points.flags[i] & POINT_OFF_MESH);
         // The TypeScript implementation has 1 for the end, and 2 for the start of an off-mesh connection.
         const flags = points.flags[i] & POINT_END ? 1 : isOffMesh * 2;
-        out.add(section, ...readPoint([0, 0, 0], points, i), isOffMesh, flags, points.refs[i]);
+        out.add(section, ...readPoint([0, 0, 0], points, i), isOffMesh, flags, nameOf(world, points.refs[i]));
     }
 }
 
@@ -91,20 +92,27 @@ export function runQueries(out: Sections, world: World, seed: number, count: num
         passes: (nav, ref) => (getFlags(nav, ref) & 1) !== 0,
         cost(_, a, b, previous, current, next) {
             const d = Math.sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 + (b[2] - a[2]) ** 2);
-            return d * (1 + ((current >>> 1) % 3) + (previous === -1 ? 0.25 : 0) + (next === -1 ? 0.5 : 0));
+            return d * (1 + ((nameOf(world, current) >>> 1) % 3) + (previous === -1 ? 0.25 : 0) + (next === -1 ? 0.5 : 0));
         },
     });
     const addNodePath = (section: string, isFound: boolean, path: NodePath) => {
         out.add(section, bool(isFound));
-        if (isFound) out.add(section, bool(path.complete), path.nodes.length, ...refsToArray(path.nodes));
+        if (isFound) out.add(section, bool(path.complete), path.nodes.length, ...namesOf(world, path.nodes));
     };
     const addPath = (section: string, error: string | null, path: Path, withEnds: boolean) => {
         out.add(section, bool(error === null));
         if (error !== null) return;
         out.add(section, bool(path.complete));
-        if (withEnds) out.add(section, path.start.ref, path.end.ref, ...path.start.position, ...path.end.position);
+        if (withEnds)
+            out.add(
+                section,
+                nameOf(world, path.start.ref),
+                nameOf(world, path.end.ref),
+                ...path.start.position,
+                ...path.end.position,
+            );
         out.add(section, path.points.length);
-        addPoints(out, section, path.points);
+        addPoints(out, section, world, path.points);
     };
 
     for (let i = 0; i < count; i++) {
@@ -113,16 +121,16 @@ export function runQueries(out: Sections, world: World, seed: number, count: num
         const b = createNearestPoly();
         const hasA = findRandomPoint(a, world, filter, rand);
         const hasB = findRandomPoint(b, world, filter, rand);
-        if (hasA) out.add('random-point', 1, a.ref, ...a.position);
+        if (hasA) out.add('random-point', 1, nameOf(world, a.ref), ...a.position);
         else out.add('random-point', 0);
-        if (hasB) out.add('random-point', 1, b.ref, ...b.position);
+        if (hasB) out.add('random-point', 1, nameOf(world, b.ref), ...b.position);
         else out.add('random-point', 0);
         if (!hasA || !hasB) continue;
         const [x, y, z] = a.position;
         const near: Vec3 = [x + (rand() - 0.5) * 4, y + (rand() - 0.5), z + (rand() - 0.5) * 4];
         const found = createNearestPoly();
         const addFound = (section: string, isFound: boolean) =>
-            isFound ? out.add(section, 1, found.ref, ...found.position) : out.add(section, 0);
+            isFound ? out.add(section, 1, nameOf(world, found.ref), ...found.position) : out.add(section, 0);
         const radius = 0.2 + rand() * 3;
         addFound('random-point-around', findRandomPointAroundCircle(found, world, a.ref, a.position, radius, filter, rand));
 
@@ -132,7 +140,7 @@ export function runQueries(out: Sections, world: World, seed: number, count: num
         const box: Box3 = [near[0] - 2, near[1] - 1, near[2] - 2, near[0] + 2, near[1] + 1, near[2] + 2];
         const polys = createRefList();
         queryPolygons(polys, world, box, filter);
-        out.add('query-polygons', polys.length, ...refsToArray(polys));
+        out.add('query-polygons', polys.length, ...namesOf(world, polys));
 
         const closest = createClosestPoint();
         const isPoly = getClosestPointOnPoly(closest, world, b.ref, near);
@@ -147,21 +155,27 @@ export function runQueries(out: Sections, world: World, seed: number, count: num
             const isMoved = moveAlongSurface(move, world, a.ref, a.position, target, filter);
             out.add('move-along-surface', bool(isMoved));
             if (isMoved) {
-                out.add('move-along-surface', move.ref, ...move.position, move.visited.length, ...refsToArray(move.visited));
+                out.add(
+                    'move-along-surface',
+                    nameOf(world, move.ref),
+                    ...move.position,
+                    move.visited.length,
+                    ...namesOf(world, move.visited),
+                );
             }
             const plain = createRaycastResult();
             raycast(plain, world, a.ref, a.position, target, filter);
             const costs = createRaycastResult();
             raycastWithCosts(costs, world, a.ref, a.position, target, filter, b.ref);
             for (const r of [plain, costs]) {
-                out.add('raycast', r.t, ...r.hitNormal, r.hitEdge, r.pathCost, r.path.length, ...refsToArray(r.path));
+                out.add('raycast', r.t, ...r.hitNormal, r.hitEdge, r.pathCost, r.path.length, ...namesOf(world, r.path));
             }
         }
 
         const hood = createRefList();
         const isValid = findLocalNeighbourhood(hood, world, a.ref, a.position, 0.5 + rand() * 3, filter);
         out.add('local-neighbourhood', bool(isValid));
-        if (isValid) out.add('local-neighbourhood', hood.length, ...refsToArray(hood));
+        if (isValid) out.add('local-neighbourhood', hood.length, ...namesOf(world, hood));
         for (const withPortals of [false, true]) {
             const walls = createWallSegments();
             const hasWalls = getWallSegments(walls, world, a.ref, filter, withPortals);
@@ -169,22 +183,22 @@ export function runQueries(out: Sections, world: World, seed: number, count: num
             if (!hasWalls) continue;
             out.add('wall-segments', walls.length);
             out.addAll('wall-segments', walls.positions, walls.length * 6);
-            out.addAll('wall-segments', walls.refs, walls.length);
+            out.add('wall-segments', ...namesOf(world, walls));
         }
 
         const nodePath = createNodePath();
         addNodePath('node-path', findNodePath(nodePath, world, a.ref, b.ref, a.position, b.position, filter), nodePath);
         const navMesh = navMeshOf(world);
-        const { ref: refs } = navMesh.refs;
+        const { entity: refs } = navMesh.nodes;
         const { node, state, flags, cost, total, parent, position } = navMesh.visits;
         const visits = Array.from({ length: navMesh.searches.count[MAIN_SEARCH] }, (_, visit) => [
-            refs[node[visit]],
+            nameOf(world, refs[node[visit]]),
             state[visit],
             bool(flags[visit] & OPEN),
             bool(flags[visit] & CLOSED),
             cost[visit],
             total[visit],
-            parent[visit] === -1 ? -1 : refs[node[parent[visit]]],
+            parent[visit] === -1 ? -1 : nameOf(world, refs[node[parent[visit]]]),
             ...position.subarray(visit * 3, visit * 3 + 3),
         ]);
         visits.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
@@ -213,9 +227,9 @@ export function runQueries(out: Sections, world: World, seed: number, count: num
             const isFinished = isPartial
                 ? finishPartialSearch(path, world, search, nodePath.nodes)
                 : finishSlicedSearch(path, world, search);
-            releaseSlicedSearch(search);
+            releaseSlicedSearch(world, search);
             out.add('sliced', bool(isFinished));
-            if (isFinished) out.add('sliced', path.nodes.length, ...refsToArray(path.nodes));
+            if (isFinished) out.add('sliced', path.nodes.length, ...namesOf(world, path.nodes));
         }
 
         const broken = createRefList();
@@ -232,7 +246,7 @@ export function runQueries(out: Sections, world: World, seed: number, count: num
                     out.add('straight-path', bool(isFound));
                     if (!isFound) continue;
                     out.add('straight-path', bool(straight.partial), bool(straight.maxPointsReached), straight.points.length);
-                    addPoints(out, 'straight-path', straight.points);
+                    addPoints(out, 'straight-path', world, straight.points);
                 }
             }
         }
@@ -248,7 +262,7 @@ export function runQueries(out: Sections, world: World, seed: number, count: num
         }
         if (i % 16 === 0) {
             const { reachable, unreachable } = floodFill(world, [a.ref]);
-            out.add('flood-fill', reachable.length, ...reachable, ...unreachable);
+            out.add('flood-fill', reachable.length, ...[...reachable, ...unreachable].map((node) => nameOf(world, node)));
         }
     }
 }

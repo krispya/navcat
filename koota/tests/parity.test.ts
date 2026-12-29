@@ -16,6 +16,7 @@ import { generateSoloNavMesh, generateTiledNavMesh, type NavMeshOptions } from '
 import { addTile, removeTile } from '../src/nav-mesh/nav-mesh';
 import { runCrowd, runObstacleAvoidance, runStackedCrowd } from './crowd';
 import { addShapes, generate, type Options } from './generation';
+import { nameNodes } from './names';
 import { Sections } from './parity';
 import { churn, getTileData, recordNavMesh, runQueries } from './queries';
 
@@ -32,7 +33,7 @@ test.for([
     ['nav-test', { borderSize: 0, tileSize: 0 }, 1],
     ['nav-test-tiled', { borderSize: 4, tileSize: 32 }, 4],
 ] as const)('%s', ([name, options, seed]) => {
-    const world = createWorld();
+    const world = nameNodes(createWorld());
     check(name, (out) => {
         generate(out, world, navTest, options);
         runQueries(out, world, seed, 150);
@@ -60,7 +61,7 @@ test.for<[string, Partial<Options>]>([
         { cellSize: 0.05, cellHeight: 0.05, radius: 3, climb: 8, height: 12, sampleDistance: 0.3, sampleMaxError: 0.05 },
     ],
 ])('%s', ([name, options]) => {
-    check(name, (out) => generate(out, createWorld(), navTest, options));
+    check(name, (out) => generate(out, nameNodes(createWorld()), navTest, options));
 });
 
 test('nav-test-areas', () => {
@@ -92,7 +93,7 @@ test('nav-test-areas', () => {
         medianFilterWalkableArea(world);
     };
     check('nav-test-areas', (out) => {
-        const world = createWorld();
+        const world = nameNodes(createWorld());
         generate(out, world, navTest, { edit, tessellation: TESSELLATE_ALL });
         runQueries(out, world, 7, 60);
     });
@@ -110,7 +111,7 @@ test.for([1, 2, 3, 4, 5, 6])('boxes-%d', (seed) => {
         editSolid: (world) => addShapes(world, rand),
     };
     check(`boxes-${seed}`, (out) => {
-        const world = createWorld();
+        const world = nameNodes(createWorld());
         generate(out, world, createBoxes(seed, 15 * seed), options);
         runQueries(out, world, seed + 200, 60);
     });
@@ -140,7 +141,7 @@ test('blocks', () => {
         out.addAll('merged-positions', merged.positions);
         out.addAll('merged-indices', merged.indices);
         // What a build leaves in the world must not reach the next one.
-        const world = createWorld();
+        const world = nameNodes(createWorld());
         for (const [name, { positions, indices }] of Object.entries(scenes)) {
             generateSoloNavMesh(world, positions, indices, OPTIONS);
             recordNavMesh(out, `${name}/solo`, world);
@@ -153,13 +154,13 @@ test('blocks', () => {
 test('obstacle-avoidance', () => check('obstacle-avoidance', (out) => runObstacleAvoidance(out, 14, 2000)));
 
 test('crowd-stacked', () => {
-    const world = createWorld();
+    const world = nameNodes(createWorld());
     generateSoloNavMesh(world, navTest.positions, navTest.indices, OPTIONS);
     check('crowd-stacked', (out) => runStackedCrowd(out, world));
 });
 
 test('crowd', () => {
-    const world = createWorld();
+    const world = nameNodes(createWorld());
     generateSoloNavMesh(world, navTest.positions, navTest.indices, OPTIONS);
     check('crowd', (out) => {
         churn(out, world, 11);
@@ -169,7 +170,7 @@ test('crowd', () => {
 
 test('crowd-changing-tiles', () => {
     const scene = createBoxes(9, 80);
-    const world = createWorld();
+    const world = nameNodes(createWorld());
     generateTiledNavMesh(world, scene.positions, scene.indices, TILED_OPTIONS);
     const removed = getTileData(world).filter((_, i) => i % 3 === 1);
     check('crowd-changing-tiles', (out) => {

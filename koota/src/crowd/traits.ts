@@ -117,7 +117,7 @@ export const Slot = trait({ index: i32(0) });
 
 /** Where an agent wants to go. How it gets there is in `Navigation`. */
 export const Target = trait({
-    ref: f64(-1),
+    ref: i32(-1),
     position: f64([0, 0, 0]),
     /** The target can't be reached. The agent goes as near as possible. */
     isPartial: false,
@@ -145,7 +145,7 @@ export const MAX_CORNERS = 3;
 export const Corners = trait({
     count: i32(0),
     positions: f64([0, 0, 0, 0, 0, 0, 0, 0, 0]),
-    refs: f64([0, 0, 0]),
+    refs: i32([0, 0, 0]),
     /** `POINT_OFF_MESH` and `POINT_END` */
     flags: i32([0, 0, 0]),
 });
@@ -165,7 +165,7 @@ export const Walls = trait({
     ]),
     /** the polygons whose walls were considered */
     polyCount: i32(0),
-    polys: f64([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+    polys: i32([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
 });
 
 // --- what an agent is doing ---
@@ -179,7 +179,7 @@ export const Crossing = trait({
     time: 0,
     start: [0, 0, 0],
     end: [0, 0, 0],
-    connection: -1,
+    connection: i32(-1),
 });
 
 /** There is no nav mesh where the agent is, and it can't move any more. */
@@ -211,7 +211,7 @@ export const Requested = trait({
 /** Follows the start of the path while the rest is being computed. */
 export const Waiting = trait({
     /** where the path so far ends */
-    startRef: -1,
+    startRef: i32(-1),
     start: [0, 0, 0],
     isReplan: false,
     /** The path search. Many agents can be waiting for a path, but only a few of them are searching. */

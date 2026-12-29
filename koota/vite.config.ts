@@ -5,7 +5,6 @@ import type { Plugin, TransformResult } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { constantFunctions } from './vite/constant-functions.ts';
 import { inlineConstants } from './vite/inline-constants.ts';
-import { tableLoops } from './vite/table-loops.ts';
 import { wrapIndices } from './vite/wrap-indices.ts';
 
 const root = fileURLToPath(new URL('./', import.meta.url));
@@ -30,9 +29,7 @@ function optimizeKoota(): Plugin {
 export default defineConfig({
     // The source stays plain, and these prepare it for V8. The tests run what they make of it.
     plugins: [
-        // The loops are called through `run`, so they don't have to stay small enough for V8 to inline them.
         inlineFunctions({ include: ['src/**/*.ts'], cwd: root, budget: false, cache: false }),
-        tableLoops(isSource, { holders: ['loopsOf'] }),
         wrapIndices(isSource),
         optimizeKoota(),
         inlineConstants(),

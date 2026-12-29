@@ -16,12 +16,15 @@ import {
     createSurfaceMove,
     crowdActions,
     DEFAULT_FILTER,
+    erodeWalkableArea,
     Failed,
     findNearestPoly,
+    findNodePath,
     findPath,
     finishSlicedSearch,
     generateSoloNavMesh,
     generateTiledNavMesh,
+    getFlags,
     InProgress,
     isValid,
     Motion,
@@ -29,9 +32,11 @@ import {
     ObstacleAvoidance,
     OffNavMesh,
     POINT_OFF_MESH,
+    rasterizeTriangles,
     raycast,
     removeTile,
     Separation,
+    setFlags,
     startSlicedSearch,
     TileGrid,
     takeSlicedSearch,
@@ -40,12 +45,10 @@ import {
     Walking,
 } from '../src';
 import { addSpan, createHeightfield, sortSpans } from '../src/generate/heightfield';
-import { Cells, SolidSpans } from '../src/generate/traits';
-import { navMeshOf } from '../src/nav-mesh/tables';
-import { Faces, Links, NodeRef, Points, TileBounds, Visits } from '../src/nav-mesh/traits';
+import { Cells, OpenSpans, SolidSpans, SpanScratch } from '../src/generate/traits';
+import { Links, Node, Nodes, Points, TileBounds, Visits } from '../src/nav-mesh/traits';
 import { ANY_FILTER } from '../src/query/filter';
-import { makeLoops } from '../src/query/loops';
-import { columnsOf, overTables, reserve } from '../src/shared/tables';
+import { nameNodes } from './names';
 import { Sections } from './parity';
 import { getTileData, recordNavMesh } from './queries';
 
@@ -82,7 +85,7 @@ function serialize(world: World) {
 }
 
 function inNewWorld(size: number, heights: number[]) {
-    const world = createWorld();
+    const world = nameNodes(createWorld());
     buildFloors(world, size, heights);
     const result = serialize(world);
     world.destroy();
@@ -90,7 +93,7 @@ function inNewWorld(size: number, heights: number[]) {
 }
 
 test('a build leaves nothing behind for the next one', () => {
-    const world = createWorld();
+    const world = nameNodes(createWorld());
     const small = inNewWorld(6, [0]);
     const large = inNewWorld(14, [0, 3, 6]);
     expect(large).not.toBe(small);
@@ -125,6 +128,46 @@ test('a heightfield keeps its spans when its tables grow', () => {
     world.destroy();
 });
 
+test('rasterization keeps every layer when the slot table grows mid-batch', () => {
+    const world = createWorld();
+    const layers = 80;
+    createHeightfield(world, 1, 1, [0, 0, 0, 1, layers * 3, 1], 1, 1);
+    const positions: number[] = [];
+    for (let layer = layers - 1; layer >= 0; layer--) {
+        const y = layer * 3;
+        positions.push(0, y, 0, 0, y, 1, 1, y, 0);
+    }
+    const indices = Array.from({ length: layers * 3 }, (_, i) => i);
+    rasterizeTriangles(world, positions, indices, new Uint8Array(layers).fill(1), 1);
+    sortSpans(world);
+
+    expect(world.get(Cells)!.columns.solid[1]).toBe(layers);
+    const { min, max } = world.get(SolidSpans)!.columns;
+    for (let i = 0; i < layers; i++) expect([min[i], max[i]]).toEqual([i * 3, i * 3 + 1]);
+    world.destroy();
+});
+
+test('erosion visits only the active spans when the world reuses a larger scratch table', () => {
+    const world = createWorld();
+    world.add(OpenSpans, SpanScratch);
+    const spans = world.get(OpenSpans)!;
+    const scratch = world.get(SpanScratch)!;
+    scratch.resize(100);
+    for (const count of [4, 100, 3]) {
+        spans.resize(count);
+        spans.columns.area.fill(1, 1, count);
+        scratch.columns.value.fill(-1);
+        erodeWalkableArea(world, 1);
+
+        // These isolated spans all touch a boundary. Row zero represents a missing neighbour.
+        expect(spans.columns.area.slice(0, count)).toEqual(new Uint8Array(count));
+        expect(scratch.columns.value[0]).toBe(0xffff);
+        expect(scratch.columns.value.slice(1, count)).toEqual(new Float64Array(count - 1));
+        if (count < scratch.count) expect(scratch.columns.value[count]).toBe(-1);
+    }
+    world.destroy();
+});
+
 test('searches fail when their nav mesh is replaced', () => {
     const world = createWorld();
     buildFloors(world, 14, [0]);
@@ -139,6 +182,37 @@ test('searches fail when their nav mesh is replaced', () => {
     expect(search.has(Failed)).toBe(true);
     expect(updateSlicedSearch(world, search, 100)).toBe(0);
     expect(search.has(Failed)).toBe(true);
+    world.destroy();
+});
+
+test('a reference is not valid for what replaces its node', () => {
+    const world = createWorld();
+    buildFloors(world, 14, [0]);
+    const [before, after] = [createNearestPoly(), createNearestPoly()];
+    const find = (out: typeof before) => findNearestPoly(out, world, [1, 0, 1], [1, 1, 1], ANY_FILTER);
+    const rowOf = (ref: typeof before.ref) => ref.get(Node)!.row;
+
+    // A tile that takes the place and the rows of another one, and then a whole nav mesh.
+    const replacements = [() => addTile(world, removeTile(world, 0, 0, 0)!), () => buildFloors(world, 14, [0])];
+    for (const replace of replacements) {
+        find(before);
+        const row = rowOf(before.ref);
+        setFlags(world, before.ref, 5);
+        expect(getFlags(world, before.ref)).toBe(5);
+        const nodes = world.query(Node).length;
+        replace();
+        find(after);
+        expect(after.position).toEqual(before.position);
+        expect(isValid(world, after.ref)).toBe(true);
+        expect(world.query(Node).length).toBe(nodes);
+
+        expect(row).toBeLessThan(nodes);
+        expect(isValid(world, before.ref)).toBe(false);
+        expect(setFlags(world, before.ref, 7)).toBe(false);
+        expect(findNodePath(createNodePath(), world, before.ref, after.ref, after.position, after.position, ANY_FILTER)).toBe(
+            false,
+        );
+    }
     world.destroy();
 });
 
@@ -180,73 +254,6 @@ test('a crowd can be empty, off the nav mesh, or lose the nav mesh', () => {
     world.destroy();
 });
 
-test('loops are made again when their columns or the loops they use are new', () => {
-    const world = createWorld();
-    world.add(Points, Faces);
-    for (const trait of [Points, Faces]) reserve(world.get(trait)!, 1);
-    const made = { inner: 0, outer: 0, other: 0 };
-    const inner = overTables([Points], ({ position }) => {
-        made.inner++;
-        return { first: () => position[0] };
-    });
-    const outer = overTables([Faces], ({ area }, world) => {
-        made.outer++;
-        const { first } = inner(world);
-        return () => first() + area[0];
-    });
-    const other = overTables([Faces], ({ area }) => {
-        made.other++;
-        return () => area[0];
-    });
-    /** Adds rows until the table has new columns. */
-    const grow = (trait: typeof Points | typeof Faces) => {
-        const table = world.get(trait)!;
-        const [before] = Object.values(table.columns);
-        while (Object.values(table.columns)[0] === before) table.resize(table.count + 1);
-    };
-
-    const [first, firstOther] = [outer(world), other(world)];
-    expect(outer(world)).toBe(first);
-    expect(made).toEqual({ inner: 1, outer: 1, other: 1 });
-
-    // The loops that use others follow them to their new columns.
-    grow(Points);
-    world.get(Points)!.columns.position[0] = 5;
-    world.get(Faces)!.columns.area[0] = 2;
-    const second = outer(world);
-    expect(second).not.toBe(first);
-    expect(second()).toBe(7);
-    expect(other(world)).toBe(firstOther);
-    expect(outer(world)).toBe(second);
-    expect(made).toEqual({ inner: 2, outer: 2, other: 1 });
-
-    // Their own columns don't make the others new.
-    const innerLoops = inner(world);
-    grow(Faces);
-    world.get(Faces)!.columns.area[0] = 3;
-    expect(outer(world)()).toBe(8);
-    expect(inner(world)).toBe(innerLoops);
-    expect(other(world)()).toBe(3);
-    expect(made).toEqual({ inner: 2, outer: 3, other: 2 });
-
-    // Each world has its own.
-    const second_ = createWorld();
-    second_.add(Points, Faces);
-    for (const trait of [Points, Faces]) reserve(second_.get(trait)!, 1);
-    expect(outer(second_)).not.toBe(outer(world));
-    expect(made).toEqual({ inner: 3, outer: 4, other: 2 });
-    world.destroy();
-    second_.destroy();
-});
-
-/** Checks that the loops that the next query of a world uses are the ones for its columns as they are now. */
-function expectCurrentLoops(world: World) {
-    const { loops } = navMeshOf(world);
-    if (loops === null) return;
-    const current = makeLoops(world) as Record<string, unknown>;
-    for (const [name, last] of Object.entries(loops)) expect(current[name], name).toBe(last);
-}
-
 test('queries see the tiles that are added after the tables have grown', () => {
     // A floor of 8 by 8 tiles.
     const size = 19;
@@ -274,20 +281,18 @@ test('queries see the tiles that are added after the tables have grown', () => {
     // This can only be attached when the first and the last tile are there. Until then every new tile looks for its ends.
     const connection = { start: first, end: last, radius: 0.3, bidirectional: true, flags: 1, area: 0 };
     const attached = addOffMeshConnection(world, connection);
-    const tables = [NodeRef, Points, Links, Visits, TileBounds] as const;
-    const arrays = () => tables.map((trait) => Object.values(columnsOf(world, trait))[0]);
+    const tables = [Nodes, Points, Links, Visits, TileBounds] as const;
+    const arrays = () => tables.map((trait) => Object.values(world.get(trait)!.columns)[0]);
     const growths = tables.map(() => 0);
 
     inside.forEach((tile, i) => {
         const center = centerOf(tile);
         expect(findNearestPoly(nearest, world, center, half, DEFAULT_FILTER)).toBe(false);
-        expectCurrentLoops(world);
         const before = arrays();
         addTile(world, tile);
         arrays().forEach((array, table) => {
             if (array !== before[table]) growths[table]++;
         });
-        expectCurrentLoops(world);
 
         // The new tile is there, in the same place as in a nav mesh that was made in one go.
         expect(findNearestPoly(nearest, world, center, half, DEFAULT_FILTER)).toBe(true);
@@ -308,7 +313,6 @@ test('queries see the tiles that are added after the tables have grown', () => {
         // More searches give the tables of the searches more rows.
         if (i % 12 === 5) {
             const search = takeSlicedSearch(world);
-            expectCurrentLoops(world);
             startSlicedSearch(world, search, start.ref, nearest.ref, start.position, nearest.position);
             while (search.has(InProgress)) updateSlicedSearch(world, search, 16);
             expect(search.has(Complete)).toBe(true);
@@ -316,9 +320,8 @@ test('queries see the tiles that are added after the tables have grown', () => {
             expect(nodes.complete).toBe(true);
         }
         expect(attached.has(Attached)).toBe(i === inside.length - 1);
-        expectCurrentLoops(world);
     });
-    // Every table got new columns several times while there were loops for the old ones.
+    // The queries above exercised repeated growth of every table.
     for (const count of growths) expect(count).toBeGreaterThanOrEqual(3);
 
     // With all tiles there, paths are the same as in the nav mesh that was made in one go.
