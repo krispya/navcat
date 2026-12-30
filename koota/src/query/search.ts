@@ -8,10 +8,11 @@ import type { World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import type { QueryFilter } from '../nav-mesh/filter';
 import { INTERNAL_LINK, NO_REF } from '../nav-mesh/nodes';
-import { Links, NodeLinks, Nodes, Polygons } from '../nav-mesh/traits';
+import { Areas, Links, NodeLinks, Nodes, Polygons } from '../nav-mesh/traits';
 import { canEnter, moveCost } from '../nav-mesh/traversal';
 import type { int } from '../shared/integers';
 import { growRefs, pushRef, type RefList } from '../shared/lists';
+import type { ColumnsOf } from '../shared/tables';
 import { castRay, createRaycastResult } from './raycast';
 import { OpenVisits, Searches, SearchPool, VisitSlots, Visits } from './traits';
 
@@ -60,8 +61,17 @@ export function resetSearch(world: World, search: int) {
 }
 
 /** Adds a visit without checking whether the node was visited before. Returns its index. */
-export function addVisit(world: World, search: int, node: int, at: Vec3, parent: int, flags: int): number {
-    const { first: firsts, count: counts, base: bases } = world.get(Searches)!.columns;
+export function addVisit(
+    searches: ColumnsOf<typeof Searches>,
+    visits: ColumnsOf<typeof Visits>,
+    visitSlots: ColumnsOf<typeof VisitSlots>,
+    search: int,
+    node: int,
+    at: Vec3,
+    parent: int,
+    flags: int,
+): number {
+    const { first: firsts, count: counts, base: bases } = searches;
     const {
         position: positions,
         cost: costs,
@@ -70,8 +80,8 @@ export function addVisit(world: World, search: int, node: int, at: Vec3, parent:
         parent: parents,
         state: states,
         flags: visitFlags,
-    } = world.get(Visits)!.columns;
-    const { visit: slots } = world.get(VisitSlots)!.columns;
+    } = visits;
+    const slots = visitSlots.visit;
     const index = counts[search]++;
     const first = firsts[search];
     slots[first + node * 4] = bases[search] + index;
@@ -89,20 +99,25 @@ export function addVisit(world: World, search: int, node: int, at: Vec3, parent:
 }
 
 /** Whether a node was visited, from inside its tile. */
-export function wasVisited(world: World, search: int, node: int): boolean {
-    const { first: firsts, base: bases } = world.get(Searches)!.columns;
-    const { visit: slots } = world.get(VisitSlots)!.columns;
-    return slots[firsts[search] + node * 4] >= bases[search];
+export function wasVisited(
+    searches: ColumnsOf<typeof Searches>,
+    visitSlots: ColumnsOf<typeof VisitSlots>,
+    search: int,
+    node: int,
+): boolean {
+    return visitSlots.visit[searches.first[search] + node * 4] >= searches.base[search];
 }
 
 /** Starts a path search from a node. */
 export function startSearch(world: World, search: int, node: int, start: Vec3, end: Vec3) {
-    const { first: firsts, openCount: openCounts, best: bests, bestHeuristic: bestHeuristics } = world.get(Searches)!.columns;
-    const { total: totals, ref: visitRefs } = world.get(Visits)!.columns;
+    const searches = world.get(Searches)!.columns;
+    const visits = world.get(Visits)!.columns;
+    const { first: firsts, openCount: openCounts, best: bests, bestHeuristic: bestHeuristics } = searches;
+    const { total: totals, ref: visitRefs } = visits;
     const { total: openTotals, visit: openVisits } = world.get(OpenVisits)!.columns;
     const { entity: refs } = world.get(Nodes)!.columns;
     const total = vec3.distance(start, end) * HEURISTIC_SCALE;
-    const index = addVisit(world, search, node, start, -1, OPEN);
+    const index = addVisit(searches, visits, world.get(VisitSlots)!.columns, search, node, start, -1, OPEN);
     const first = firsts[search];
     totals[first + index] = total;
     visitRefs[first + index] = refs[node];
@@ -129,6 +144,8 @@ export function runSearch(
     isSliced: boolean,
     limit: number,
 ): number {
+    const searches = world.get(Searches)!.columns;
+    const visits = world.get(Visits)!.columns;
     const {
         first: firsts,
         count: counts,
@@ -137,7 +154,7 @@ export function runSearch(
         best: bests,
         bestHeuristic: bestHeuristics,
         iterations: iterationCounts,
-    } = world.get(Searches)!.columns;
+    } = searches;
     const {
         position: positions,
         cost: costs,
@@ -147,12 +164,16 @@ export function runSearch(
         parent: parents,
         state: states,
         flags: visitFlags,
-    } = world.get(Visits)!.columns;
-    const { visit: openVisits } = world.get(OpenVisits)!.columns;
+    } = visits;
+    const open = world.get(OpenVisits)!.columns;
+    const { visit: openVisits } = open;
     const { visit: slots } = world.get(VisitSlots)!.columns;
-    const { entity: refs } = world.get(Nodes)!.columns;
+    const areas = world.get(Areas)!.columns;
+    const nodes = world.get(Nodes)!.columns;
+    const { entity: refs } = nodes;
     const { range: ranges } = world.get(NodeLinks)!.columns;
-    const { to: ends, edge: edges, position: middles } = world.get(Links)!.columns;
+    const links = world.get(Links)!.columns;
+    const { to: ends, edge: edges, position: middles } = links;
     const { includeFlags, excludeFlags, passes, cost } = filter;
     const first = firsts[search];
     const endX = endPosition[0];
@@ -174,7 +195,7 @@ export function runSearch(
         const currentIndex = openVisits[first];
         const current = first + currentIndex;
         openCount--;
-        if (openCount > 0) trickleDown(world, first, openCount);
+        if (openCount > 0) trickleDown(open, first, openCount);
         const node = visitNodes[current];
         visitFlags[current] = (visitFlags[current] & ~OPEN) | CLOSED;
         iterations++;
@@ -197,7 +218,7 @@ export function runSearch(
         for (let link = firstLink; link < linksEnd; link++) {
             const to = ends[link];
             // Don't go back to where we came from.
-            if (to === parentNode || !canEnter(world, to, includeFlags, excludeFlags, passes)) continue;
+            if (to === parentNode || !canEnter(world, areas, nodes, to, includeFlags, excludeFlags, passes)) continue;
 
             const side = (edges[link] >>> 8) & 0xff;
             const state = side === INTERNAL_LINK ? 0 : side >> 1;
@@ -213,7 +234,7 @@ export function runSearch(
                 index = count++;
                 visit = first + index;
                 slots[slot] = base + index;
-                const middle = (isSliced ? firstLinkTo(world, firstLink, to) : link) * 3;
+                const middle = (isSliced ? firstLinkTo(links, firstLink, to) : link) * 3;
                 toX = middles[middle];
                 toY = middles[middle + 1];
                 toZ = middles[middle + 2];
@@ -239,13 +260,13 @@ export function runSearch(
             } else {
                 vec3.set(position, x, y, z);
                 vec3.set(neighbourPosition, toX, toY, toZ);
-                toCost = currentCost + moveCost(world, cost, position, neighbourPosition, parentNode, node, to);
+                toCost = currentCost + moveCost(world, nodes, cost, position, neighbourPosition, parentNode, node, to);
             }
 
             let heuristic = 0;
             if (to === end) {
                 vec3.set(neighbourPosition, toX, toY, toZ);
-                toCost += moveCost(world, cost, neighbourPosition, endPosition, node, to, -1);
+                toCost += moveCost(world, nodes, cost, neighbourPosition, endPosition, node, to, -1);
             } else {
                 // The estimate only depends on the position, which stays the same.
                 if (flags !== 0 && toCost >= costs[visit]) continue;
@@ -268,7 +289,7 @@ export function runSearch(
             } else {
                 openCount++;
             }
-            bubbleUp(world, first, place, total, index);
+            bubbleUp(open, first, place, total, index);
 
             if (heuristic < bestHeuristic) {
                 best = index;
@@ -298,6 +319,8 @@ export function runAnyAngle(
     limit: number,
     maxDistance: number,
 ): number {
+    const searches = world.get(Searches)!.columns;
+    const visits = world.get(Visits)!.columns;
     const {
         first: firsts,
         count: counts,
@@ -306,7 +329,7 @@ export function runAnyAngle(
         best: bests,
         bestHeuristic: bestHeuristics,
         iterations: iterationCounts,
-    } = world.get(Searches)!.columns;
+    } = searches;
     const {
         position: positions,
         cost: costs,
@@ -316,20 +339,24 @@ export function runAnyAngle(
         parent: parents,
         state: states,
         flags: visitFlags,
-    } = world.get(Visits)!.columns;
-    const { visit: openVisits } = world.get(OpenVisits)!.columns;
+    } = visits;
+    const open = world.get(OpenVisits)!.columns;
+    const { visit: openVisits } = open;
     const { visit: slots } = world.get(VisitSlots)!.columns;
-    const { entity: refs } = world.get(Nodes)!.columns;
+    const areas = world.get(Areas)!.columns;
+    const nodes = world.get(Nodes)!.columns;
+    const { entity: refs } = nodes;
     const { corners } = world.get(Polygons)!.columns;
     const { range: ranges } = world.get(NodeLinks)!.columns;
-    const { to: ends, edge: edges, position: middles } = world.get(Links)!.columns;
+    const links = world.get(Links)!.columns;
+    const { to: ends, edge: edges, position: middles } = links;
     const { includeFlags, excludeFlags, passes, cost } = filter;
     const first = firsts[search];
     const base = bases[search];
     iterationCounts[search] = 0;
 
     while (iterationCounts[search] < limit) {
-        const currentIndex = popOpen(world, search);
+        const currentIndex = popOpen(searches, visits, open, search);
         if (currentIndex === -1) return EXHAUSTED;
         const current = first + currentIndex;
         iterationCounts[search]++;
@@ -357,7 +384,7 @@ export function runAnyAngle(
         const linksEnd = firstLink + ranges[node * 2 + 1];
         for (let link = firstLink; link < linksEnd; link++) {
             const to = ends[link];
-            if (to === parentNode || !canEnter(world, to, includeFlags, excludeFlags, passes)) continue;
+            if (to === parentNode || !canEnter(world, areas, nodes, to, includeFlags, excludeFlags, passes)) continue;
 
             const side = (edges[link] >>> 8) & 0xff;
             const state = side === INTERNAL_LINK ? 0 : side >> 1;
@@ -370,7 +397,7 @@ export function runAnyAngle(
                 index = counts[search]++;
                 visit = first + index;
                 slots[slot] = base + index;
-                const middle = (isSliced ? firstLinkTo(world, firstLink, to) : link) * 3;
+                const middle = (isSliced ? firstLinkTo(links, firstLink, to) : link) * 3;
                 positions[visit * 3] = middles[middle];
                 positions[visit * 3 + 1] = middles[middle + 1];
                 positions[visit * 3 + 2] = middles[middle + 2];
@@ -395,12 +422,12 @@ export function runAnyAngle(
                 }
             }
             if (!isShortcut) {
-                toCost = currentCost + moveCost(world, cost, position, neighbourPosition, parentNode, node, to);
+                toCost = currentCost + moveCost(world, nodes, cost, position, neighbourPosition, parentNode, node, to);
             }
 
             let heuristic = 0;
             if (to === end) {
-                toCost += moveCost(world, cost, neighbourPosition, endPosition, node, to, -1);
+                toCost += moveCost(world, nodes, cost, neighbourPosition, endPosition, node, to, -1);
             } else {
                 if (flags !== 0 && toCost >= costs[visit]) continue;
                 heuristic = vec3.distance(neighbourPosition, endPosition) * HEURISTIC_SCALE;
@@ -419,7 +446,7 @@ export function runAnyAngle(
             } else {
                 openCounts[search]++;
             }
-            bubbleUp(world, first, place, total, index);
+            bubbleUp(open, first, place, total, index);
             if (heuristic < bestHeuristics[search]) {
                 bests[search] = index;
                 bestHeuristics[search] = heuristic;
@@ -430,10 +457,17 @@ export function runAnyAngle(
 }
 
 /** Puts a visit in the open list, or moves it up after its total became less. */
-export function pushOpen(world: World, search: int, index: int, total: number) {
-    const { first: firsts, openCount: openCounts } = world.get(Searches)!.columns;
-    const { total: totals, flags: visitFlags } = world.get(Visits)!.columns;
-    const { visit: openVisits } = world.get(OpenVisits)!.columns;
+export function pushOpen(
+    searches: ColumnsOf<typeof Searches>,
+    visits: ColumnsOf<typeof Visits>,
+    open: ColumnsOf<typeof OpenVisits>,
+    search: int,
+    index: int,
+    total: number,
+) {
+    const { first: firsts, openCount: openCounts } = searches;
+    const { total: totals, flags: visitFlags } = visits;
+    const openVisits = open.visit;
     const first = firsts[search];
     const visit = first + index;
     totals[visit] = total;
@@ -445,19 +479,24 @@ export function pushOpen(world: World, search: int, index: int, total: number) {
         visitFlags[visit] |= OPEN;
         openCounts[search]++;
     }
-    bubbleUp(world, first, place, total, index);
+    bubbleUp(open, first, place, total, index);
 }
 
 /** Takes the visit with the lowest total from the open list, and closes it. Returns -1 when the list is empty. */
-export function popOpen(world: World, search: int): number {
-    const { first: firsts, openCount: openCounts } = world.get(Searches)!.columns;
-    const { flags: visitFlags } = world.get(Visits)!.columns;
-    const { visit: openVisits } = world.get(OpenVisits)!.columns;
+export function popOpen(
+    searches: ColumnsOf<typeof Searches>,
+    visits: ColumnsOf<typeof Visits>,
+    open: ColumnsOf<typeof OpenVisits>,
+    search: int,
+): number {
+    const { first: firsts, openCount: openCounts } = searches;
+    const visitFlags = visits.flags;
+    const openVisits = open.visit;
     if (openCounts[search] === 0) return -1;
     const first = firsts[search];
     const index = openVisits[first];
     const openCount = --openCounts[search];
-    if (openCount > 0) trickleDown(world, first, openCount);
+    if (openCount > 0) trickleDown(open, first, openCount);
     visitFlags[first + index] = (visitFlags[first + index] & ~OPEN) | CLOSED;
     return index;
 }
@@ -511,16 +550,16 @@ export function traceShortcuts(world: World, out: RefList, search: int, index: i
     }
 }
 
-function firstLinkTo(world: World, first: int, to: int): number {
-    const { to: ends } = world.get(Links)!.columns;
+function firstLinkTo(links: ColumnsOf<typeof Links>, first: int, to: int): number {
+    const ends = links.to;
     let link = first;
     while (ends[link] !== to) link++;
     return link;
 }
 
 /** Moves a visit up from a place in the heap that starts at `first`. */
-function bubbleUp(world: World, first: int, place: int, total: number, visit: int) {
-    const { total: openTotals, visit: openVisits } = world.get(OpenVisits)!.columns;
+function bubbleUp(open: ColumnsOf<typeof OpenVisits>, first: int, place: int, total: number, visit: int) {
+    const { total: openTotals, visit: openVisits } = open;
     let i = place;
     while (i > 0) {
         const parent = (i - 1) >> 1;
@@ -535,8 +574,8 @@ function bubbleUp(world: World, first: int, place: int, total: number, visit: in
 }
 
 /** Fills the first place of a heap with the visit right after its end, and moves that to where it belongs. */
-function trickleDown(world: World, first: int, count: int) {
-    const { total: openTotals, visit: openVisits } = world.get(OpenVisits)!.columns;
+function trickleDown(open: ColumnsOf<typeof OpenVisits>, first: int, count: int) {
+    const { total: openTotals, visit: openVisits } = open;
     const total = openTotals[first + count];
     const visit = openVisits[first + count];
     // The last visit most likely belongs near the bottom. Moving the lesser children up all the way takes more moves than

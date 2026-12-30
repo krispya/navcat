@@ -3,13 +3,13 @@ import { type Vec3, vec3 } from 'math';
 import { closestOnPoly, type NearestPoly } from '../nav-mesh/closest';
 import type { QueryFilter } from '../nav-mesh/filter';
 import { polyRow } from '../nav-mesh/nodes';
-import { Links, NodeLinks, Nodes, Points, Polygons, TileNodes, TileRows, Tiles, TilesInUse } from '../nav-mesh/traits';
+import { Areas, Links, NodeLinks, Nodes, Points, Polygons, TileNodes, TileRows, Tiles, TilesInUse } from '../nav-mesh/traits';
 import { canEnter } from '../nav-mesh/traversal';
 import { area2, distanceToSegmentSqr, isFiniteVec3 } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { MAIN_SEARCH, reserveMemory } from './memory';
 import { addVisit, CLOSED, OPEN, popOpen, pushOpen, resetSearch } from './search';
-import { Searches, VisitSlots, Visits } from './traits';
+import { OpenVisits, Searches, VisitSlots, Visits } from './traits';
 
 const entered = vec3.create();
 const picked = vec3.create();
@@ -67,6 +67,8 @@ export function findRandomPoint(out: NearestPoly, world: World, filter: QueryFil
     const { entity: tileEntities } = world.get(Tiles)!.columns;
     const { polys: tilePolys } = world.get(TileRows)!.columns;
     const { node: polyNodes } = world.get(TileNodes)!.columns;
+    const areas = world.get(Areas)!.columns;
+    const nodes = world.get(Nodes)!.columns;
     const { includeFlags, excludeFlags, passes } = filter;
     const { count: tileCount } = world.get(TilesInUse)!;
     // Picks one of a number of items while visiting them, with a chance in proportion to their weights.
@@ -84,7 +86,7 @@ export function findRandomPoint(out: NearestPoly, world: World, filter: QueryFil
     const polysEnd = tilePolys[tile * 2] + tilePolys[tile * 2 + 1];
     for (let i = tilePolys[tile * 2]; i < polysEnd; i++) {
         const node = polyNodes[i];
-        if (!canEnter(world, node, includeFlags, excludeFlags, passes)) continue;
+        if (!canEnter(world, areas, nodes, node, includeFlags, excludeFlags, passes)) continue;
         total += surfaces[node];
         if (random() * total <= surfaces[node]) poly = node;
     }
@@ -110,28 +112,32 @@ export function findRandomPointAroundCircle(
     const { corners, surface: surfaces } = world.get(Polygons)!.columns;
     const { range: ranges } = world.get(NodeLinks)!.columns;
     const { to: ends, left: lefts, right: rights } = world.get(Links)!.columns;
-    const {
-        position: positions,
-        total: totals,
-        node: visitNodes,
-        parent: parents,
-        flags: visitFlags,
-    } = world.get(Visits)!.columns;
-    const { visit: slots } = world.get(VisitSlots)!.columns;
-    const { base: bases } = world.get(Searches)!.columns;
+    const areas = world.get(Areas)!.columns;
+    const nodes = world.get(Nodes)!.columns;
+    const searches = world.get(Searches)!.columns;
+    const visits = world.get(Visits)!.columns;
+    const open = world.get(OpenVisits)!.columns;
+    const visitSlots = world.get(VisitSlots)!.columns;
+    const { position: positions, total: totals, node: visitNodes, parent: parents, flags: visitFlags } = visits;
+    const { visit: slots } = visitSlots;
+    const { base: bases } = searches;
     const { includeFlags, excludeFlags, passes } = filter;
     const start = polyRow(world, startRef);
     if (start === -1 || !isFiniteVec3(center) || !(radius >= 0 && radius < Number.POSITIVE_INFINITY)) return false;
-    if (!canEnter(world, start, includeFlags, excludeFlags, passes)) return false;
+    if (!canEnter(world, areas, nodes, start, includeFlags, excludeFlags, passes)) return false;
     const x = center[0];
     const z = center[2];
     resetSearch(world, MAIN_SEARCH);
-    pushOpen(world, MAIN_SEARCH, addVisit(world, MAIN_SEARCH, start, center, -1, 0), 0);
+    pushOpen(searches, visits, open, MAIN_SEARCH, addVisit(searches, visits, visitSlots, MAIN_SEARCH, start, center, -1, 0), 0);
     const base = bases[MAIN_SEARCH];
     const radiusSqr = radius * radius;
     let total = 0;
     let poly = -1;
-    for (let current = popOpen(world, MAIN_SEARCH); current !== -1; current = popOpen(world, MAIN_SEARCH)) {
+    for (
+        let current = popOpen(searches, visits, open, MAIN_SEARCH);
+        current !== -1;
+        current = popOpen(searches, visits, open, MAIN_SEARCH)
+    ) {
         const index = visitNodes[current];
         const surface = surfaces[index];
         total += surface;
@@ -144,7 +150,7 @@ export function findRandomPointAroundCircle(
         for (let link = linksStart; link < linksEnd; link++) {
             const to = ends[link];
             if (to === parentNode || corners[to * 2 + 1] === 0) continue;
-            if (!canEnter(world, to, includeFlags, excludeFlags, passes)) continue;
+            if (!canEnter(world, areas, nodes, to, includeFlags, excludeFlags, passes)) continue;
 
             let visit = slots[to * 4] - base;
             if (visit >= 0 && (visitFlags[visit] & CLOSED) !== 0) continue;
@@ -156,7 +162,7 @@ export function findRandomPointAroundCircle(
                 entered[0] = lefts[p] + 0.5 * (rights[p] - lefts[p]);
                 entered[1] = lefts[p + 1] + 0.5 * (rights[p + 1] - lefts[p + 1]);
                 entered[2] = lefts[p + 2] + 0.5 * (rights[p + 2] - lefts[p + 2]);
-                visit = addVisit(world, MAIN_SEARCH, to, entered, -1, 0);
+                visit = addVisit(searches, visits, visitSlots, MAIN_SEARCH, to, entered, -1, 0);
             }
             const dx = positions[visit * 3] - positions[current * 3];
             const dy = positions[visit * 3 + 1] - positions[current * 3 + 1];
@@ -164,7 +170,7 @@ export function findRandomPointAroundCircle(
             const distance = totals[current] + Math.sqrt(dx * dx + dy * dy + dz * dz);
             if ((visitFlags[visit] & OPEN) !== 0 && distance >= totals[visit]) continue;
             parents[visit] = current;
-            pushOpen(world, MAIN_SEARCH, visit, distance);
+            pushOpen(searches, visits, open, MAIN_SEARCH, visit, distance);
         }
     }
     if (poly === -1) return false;

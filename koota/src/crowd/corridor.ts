@@ -4,7 +4,7 @@ import type { Entity, World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import type { QueryFilter } from '../nav-mesh/filter';
 import { NO_REF, nodeRow } from '../nav-mesh/nodes';
-import { canEnter } from '../nav-mesh/traversal';
+import { passesFilter } from '../nav-mesh/traversal';
 import { queryActions } from '../query/actions';
 import { createNodePath } from '../query/node-path';
 import { mergeCorridorStart, removeFirst } from '../query/path';
@@ -88,10 +88,9 @@ export function isPathValid(world: World, path: RefList, maxLookAhead: number, f
 
 /** Whether nodes still exist and pass the filter. */
 export function areValid(world: World, refs: Int32Array, first: number, count: number, filter: QueryFilter): boolean {
-    const { includeFlags, excludeFlags, passes } = filter;
     for (let i = first; i < first + count; i++) {
         const node = nodeRow(world, refs[i]);
-        if (node === -1 || !canEnter(world, node, includeFlags, excludeFlags, passes)) return false;
+        if (node === -1 || !passesFilter(world, node, filter)) return false;
     }
     return true;
 }

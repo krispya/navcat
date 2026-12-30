@@ -37,9 +37,9 @@ export function polyRow(world: World, ref: number): number {
 }
 
 /** The first link from one node to another, or -1. */
-export function findLink(world: World, from: int, to: int): number {
-    const { range: ranges } = world.get(NodeLinks)!.columns;
-    const { to: ends } = world.get(Links)!.columns;
+export function findLink(nodeLinks: ColumnsOf<typeof NodeLinks>, links: ColumnsOf<typeof Links>, from: int, to: int): number {
+    const ranges = nodeLinks.range;
+    const ends = links.to;
     const first = ranges[from * 2];
     const end = first + ranges[from * 2 + 1];
     for (let link = first; link < end; link++) if (ends[link] === to) return link;
@@ -50,10 +50,16 @@ export function findLink(world: World, from: int, to: int): number {
  * The first link from a node to another one, which is given as an entity, or -1. Links only lead to nodes that are part of the nav mesh, so
  * this also says whether the other node still is, without looking up its row.
  */
-export function findLinkTo(world: World, from: int, ref: number): number {
-    const { range: ranges } = world.get(NodeLinks)!.columns;
-    const { to: ends } = world.get(Links)!.columns;
-    const { entity: refs } = world.get(Nodes)!.columns;
+export function findLinkTo(
+    nodeLinks: ColumnsOf<typeof NodeLinks>,
+    links: ColumnsOf<typeof Links>,
+    nodes: ColumnsOf<typeof Nodes>,
+    from: int,
+    ref: number,
+): number {
+    const ranges = nodeLinks.range;
+    const ends = links.to;
+    const refs = nodes.entity;
     const first = ranges[from * 2];
     const end = first + ranges[from * 2 + 1];
     for (let link = first; link < end; link++) if (refs[ends[link]] === ref) return link;

@@ -2,7 +2,7 @@ import { type Entity, Index, Not, Or, R, Self, system } from 'koota';
 import { vec3 } from 'math';
 import { createNearestPoly, findNearestPoly } from '../nav-mesh/closest';
 import { NO_REF, nodeRow } from '../nav-mesh/nodes';
-import { canEnter } from '../nav-mesh/traversal';
+import { passesFilter } from '../nav-mesh/traversal';
 import { reserveMemory } from '../query/memory';
 import { createWallSegments, findLocalNeighbourhood } from '../query/neighbourhood';
 import { createStraightPath, POINT_END, POINT_OFF_MESH } from '../query/straight-path';
@@ -117,8 +117,7 @@ export const checkPaths = system((world, dt: number) => {
             if (agent.has(Idle) || agent.has(Steered)) return;
 
             const goalRow = nodeRow(world, goal.ref);
-            const canEnterGoal =
-                goalRow !== -1 && canEnter(world, goalRow, filter.includeFlags, filter.excludeFlags, filter.passes);
+            const canEnterGoal = goalRow !== -1 && passesFilter(world, goalRow, filter);
             if (!agent.has(Lost) && !canEnterGoal) {
                 goal.position.read(target);
                 if (!findNearestPoly(nearest, world, target, halfExtents, filter)) {

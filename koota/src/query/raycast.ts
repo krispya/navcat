@@ -2,7 +2,7 @@ import type { World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import type { QueryFilter } from '../nav-mesh/filter';
 import { isPartial, nodeRow, polyRow } from '../nav-mesh/nodes';
-import { Links, NodeLinks, Nodes, Points, Polygons } from '../nav-mesh/traits';
+import { Areas, Links, NodeLinks, Nodes, Points, Polygons } from '../nav-mesh/traits';
 import { canEnter, moveCost } from '../nav-mesh/traversal';
 import { isFiniteVec3 } from '../shared/geometry';
 import type { int } from '../shared/integers';
@@ -54,7 +54,9 @@ export function castRay(
     withCosts: boolean,
     previous: number,
 ) {
-    const { entity: refs } = world.get(Nodes)!.columns;
+    const areas = world.get(Areas)!.columns;
+    const nodes = world.get(Nodes)!.columns;
+    const { entity: refs } = nodes;
     const { corners } = world.get(Polygons)!.columns;
     const { range: ranges } = world.get(NodeLinks)!.columns;
     const { position: points } = world.get(Points)!.columns;
@@ -117,7 +119,7 @@ export function castRay(
         if (exit === -1) {
             edge = -1;
             t = REACHED;
-            if (withCosts) total += moveCost(world, cost, entered, to, previous, current, -1);
+            if (withCosts) total += moveCost(world, nodes, cost, entered, to, previous, current, -1);
             break;
         }
         edge = (exit - first) / 3;
@@ -130,7 +132,8 @@ export function castRay(
             if (link >= linksEnd) break;
             const packed = edges[link];
             const neighbour = ends[link];
-            if (corners[neighbour * 2 + 1] === 0 || !canEnter(world, neighbour, includeFlags, excludeFlags, passes)) continue;
+            if (corners[neighbour * 2 + 1] === 0 || !canEnter(world, areas, nodes, neighbour, includeFlags, excludeFlags, passes))
+                continue;
             if (isPartial(packed)) {
                 // The link covers a part of the edge: check that the ray goes through it.
                 const axis = ((packed >>> 8) & 3) === 0 ? 2 : 0;
@@ -155,13 +158,13 @@ export function castRay(
                 hitNormal[0] = edgeZ;
                 hitNormal[2] = -edgeX;
                 vec3.normalize(hitNormal, hitNormal);
-                if (withCosts) total += moveCost(world, cost, entered, reached, previous, current, -1);
+                if (withCosts) total += moveCost(world, nodes, cost, entered, reached, previous, current, -1);
                 break;
             }
             // Use the height of the edge where it is crossed.
             const along = edgeX * edgeX > edgeZ * edgeZ ? (reached[0] - points[a]) / edgeX : (reached[2] - points[a + 2]) / edgeZ;
             reached[1] = points[a + 1] + (points[b + 1] - points[a + 1]) * along;
-            total += moveCost(world, cost, entered, reached, previous, current, next);
+            total += moveCost(world, nodes, cost, entered, reached, previous, current, next);
             vec3.copy(entered, reached);
         }
         previous = current;
