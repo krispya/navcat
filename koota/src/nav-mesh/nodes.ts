@@ -1,6 +1,6 @@
 // The nodes of a nav mesh, and the links between them.
 
-import type { Entity } from 'koota';
+import type { Entity, World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import { reserveSearches } from '../query/search';
 import type { int } from '../shared/integers';
@@ -20,7 +20,12 @@ export const NEI_WALL = -1;
 export const NEI_EXTERNAL = -2;
 
 /** The row of a node, or -1 when it isn't part of the nav mesh any more. */
-export function nodeRow({ world }: NavMesh, ref: number): number {
+export function nodeRow(navMesh: NavMesh, ref: number): number {
+    return rowIn(navMesh.world, ref);
+}
+
+/** Takes the `World` itself, so the plugin can call Koota directly. */
+function rowIn(world: World, ref: number): number {
     return world.has(ref as Entity) ? ((ref as Entity).get(Node)?.row ?? -1) : -1;
 }
 

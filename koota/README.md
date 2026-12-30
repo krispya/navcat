@@ -4,9 +4,9 @@ An experiment: [navcat](../README.md) rebuilt on [Koota](https://github.com/pmnd
 
 Results are **bit-identical** to navcat and the Rust port. The tests compare digests of every value in the same 17 scenarios.
 
-This port is unpublished. It uses the Koota canary in `vendor/` (1f86959) for [tables as records](https://github.com/pmndrs/koota/pull/548). See [what they bring](#tables-as-records-measured).
+This port is unpublished. It uses `koota@0.7.0-canary.b8afb79`, which has [tables as records](https://github.com/pmndrs/koota/pull/548). See [what they bring](#tables-as-records-measured). The times below were measured on `0.7.0-canary.8c54bf1`. The newer one is level with it: its [faster walks over typed columns](https://github.com/pmndrs/koota/pull/560) apply to six walks of a crowd, which are too small a part of an update to show.
 
-See [loops over spans](#loops-over-spans) for the current systems and their timings. Most other measurements are historical and used canary 9ff129e, when every span and corner was an entity. The new-world measurements used 1f86959.
+The [benchmarks](#benchmarks) and the comparison with [WebAssembly](#rust-as-webassembly) are of this version, measured on 29 December 2026. Sections that compare two ways to do something are of the version they were tried in, so their times differ from those tables.
 
 ## Usage
 
@@ -182,11 +182,13 @@ node koota/bench/run.mjs [filter] [--json results.json] [--repeat times] [--quic
 
 This runs navcat, Rust with and without SIMD, and this port one after the other, and compares checksums of the results. `--wasm` adds the Rust port [as WebAssembly](#rust-as-webassembly). `--repeat` does that several times and keeps the fastest. With `NAVCAT_REUSE=1`, Rust builds in memory that it used before, like this port does in a world that had a nav mesh. `FRESH=1` gives each solo or tiled generation benchmark a new world per build.
 
-Measured on an Apple M4 Pro with Node 24.14, on one thread, with nothing else running. Koota, Rust and Rust as WebAssembly ran in turns. `nav-test` is the small mesh of the examples. `world` is a generated one of 100 by 100 m with 300 boxes.
+Measured on an Apple M4 Pro with Node 24.14, on one thread, with nothing else running. All versions ran in turns, each group of benchmarks in a process of its own, and the tables have the fastest of five. `nav-test` is the small mesh of the examples. `world` is a generated one of 100 by 100 m with 300 boxes.
 
-Building `world` takes **1.06x** as long as in Rust (1.16x in tiles), and the small `nav-test` 1.32x. On average (geometric mean), crowds take 1.26x and queries 1.36x as long. This port is 5.6x faster than navcat, over the original 68 benchmarks.
+Building `world` takes **1.28x** as long as in Rust (1.33x in tiles), and the small `nav-test` 1.45x. On average (geometric mean), crowds take 1.43x and queries 1.75x as long. This port is 4.5x faster than navcat, over the original 68 benchmarks.
 
-Rust itself, [as WebAssembly in the same V8](#rust-as-webassembly), takes 1.29x as long as native for `world`, 1.40x for `nav-test`, 1.36x for crowds and 1.42x for queries.
+Rust itself, [as WebAssembly in the same V8](#rust-as-webassembly), takes 1.23x as long as native for `world`, 1.40x for `nav-test`, 1.32x for crowds and 1.39x for queries.
+
+**The version of 27 December was faster in these benchmarks.** Its bundle was run again next to the current one, which takes 1.30x as long for queries, 1.14x for crowds and 1.17x to build `world`. For queries, nearly all of that is the plugin that wrote [copies of each loop](#loops-over-spans): without it they take 1.24x as long. References that are entities add 4%, and reading `NavMesh` as a trait 1%. In crowds the references are the larger part, with 8%. That lead [didn't last](#copies-and-growing-tables) once the tables of a nav mesh grew while it was in use.
 
 ### Editing a tiled mesh
 
@@ -194,9 +196,10 @@ Rust itself, [as WebAssembly in the same V8](#rust-as-webassembly), takes 1.29x 
 
 | Time per edit in `world` | Full rebuild | Incremental |
 | --- | ---: | ---: |
-| Koota | 92.9 ms | 1.98 ms |
-| Rust | 67.4 ms | 1.38 ms |
-| Rust without SIMD | 68.7 ms | 1.41 ms |
+| Koota | 87.2 ms | 1.75 ms |
+| Rust | 65.1 ms | 1.26 ms |
+| Rust without SIMD | 64.6 ms | 1.27 ms |
+| Rust as WebAssembly | 82.5 ms | 1.68 ms |
 
 The saving depends on how many tiles an edit touches. The initial build still has to generate the whole mesh.
 
@@ -208,48 +211,48 @@ Both ports also use the last watershed queue to finish assigning regions. The so
 
 | step | navcat | Rust | Rust, memory reused | Rust as WebAssembly | Koota | Koota relative to Rust | WebAssembly relative to Rust |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| mark walkable triangles | 201 µs | 6.91 µs | 7.19 µs | 8.43 µs | 14.1 µs | 2.04x | 1.22x |
-| rasterize triangles | 51.2 ms | 13.8 ms | 13.2 ms | 19.3 ms | 13.2 ms | 1.00x | 1.46x |
-| filter spans | 34.4 ms | 9.34 ms | 9.51 ms | 16.6 ms | 10.9 ms | 1.17x | 1.77x |
-| build compact heightfield | 26.9 ms | 4.78 ms | 4.75 ms | 4.83 ms | 4.89 ms | 1.03x | 1.02x |
-| erode walkable area | 23.7 ms | 1.76 ms | 1.76 ms | 2.06 ms | 2.14 ms | 1.22x | 1.17x |
-| regions: monotone | 19.3 ms | 4.26 ms | 4.26 ms | 4.4 ms | 3.98 ms | 0.94x | 1.03x |
-| regions: layers | 36 ms | 3.92 ms | 3.93 ms | 6.82 ms | 4.93 ms | 1.26x | 1.74x |
-| build distance field | 41.3 ms | 3.04 ms | 3.06 ms | 3.45 ms | 3.54 ms | 1.17x | 1.14x |
-| regions: watershed | 112 ms | 11.1 ms | 11.1 ms | 12.8 ms | 10.4 ms | 0.94x | 1.16x |
-| build contours | 120 ms | 2.16 ms | 2.15 ms | 2.64 ms | 2.4 ms | 1.12x | 1.23x |
-| build poly mesh | 10.1 ms | 1.21 ms | 1.23 ms | 1.42 ms | 1.21 ms | 1.00x | 1.17x |
-| build detail mesh | 81.8 ms | 6.83 ms | 6.87 ms | 8 ms | 7.58 ms | 1.11x | 1.17x |
-| build and add tile | 2.98 ms | 521 µs | 522 µs | 719 µs | 1.04 ms | 2.00x | 1.38x |
-| **solo** | 546 ms | 55 ms | 54.6 ms | 70.3 ms | 58.1 ms | 1.06x | 1.29x |
-| **solo**, new world every time | | 55 ms | | | 91 ms | 1.65x | |
-| **tiled** | 379 ms | 62.9 ms | 62.1 ms | 81.5 ms | 71.8 ms | 1.16x | 1.31x |
-| **tiled**, new world every time | | 62.9 ms | | | 100 ms | 1.60x | |
+| mark walkable triangles | 210 µs | 8.04 µs | 8.08 µs | 8.96 µs | 13.6 µs | 1.69x | 1.11x |
+| rasterize triangles | 51.4 ms | 15.9 ms | 15.2 ms | 19.8 ms | 14.4 ms | 0.91x | 1.24x |
+| filter spans | 37.3 ms | 9.7 ms | 9.72 ms | 16.7 ms | 14.3 ms | 1.47x | 1.73x |
+| build compact heightfield | 26.3 ms | 4.84 ms | 4.76 ms | 5.01 ms | 7.03 ms | 1.45x | 1.03x |
+| erode walkable area | 23.8 ms | 1.77 ms | 1.74 ms | 2.06 ms | 3.01 ms | 1.70x | 1.17x |
+| regions: monotone | 20.7 ms | 4.54 ms | 4.52 ms | 4.51 ms | 6.02 ms | 1.33x | 0.99x |
+| regions: layers | 36 ms | 4.1 ms | 4.09 ms | 6.97 ms | 6.45 ms | 1.57x | 1.70x |
+| build distance field | 43.4 ms | 3.16 ms | 3.16 ms | 3.53 ms | 4.73 ms | 1.50x | 1.12x |
+| regions: watershed | 116 ms | 11.6 ms | 11.5 ms | 12.9 ms | 14.9 ms | 1.28x | 1.11x |
+| build contours | 129 ms | 2.23 ms | 2.22 ms | 2.71 ms | 3.04 ms | 1.36x | 1.22x |
+| build poly mesh | 10.5 ms | 1.24 ms | 1.24 ms | 1.36 ms | 1.6 ms | 1.30x | 1.10x |
+| build detail mesh | 86 ms | 7.19 ms | 7.22 ms | 8.25 ms | 11.2 ms | 1.56x | 1.15x |
+| build and add tile | 3.19 ms | 544 µs | 544 µs | 753 µs | 1.14 ms | 2.10x | 1.38x |
+| **solo** | 561 ms | 58.6 ms | 57.5 ms | 71.9 ms | 74.7 ms | 1.28x | 1.23x |
+| **solo**, new world every time | | 58.6 ms | | | 117 ms | 1.99x | |
+| **tiled** | 391 ms | 66.4 ms | 65.3 ms | 83.7 ms | 88.4 ms | 1.33x | 1.26x |
+| **tiled**, new world every time | | 66.4 ms | | | 90.5 ms | 1.36x | |
 
 `nav-test`:
 
 | step | navcat | Rust | Rust, memory reused | Rust as WebAssembly | Koota | Koota relative to Rust | WebAssembly relative to Rust |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| mark walkable triangles | 88.5 µs | 4.67 µs | 4.62 µs | 4.54 µs | 6.29 µs | 1.36x | 0.98x |
-| rasterize triangles | 1.92 ms | 746 µs | 748 µs | 1.14 ms | 1 ms | 1.35x | 1.52x |
-| filter spans | 582 µs | 165 µs | 164 µs | 269 µs | 224 µs | 1.37x | 1.64x |
-| build compact heightfield | 419 µs | 83.1 µs | 81.4 µs | 91.1 µs | 100 µs | 1.23x | 1.12x |
-| erode walkable area | 403 µs | 31 µs | 30 µs | 33.6 µs | 37.1 µs | 1.24x | 1.12x |
-| regions: monotone | 323 µs | 84.4 µs | 81.9 µs | 81.2 µs | 84.7 µs | 1.03x | 0.99x |
-| regions: layers | 630 µs | 71.6 µs | 71.2 µs | 120 µs | 95.6 µs | 1.34x | 1.68x |
-| build distance field | 619 µs | 45.8 µs | 45.6 µs | 51.8 µs | 55.9 µs | 1.23x | 1.13x |
-| regions: watershed | 825 µs | 163 µs | 163 µs | 185 µs | 171 µs | 1.05x | 1.14x |
-| build contours | 435 µs | 54 µs | 54.4 µs | 68.2 µs | 64.8 µs | 1.20x | 1.26x |
-| build poly mesh | 581 µs | 66.2 µs | 67.6 µs | 77.2 µs | 68.2 µs | 1.03x | 1.17x |
-| build detail mesh | 686 µs | 107 µs | 108 µs | 123 µs | 130 µs | 1.22x | 1.15x |
-| build and add tile | 114 µs | 23.4 µs | 23.7 µs | 32 µs | 54.4 µs | 2.33x | 1.37x |
-| **solo** | 6.63 ms | 1.49 ms | 1.45 ms | 2.03 ms | 1.91 ms | 1.32x | 1.40x |
-| **solo**, new world every time | | 1.49 ms | | | 3.82 ms | 2.56x | |
-| **tiled** | 8.47 ms | 1.86 ms | 1.86 ms | 2.59 ms | 2.53 ms | 1.36x | 1.39x |
-| **tiled**, new world every time | | 1.86 ms | | | 4.22 ms | 2.27x | |
+| mark walkable triangles | 88.8 µs | 4.62 µs | 4.67 µs | 4.5 µs | 6.33 µs | 1.37x | 0.97x |
+| rasterize triangles | 1.96 ms | 762 µs | 763 µs | 1.17 ms | 1.02 ms | 1.34x | 1.54x |
+| filter spans | 598 µs | 168 µs | 168 µs | 266 µs | 255 µs | 1.52x | 1.58x |
+| build compact heightfield | 437 µs | 82.2 µs | 80.6 µs | 93.8 µs | 133 µs | 1.61x | 1.14x |
+| erode walkable area | 407 µs | 30.5 µs | 30.3 µs | 33.9 µs | 48.8 µs | 1.60x | 1.11x |
+| regions: monotone | 328 µs | 87.4 µs | 84 µs | 86.1 µs | 108 µs | 1.24x | 0.99x |
+| regions: layers | 638 µs | 73.6 µs | 73.3 µs | 121 µs | 116 µs | 1.58x | 1.64x |
+| build distance field | 621 µs | 46 µs | 45.4 µs | 52.1 µs | 69.9 µs | 1.52x | 1.13x |
+| regions: watershed | 838 µs | 164 µs | 162 µs | 179 µs | 218 µs | 1.33x | 1.09x |
+| build contours | 444 µs | 53.7 µs | 53.2 µs | 68.6 µs | 74.9 µs | 1.40x | 1.28x |
+| build poly mesh | 593 µs | 66.8 µs | 66.5 µs | 74.2 µs | 82.7 µs | 1.24x | 1.11x |
+| build detail mesh | 693 µs | 107 µs | 106 µs | 124 µs | 186 µs | 1.74x | 1.16x |
+| build and add tile | 114 µs | 24 µs | 23.5 µs | 32.2 µs | 53.9 µs | 2.25x | 1.34x |
+| **solo** | 6.71 ms | 1.47 ms | 1.5 ms | 2.06 ms | 2.13 ms | 1.45x | 1.40x |
+| **solo**, new world every time | | 1.47 ms | | | 3.12 ms | 2.12x | |
+| **tiled** | 8.71 ms | 1.87 ms | 1.87 ms | 2.65 ms | 2.77 ms | 1.48x | 1.42x |
+| **tiled**, new world every time | | 1.87 ms | | | 3.58 ms | 1.91x | |
 
-- **A new world took longer in this benchmark.** A solo build took 91 ms on `world` and 3.82 ms on `nav-test`. Creating a world includes allocating and filling new arrays.
-- **Splitting the nav mesh into traits** shows in "build and add tile". For `world` it took 1.36 ms with a class and 2.26 ms as traits with a relation per polygon. It takes 1.04 ms now, see [below](#can-koota-win-everywhere).
+- **A new world takes longer.** A solo build takes 117 ms on `world` and 3.12 ms on `nav-test`. Creating a world includes allocating and filling new arrays.
+- **Splitting the nav mesh into traits** shows in "build and add tile". For `world` it took 1.36 ms with a class and 2.26 ms as traits with a relation per polygon. It takes 1.14 ms now, see [below](#can-koota-win-everywhere).
 
 ### Tables as records, measured
 
@@ -282,11 +285,25 @@ These are median times for `world` on Node 24.14 across three runs per case, eac
 
 The largest cost was building a single mesh in a fresh world. The tiled build was a little faster without the cache.
 
-In separate runs across both scenes, queries took 1% more time and crowd updates took 4% less time (geometric means over 34 queries and four crowd cases). All 68 benchmark checksums matched the previous build.
+In separate runs across both scenes, queries took 1% more time and crowd updates took 4% less time (geometric means over 34 queries and four crowd cases). This is only the cost of the cache. The plugin's copies were already gone from both builds, and removing them is what slowed the queries down. All 68 benchmark checksums matched the previous build.
 
 In an earlier experiment, capturing the row count along with the arrays barely changed the timings. Reading the count at the start of a pass also lets the same code handle a smaller table.
 
 An experiment with [Koota #549](https://github.com/pmndrs/koota/pull/549) also specialized loops at runtime. Its threshold of 2<sup>24</sup> iterations over the same arrays took dozens of builds to reach on `world`.
+
+### Copies and growing tables
+
+V8 compiles a function for the exact arrays it closes over, but only while there is one closure of it. The plugin wrote four copies of each loop, so the first four sets of arrays each had their own. A typed array can't grow, so Koota replaces it with one twice as large when a table is full, and that takes the next copy. After the fourth, all of them share general code.
+
+Nine queries on the tiled `world`, with the same Koota for both (geometric means, fastest of five processes):
+
+| Nav mesh | With copies | Current |
+| --- | ---: | ---: |
+| loaded, then queried | 1.00x | 1.22x |
+| queried while its 121 tiles load, which replaced arrays 18 times | 1.40x | 1.25x |
+| queried after six other worlds | 1.39x | 1.24x |
+
+The current functions read the arrays in every call, so it makes little difference to them how often a table grew. One query is an exception: `getWallSegments` takes 78 ns and not 62 when it was used while the tiles loaded. Growing the tables of a loaded mesh doesn't do that, and the cause is open.
 
 ### World trait lookups
 
@@ -308,44 +325,44 @@ Neither experiment recovered the time saved by caching loops. In a fresh world t
 
 | benchmark | navcat | Rust | Rust as WebAssembly | Koota | faster than navcat | Koota relative to Rust | WebAssembly relative to Rust |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| query/nav-test/findPath across the mesh | 4.66 µs | 869 ns | 1.29 µs | 945 ns | 4.9x | 1.09x | 1.48x |
-| query/nav-test/findPath short hops | 1.5 µs | 267 ns | 456 ns | 382 ns | 3.9x | 1.43x | 1.71x |
-| query/nav-test/findNodePath across the mesh | 2.7 µs | 619 ns | 854 ns | 570 ns | 4.7x | 0.92x | 1.38x |
-| query/nav-test/findNodePath with raycast shortcuts | 24.5 µs | 2.51 µs | 3.17 µs | 3.99 µs | 6.2x | 1.59x | 1.26x |
-| query/nav-test/sliced search across the mesh | 4.83 µs | 645 ns | 916 ns | 849 ns | 5.7x | 1.32x | 1.42x |
-| query/nav-test/findStraightPath | 922 ns | 79.9 ns | 124 ns | 111 ns | 8.3x | 1.39x | 1.56x |
-| query/nav-test/findSmoothPath | 17.3 µs | 2.31 µs | 3.57 µs | 3.2 µs | 5.4x | 1.39x | 1.55x |
-| query/nav-test/findNearestPoly within 1 m | 388 ns | 83.5 ns | 139 ns | 124 ns | 3.1x | 1.48x | 1.67x |
-| query/nav-test/findNearestPoly within 5 m | 1.05 µs | 225 ns | 342 ns | 308 ns | 3.4x | 1.37x | 1.52x |
-| query/nav-test/queryPolygons in a 4 m box | 328 ns | 76.6 ns | 112 ns | 116 ns | 2.8x | 1.52x | 1.46x |
-| query/nav-test/getClosestPointOnPoly | 63.2 ns | 15.7 ns | 23 ns | 20.5 ns | 3.1x | 1.31x | 1.47x |
-| query/nav-test/raycast | 157 ns | 21.2 ns | 27 ns | 29 ns | 5.4x | 1.37x | 1.27x |
-| query/nav-test/moveAlongSurface | 429 ns | 79 ns | 117 ns | 124 ns | 3.5x | 1.57x | 1.48x |
-| query/nav-test/findLocalNeighbourhood within 2 m | 2.34 µs | 455 ns | 743 ns | 556 ns | 4.2x | 1.22x | 1.63x |
-| query/nav-test/getPolyWallSegments | 67.1 ns | 11.1 ns | 20.8 ns | 16.1 ns | 4.2x | 1.45x | 1.88x |
-| query/nav-test/findRandomPoint | 8.64 µs | 191 ns | 244 ns | 359 ns | 24.0x | 1.88x | 1.27x |
-| query/nav-test/findRandomPointAroundCircle 3 m | 4.17 µs | 286 ns | 391 ns | 442 ns | 9.4x | 1.54x | 1.37x |
-| query/world/findPath across the mesh | 59.9 µs | 18.4 µs | 22.5 µs | 20 µs | 3.0x | 1.08x | 1.22x |
-| query/world/findPath short hops | 7.87 µs | 1.36 µs | 1.95 µs | 1.57 µs | 5.0x | 1.16x | 1.43x |
-| query/world/findNodePath across the mesh | 54.9 µs | 17.3 µs | 21.1 µs | 18.5 µs | 3.0x | 1.07x | 1.22x |
-| query/world/findNodePath with raycast shortcuts | 232 µs | 49.3 µs | 55.1 µs | 59.1 µs | 3.9x | 1.20x | 1.12x |
-| query/world/sliced search across the mesh | 101 µs | 17.8 µs | 21.6 µs | 20.7 µs | 4.9x | 1.17x | 1.22x |
-| query/world/findStraightPath | 2.7 µs | 168 ns | 252 ns | 230 ns | 11.8x | 1.37x | 1.50x |
-| query/world/findSmoothPath | 259 µs | 42.2 µs | 55.1 µs | 52.5 µs | 4.9x | 1.24x | 1.30x |
-| query/world/findNearestPoly within 1 m | 419 ns | 99.4 ns | 148 ns | 127 ns | 3.3x | 1.28x | 1.49x |
-| query/world/findNearestPoly within 5 m | 1.09 µs | 241 ns | 369 ns | 273 ns | 4.0x | 1.13x | 1.53x |
-| query/world/queryPolygons in a 4 m box | 401 ns | 86.5 ns | 97.3 ns | 107 ns | 3.7x | 1.24x | 1.13x |
-| query/world/getClosestPointOnPoly | 89.4 ns | 13.7 ns | 21.5 ns | 23.9 ns | 3.7x | 1.74x | 1.56x |
-| query/world/raycast | 156 ns | 17.4 ns | 22.8 ns | 25 ns | 6.2x | 1.44x | 1.31x |
-| query/world/moveAlongSurface | 339 ns | 39.6 ns | 59.6 ns | 65.4 ns | 5.2x | 1.65x | 1.51x |
-| query/world/findLocalNeighbourhood within 2 m | 1.52 µs | 156 ns | 280 ns | 254 ns | 6.0x | 1.62x | 1.79x |
-| query/world/getPolyWallSegments | 310 ns | 36.6 ns | 48.9 ns | 45.5 ns | 6.8x | 1.24x | 1.34x |
-| query/world/findRandomPoint | 1.98 µs | 170 ns | 170 ns | 304 ns | 6.5x | 1.79x | 1.00x |
-| query/world/findRandomPointAroundCircle 3 m | 2.76 µs | 150 ns | 210 ns | 224 ns | 12.3x | 1.49x | 1.40x |
-| crowd/world, 100 agents | 698 µs | 114 µs | 151 µs | 155 µs | 4.5x | 1.36x | 1.33x |
-| crowd/world, 1000 agents | 8.96 ms | 1.79 ms | 2.42 ms | 2.01 ms | 4.5x | 1.13x | 1.35x |
-| crowd/world, 1000 agents, without obstacle avoidance | 4.85 ms | 684 µs | 879 µs | 899 µs | 5.4x | 1.31x | 1.29x |
-| crowd/nav-test, 100 agents | 1.94 ms | 334 µs | 499 µs | 419 µs | 4.6x | 1.25x | 1.49x |
+| query/nav-test/findPath across the mesh | 4.81 µs | 900 ns | 1.27 µs | 1.25 µs | 3.8x | 1.39x | 1.41x |
+| query/nav-test/findPath short hops | 1.55 µs | 279 ns | 459 ns | 505 ns | 3.1x | 1.81x | 1.65x |
+| query/nav-test/findNodePath across the mesh | 2.84 µs | 625 ns | 844 ns | 774 ns | 3.7x | 1.24x | 1.35x |
+| query/nav-test/findNodePath with raycast shortcuts | 25.6 µs | 2.55 µs | 3.17 µs | 5.39 µs | 4.8x | 2.12x | 1.24x |
+| query/nav-test/sliced search across the mesh | 4.95 µs | 653 ns | 913 ns | 1.09 µs | 4.6x | 1.66x | 1.40x |
+| query/nav-test/findStraightPath | 936 ns | 81.2 ns | 115 ns | 147 ns | 6.4x | 1.81x | 1.42x |
+| query/nav-test/findSmoothPath | 17.4 µs | 2.4 µs | 3.47 µs | 4.25 µs | 4.1x | 1.77x | 1.44x |
+| query/nav-test/findNearestPoly within 1 m | 400 ns | 85.6 ns | 140 ns | 149 ns | 2.7x | 1.74x | 1.64x |
+| query/nav-test/findNearestPoly within 5 m | 1.08 µs | 231 ns | 344 ns | 362 ns | 3.0x | 1.57x | 1.49x |
+| query/nav-test/queryPolygons in a 4 m box | 333 ns | 70.6 ns | 112 ns | 146 ns | 2.3x | 2.07x | 1.59x |
+| query/nav-test/getClosestPointOnPoly | 65.3 ns | 15.7 ns | 23.7 ns | 31.4 ns | 2.1x | 2.00x | 1.51x |
+| query/nav-test/raycast | 150 ns | 21.2 ns | 27 ns | 39.2 ns | 3.8x | 1.85x | 1.27x |
+| query/nav-test/moveAlongSurface | 438 ns | 79.7 ns | 116 ns | 177 ns | 2.5x | 2.22x | 1.46x |
+| query/nav-test/findLocalNeighbourhood within 2 m | 2.37 µs | 461 ns | 735 ns | 718 ns | 3.3x | 1.56x | 1.60x |
+| query/nav-test/getPolyWallSegments | 72.7 ns | 10.6 ns | 20.9 ns | 23.9 ns | 3.0x | 2.24x | 1.97x |
+| query/nav-test/findRandomPoint | 8.4 µs | 189 ns | 234 ns | 485 ns | 17.3x | 2.56x | 1.23x |
+| query/nav-test/findRandomPointAroundCircle 3 m | 4.26 µs | 288 ns | 395 ns | 647 ns | 6.6x | 2.25x | 1.37x |
+| query/world/findPath across the mesh | 61.4 µs | 19.2 µs | 22.5 µs | 24.9 µs | 2.5x | 1.30x | 1.18x |
+| query/world/findPath short hops | 8.07 µs | 1.44 µs | 1.92 µs | 1.81 µs | 4.5x | 1.26x | 1.33x |
+| query/world/findNodePath across the mesh | 57.5 µs | 17.9 µs | 21 µs | 23.2 µs | 2.5x | 1.29x | 1.17x |
+| query/world/findNodePath with raycast shortcuts | 240 µs | 50.1 µs | 55.6 µs | 75.3 µs | 3.2x | 1.50x | 1.11x |
+| query/world/sliced search across the mesh | 103 µs | 18.5 µs | 21.7 µs | 25.2 µs | 4.1x | 1.36x | 1.18x |
+| query/world/findStraightPath | 2.8 µs | 171 ns | 225 ns | 309 ns | 9.1x | 1.81x | 1.31x |
+| query/world/findSmoothPath | 262 µs | 42.5 µs | 53.4 µs | 67.9 µs | 3.9x | 1.60x | 1.26x |
+| query/world/findNearestPoly within 1 m | 436 ns | 99.6 ns | 145 ns | 152 ns | 2.9x | 1.53x | 1.46x |
+| query/world/findNearestPoly within 5 m | 1.13 µs | 246 ns | 359 ns | 327 ns | 3.4x | 1.33x | 1.46x |
+| query/world/queryPolygons in a 4 m box | 418 ns | 84.2 ns | 97.7 ns | 128 ns | 3.3x | 1.52x | 1.16x |
+| query/world/getClosestPointOnPoly | 94.1 ns | 13.7 ns | 21.7 ns | 33.8 ns | 2.8x | 2.46x | 1.58x |
+| query/world/raycast | 164 ns | 17.6 ns | 23.2 ns | 34.5 ns | 4.7x | 1.96x | 1.32x |
+| query/world/moveAlongSurface | 351 ns | 40.5 ns | 60 ns | 91.5 ns | 3.8x | 2.26x | 1.48x |
+| query/world/findLocalNeighbourhood within 2 m | 1.55 µs | 157 ns | 278 ns | 278 ns | 5.6x | 1.77x | 1.77x |
+| query/world/getPolyWallSegments | 321 ns | 35.9 ns | 49.3 ns | 64.4 ns | 5.0x | 1.79x | 1.37x |
+| query/world/findRandomPoint | 1.99 µs | 169 ns | 169 ns | 340 ns | 5.8x | 2.01x | 1.00x |
+| query/world/findRandomPointAroundCircle 3 m | 2.81 µs | 152 ns | 209 ns | 338 ns | 8.3x | 2.23x | 1.38x |
+| crowd/world, 100 agents | 697 µs | 117 µs | 152 µs | 191 µs | 3.7x | 1.63x | 1.30x |
+| crowd/world, 1000 agents | 9.01 ms | 1.86 ms | 2.48 ms | 2.43 ms | 3.7x | 1.30x | 1.33x |
+| crowd/world, 1000 agents, without obstacle avoidance | 4.81 ms | 709 µs | 883 µs | 1.12 ms | 4.3x | 1.58x | 1.24x |
+| crowd/nav-test, 100 agents | 1.95 ms | 360 µs | 501 µs | 444 µs | 4.4x | 1.23x | 1.39x |
 
 - Everything is measured after V8 had time to optimize it.
 
@@ -371,26 +388,37 @@ Times relative to native Rust, as geometric means where there are several benchm
 
 | | Koota | Rust as WebAssembly | with SIMD and `wasm-opt` |
 | --- | ---: | ---: | ---: |
-| build `world` | **1.06x** | 1.32x | 1.29x |
-| build `world` in tiles | **1.16x** | 1.36x | 1.31x |
-| build `nav-test` | **1.32x** | 1.45x | 1.40x |
-| build `nav-test` in tiles | **1.36x** | 1.47x | 1.39x |
-| the 13 steps of a build of `world` | **1.19x** | 1.32x | 1.27x |
-| the 13 steps of a build of `nav-test` | 1.28x | 1.29x | **1.23x** |
-| 4 crowds | **1.26x** | 1.39x | 1.36x |
-| 34 queries | **1.36x** | 1.44x | 1.42x |
+| build `world` | 1.28x | 1.25x | **1.23x** |
+| build `world` in tiles | 1.33x | 1.31x | **1.26x** |
+| build `nav-test` | 1.45x | 1.44x | **1.40x** |
+| build `nav-test` in tiles | 1.48x | 1.46x | **1.42x** |
+| the 13 steps of a build of `world` | 1.45x | 1.26x | **1.22x** |
+| the 13 steps of a build of `nav-test` | 1.50x | 1.26x | **1.22x** |
+| 4 crowds | 1.43x | 1.38x | **1.32x** |
+| 34 queries | 1.75x | 1.41x | **1.39x** |
 
-- **V8 costs Rust about as much as it costs Koota.** Compiled by LLVM and run by V8, the port takes 1.29–1.42x as long as native.
-- **Koota builds a nav mesh faster than Rust does in V8.** Of the 13 steps, 8 are faster on Koota for `world` and 6 for `nav-test`, most of all rasterizing (13.2 ms against 19.3 ms), filtering spans (10.9 ms against 16.6 ms) and layer regions (4.93 ms against 6.82 ms). The last step is the furthest behind, with 1.04 ms against 719 µs to make the entities of the nav mesh.
-- **Crowds**: with the time on Koota first, world, 100 agents: 155 µs against 151 µs; world, 1000 agents: 2.01 ms against 2.42 ms; world, 1000 agents, without obstacle avoidance: 899 µs against 879 µs; nav-test, 100 agents: 419 µs against 499 µs.
-- **Queries**: Koota is faster in 21 of 34 benchmarks. Searches are faster on Koota: `findNodePath` 570 ns against 854 ns, `findStraightPath` 111 ns against 124 ns, `findLocalNeighbourhood` 556 ns against 743 ns on `nav-test`. Some short ones are slower: `raycast` 25 ns against 22.8 ns, `queryPolygons` 107 ns against 97.3 ns, `findRandomPoint` 304 ns against 170 ns on `world`.
-- **`wasm-opt` and SIMD** bring 0–5% in total, and most in building contours.
+- **V8 costs Rust something too.** Compiled by LLVM and run by V8, the port takes 1.22–1.42x as long as native.
+- **Rust in V8 builds a nav mesh about as fast as Koota.** Whole builds take 1.04x as long on Koota. Of the 13 steps, 3 are faster on Koota in both scenes: rasterizing (14.4 ms against 19.8 ms for `world`), filtering spans (14.3 ms against 16.7 ms) and layer regions (6.45 ms against 6.97 ms). The furthest behind are the last step, with 1.14 ms against 753 µs to make the entities of the nav mesh, and marking walkable triangles.
+- **Crowds**: with the time on Koota first, world, 100 agents: 191 µs against 152 µs; world, 1000 agents: 2.43 ms against 2.48 ms; world, 1000 agents, without obstacle avoidance: 1.12 ms against 883 µs; nav-test, 100 agents: 444 µs against 501 µs.
+- **Queries**: Koota is faster in 5 of 34 benchmarks, all of them searches or lookups over many polygons: `findNodePath` 774 ns against 844 ns and `findPath` 1.25 µs against 1.27 µs on `nav-test`, `findNearestPoly` within 5 m 327 ns against 359 ns on `world`. Short ones are behind: `raycast` 34.5 ns against 23.2 ns, `getClosestPointOnPoly` 33.8 ns against 21.7 ns, `findRandomPoint` 340 ns against 169 ns on `world`.
+- **`wasm-opt` and SIMD** bring 1–5% in total, and most in crowds and filtering spans.
 - **Not measured: getting in and out of WebAssembly.** The whole benchmark runs inside the module. An app in JavaScript that asks a module for a path also pays for the call and for copying the result, which this port doesn't have.
 - WebAssembly has one thread here. Native Rust can build tiles on all cores, which isn't part of these numbers.
 
 ## Can Koota win everywhere?
 
-Not everywhere. Against the faster of the two WebAssembly builds, Koota is ahead in 41 of 68 benchmarks. Before the round of work that this part describes, it was ahead in 19.
+Not everywhere. Against the faster of the two WebAssembly builds, this version is ahead in 13 of 68 benchmarks:
+
+| | faster on Koota | Koota relative to WebAssembly |
+| --- | ---: | ---: |
+| whole builds | 0 of 4 | 1.04x |
+| steps of a build of `world` | 3 of 13 | 1.19x |
+| steps of a build of `nav-test` | 3 of 13 | 1.23x |
+| crowds | 2 of 4 | 1.08x |
+| queries | 5 of 34 | 1.27x |
+| **all** | 13 of 68 | 1.22x |
+
+The version of 27 December was ahead in 41, and in 19 before the round of work that this part describes. **The rest of this part is about that version**, with its times:
 
 | | faster on Koota | Koota relative to WebAssembly |
 | --- | ---: | ---: |
@@ -482,7 +510,7 @@ Found here and fixed in the pull request (commit 93b1140):
 
 - **A bug**: in an optimized build, `entity.get(State)!` was `undefined` for a state of a machine. Its records are in a store of the world, and the compiled read only knew the shared one. The tests here didn't find it at first, because the plugin leaves code for servers alone, which is what Vitest makes. [`vite.config.ts`](vite.config.ts) turns that off for the tests.
 
-Found in this round. Each got a pull request in Koota, and the build in `vendor/` has all that are merged, #485 among them. The times are for the operation alone, in ns:
+Found in this round. Each got a pull request in Koota, and the version this port uses has all that are merged, #485 among them. The times are for the operation alone, in ns:
 
 | what | before | after | pull request |
 | --- | ---: | ---: | --- |
@@ -505,7 +533,7 @@ With all of them, every benchmark here gives the same results. Removing an agent
 
 `unplugin-inline-functions` 0.8.0 ignored `/* @inline */` on a function that is imported by name: `@babel/traverse` marks every named import as not constant since 7.29.16, and the plugin stopped there. Fixed in [krispya/unplugin-inline-functions#21](https://github.com/krispya/unplugin-inline-functions/pull/21) and released as 0.9.0, which this port uses. The namespace imports that went around it are gone.
 
-Built as a prototype, not in the build in `vendor/` and without a pull request ([`koota-target-queries.patch`](vendor/koota-target-queries.patch), on top of the build before this one, #485 at 27bbc18 with canary f071bc5):
+Built as a prototype, not in the version this port uses and without a pull request ([`koota-target-queries.patch`](vendor/koota-target-queries.patch), on top of the build before this one, #485 at 27bbc18 with canary f071bc5):
 
 - **Queries by target read the relation's own list.** `query(ChildOf(parent))` keeps a list of its own today, and every pair that comes or goes has to update it. The relation already has a list of the sources of each target, so the query can read that one and only check whether it changed. In Koota's benchmarks moving a child between two parents takes 47 ns instead of 77, spawning and destroying a child 89 instead of 180, and the first query of a new parent 0.97 µs instead of 3.3. A trade in the inventory scenario is 68% faster and its whole frame 28 to 30%. The check costs 5 to 6 ns per walk, which shows when there are many walks over a few entities of many kinds: 3 to 4% in the worst one measured. Walks over the children of a parent go in the order of the relation's list.
 
