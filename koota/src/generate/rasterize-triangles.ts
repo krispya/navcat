@@ -48,12 +48,12 @@ export const rasterizeTriangles = system(
 );
 
 /** Rasterizes one triangle. */
-export function rasterizeTriangle(world: World, a: Vec3, b: Vec3, c: Vec3, area: number, mergeThreshold: number) {
+export const rasterizeTriangle = system((world, a: Vec3, b: Vec3, c: Vec3, area: number, mergeThreshold: number) => {
     POLYGON.set(a, 0);
     POLYGON.set(b, 3);
     POLYGON.set(c, 6);
     rasterize(getTarget(world), world.get(Heightfield)!, area, mergeThreshold);
-}
+});
 
 /** The slot table can grow while rasterizing. Read its span array after reserving each row. */
 function getTarget(world: World) {

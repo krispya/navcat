@@ -1,6 +1,6 @@
 import { Index, R, Self, system } from 'koota';
-import { reserve } from '../shared/tables';
-import { Agent, AgentOrder, Bodies, GridBodies, Motion, NearbyBodies, Slot, Walking } from './traits';
+import { reserve } from '../../shared/tables';
+import { Agent, AgentOrder, Bodies, GridBodies, Motion, NearbyBodies, Slot, Walking } from '../traits';
 
 const byOrder = ({ order }: Readonly<{ order: number }>) => order;
 

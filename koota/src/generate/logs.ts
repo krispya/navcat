@@ -1,11 +1,11 @@
-import type { World } from 'koota';
+import { system, type World } from 'koota';
 import { BuildLog, BuildTime } from './traits';
 
 /** Forgets the logs and times of earlier builds. */
-export function clearLogs(world: World) {
+export const clearLogs = system((world) => {
     world.query(BuildLog).destroyAll();
     world.query(BuildTime).destroyAll();
-}
+});
 
 export function warn(world: World, message: string) {
     world.spawn(BuildLog({ level: 'warning', message }));

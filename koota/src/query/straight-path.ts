@@ -1,11 +1,11 @@
 import type { Entity, World } from 'koota';
 import { type Vec3, vec3 } from 'math';
+import { closestOnBoundary } from '../nav-mesh/closest';
 import { findLink, findLinkTo, NO_REF, nodeRow, polyRow } from '../nav-mesh/nodes';
 import { Attached, NavMesh, OffMeshConnection, PartOf } from '../nav-mesh/traits';
 import { area2, distanceToSegmentSqr, isSamePoint, isSamePosition } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { isFiniteVec3, type RefList, resized } from '../shared/lists';
-import { closestOnBoundary } from './closest';
 
 /** An off-mesh connection starts at the point. The next point is where it ends. */
 export const POINT_OFF_MESH = 1;

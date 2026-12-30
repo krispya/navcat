@@ -1,12 +1,10 @@
 // What happens to a world that is used for more than one build, or has little in it.
 
-import { createWorld, type World } from 'koota';
+import { createWorld, trait, type World } from 'koota';
 import type { Vec3 } from 'math';
 import { expect, test } from 'vitest';
 import {
     Attached,
-    addOffMeshConnection,
-    addTile,
     Complete,
     createNavMesh,
     createNearestPoly,
@@ -21,33 +19,29 @@ import {
     findNearestPoly,
     findNodePath,
     findPath,
-    finishSlicedSearch,
-    generateSoloNavMesh,
-    generateTiledNavMesh,
+    generateActions,
     getFlags,
     InProgress,
     isValid,
     Motion,
     moveAlongSurface,
+    navMeshActions,
     ObstacleAvoidance,
     OffNavMesh,
     POINT_OFF_MESH,
+    queryActions,
     rasterizeTriangles,
     raycast,
-    removeTile,
     Separation,
-    setFlags,
-    startSlicedSearch,
     TileGrid,
-    takeSlicedSearch,
     updateCrowd,
-    updateSlicedSearch,
     Walking,
 } from '../src';
 import { addSpan, createHeightfield, sortSpans } from '../src/generate/heightfield';
 import { Cells, OpenSpans, SolidSpans, SpanScratch } from '../src/generate/traits';
-import { Links, NavMesh, Node, Nodes, Points, TileBounds, Visits } from '../src/nav-mesh/traits';
-import { ANY_FILTER } from '../src/query/filter';
+import { ANY_FILTER } from '../src/nav-mesh/filter';
+import { Links, NavMesh, Node, Nodes, Points, TileBounds } from '../src/nav-mesh/traits';
+import { Visits } from '../src/query/traits';
 import { nameNodes } from './names';
 import { Sections } from './parity';
 import { getTileData, recordNavMesh } from './queries';
@@ -72,7 +66,7 @@ const options = {
 function buildFloors(world: World, size: number, heights: number[]) {
     const positions = heights.flatMap((y) => [0, y, 0, 0, y, size, size, y, size, size, y, 0]);
     const indices = heights.flatMap((_, i) => [0, 1, 2, 0, 2, 3].map((corner) => corner + i * 4));
-    generateSoloNavMesh(world, positions, indices, options);
+    generateActions(world).generateSoloNavMesh(positions, indices, options);
 }
 
 function serialize(world: World) {
@@ -188,14 +182,30 @@ test('searches fail when their nav mesh is replaced', () => {
     const [start, end] = [createNearestPoly(), createNearestPoly()];
     findNearestPoly(start, world, [1, 0, 1], [1, 1, 1], ANY_FILTER);
     findNearestPoly(end, world, [13, 0, 13], [1, 1, 1], ANY_FILTER);
-    const search = takeSlicedSearch(world);
-    startSlicedSearch(world, search, start.ref, end.ref, start.position, end.position);
+    const { takeSlicedSearch, startSlicedSearch, updateSlicedSearch } = queryActions(world);
+    const search = takeSlicedSearch();
+    startSlicedSearch(search, start.ref, end.ref, start.position, end.position);
     expect(search.has(InProgress)).toBe(true);
 
     buildFloors(world, 14, [0]);
     expect(search.has(Failed)).toBe(true);
-    expect(updateSlicedSearch(world, search, 100)).toBe(0);
+    expect(updateSlicedSearch(search, 100)).toBe(0);
     expect(search.has(Failed)).toBe(true);
+    world.destroy();
+});
+
+test('the first query on a nav mesh can be inside a walk', () => {
+    const world = createWorld();
+    const Walker = trait({ x: 1, reached: false });
+    world.spawn(Walker);
+    world.spawn(Walker({ x: 5 }));
+    buildFloors(world, 6, [0]);
+    const path = createPath();
+    world.query(Walker).each((walker) => {
+        const error = findPath(path, world, [walker.x, 0, 1], [3, 0, 5], [1, 1, 1], ANY_FILTER);
+        walker.reached = error === null && path.complete;
+    });
+    expect(world.query(Walker).map((walker) => walker.get(Walker)!.reached)).toEqual([true, true]);
     world.destroy();
 });
 
@@ -206,12 +216,13 @@ test('a reference is not valid for what replaces its node', () => {
     const find = (out: typeof before) => findNearestPoly(out, world, [1, 0, 1], [1, 1, 1], ANY_FILTER);
     const rowOf = (ref: typeof before.ref) => ref.get(Node)!.row;
 
+    const { addTile, removeTile, setFlags } = navMeshActions(world);
     // A tile that takes the place and the rows of another one, and then a whole nav mesh.
-    const replacements = [() => addTile(world, removeTile(world, 0, 0, 0)!), () => buildFloors(world, 14, [0])];
+    const replacements = [() => addTile(removeTile(0, 0, 0)!), () => buildFloors(world, 14, [0])];
     for (const replace of replacements) {
         find(before);
         const row = rowOf(before.ref);
-        setFlags(world, before.ref, 5);
+        setFlags(before.ref, 5);
         expect(getFlags(world, before.ref)).toBe(5);
         const nodes = world.query(Node).length;
         replace();
@@ -222,7 +233,7 @@ test('a reference is not valid for what replaces its node', () => {
 
         expect(row).toBeLessThan(nodes);
         expect(isValid(world, before.ref)).toBe(false);
-        expect(setFlags(world, before.ref, 7)).toBe(false);
+        expect(setFlags(before.ref, 7)).toBe(false);
         expect(findNodePath(createNodePath(), world, before.ref, after.ref, after.position, after.position, ANY_FILTER)).toBe(
             false,
         );
@@ -255,11 +266,12 @@ test('a crowd can be empty, off the nav mesh, or lose the nav mesh', () => {
     expect(agent.has(Walking)).toBe(true);
     expect(agent.get(Motion)!.position[0]).toBeGreaterThan(1);
 
-    const tile = removeTile(world, 0, 0, 0)!;
+    const { addTile, removeTile } = navMeshActions(world);
+    const tile = removeTile(0, 0, 0)!;
     expect(isValid(world, target.ref)).toBe(false);
     updateCrowd(world, 1 / 60);
     expect(agent.has(OffNavMesh)).toBe(true);
-    addTile(world, tile);
+    addTile(tile);
     for (let i = 0; i < 5; i++) updateCrowd(world, 1 / 60);
 
     agent.destroy();
@@ -273,7 +285,7 @@ test('queries see the tiles that are added after the tables have grown', () => {
     const size = 19;
     const source = createWorld();
     const positions = [0, 0, 0, 0, 0, size, size, 0, size, size, 0, 0];
-    generateTiledNavMesh(source, positions, [0, 1, 2, 0, 2, 3], { ...options, tileSize: 16 });
+    generateActions(source).generateTiledNavMesh(positions, [0, 1, 2, 0, 2, 3], { ...options, tileSize: 16 });
     const tiles = getTileData(source);
     const { originX, originY, originZ, tileWidth, tileHeight } = source.get(TileGrid)!;
     const centerOf = ({ x, y }: { x: number; y: number }): Vec3 => [
@@ -291,22 +303,21 @@ test('queries see the tiles that are added after the tables have grown', () => {
     const [first, last] = [centerOf(inside[0]), centerOf(inside[inside.length - 1])];
 
     const world = createWorld();
+    const { addTile, addOffMeshConnection } = navMeshActions(world);
+    const { takeSlicedSearch, startSlicedSearch, updateSlicedSearch, finishSlicedSearch } = queryActions(world);
     createNavMesh(world, [originX, originY, originZ], tileWidth, tileHeight);
     // This can only be attached when the first and the last tile are there. Until then every new tile looks for its ends.
     const connection = { start: first, end: last, radius: 0.3, bidirectional: true, flags: 1, area: 0 };
-    const attached = addOffMeshConnection(world, connection);
+    const attached = addOffMeshConnection(connection);
     const tables = [Nodes, Points, Links, Visits, TileBounds] as const;
     const arrays = () => tables.map((trait) => Object.values(world.get(trait)!.columns)[0]);
     const growths = tables.map(() => 0);
+    let before = arrays();
 
     inside.forEach((tile, i) => {
         const center = centerOf(tile);
         expect(findNearestPoly(nearest, world, center, half, DEFAULT_FILTER)).toBe(false);
-        const before = arrays();
-        addTile(world, tile);
-        arrays().forEach((array, table) => {
-            if (array !== before[table]) growths[table]++;
-        });
+        addTile(tile);
 
         // The new tile is there, in the same place as in a nav mesh that was made in one go.
         expect(findNearestPoly(nearest, world, center, half, DEFAULT_FILTER)).toBe(true);
@@ -326,21 +337,27 @@ test('queries see the tiles that are added after the tables have grown', () => {
 
         // More searches give the tables of the searches more rows.
         if (i % 12 === 5) {
-            const search = takeSlicedSearch(world);
-            startSlicedSearch(world, search, start.ref, nearest.ref, start.position, nearest.position);
-            while (search.has(InProgress)) updateSlicedSearch(world, search, 16);
+            const search = takeSlicedSearch();
+            startSlicedSearch(search, start.ref, nearest.ref, start.position, nearest.position);
+            while (search.has(InProgress)) updateSlicedSearch(search, 16);
             expect(search.has(Complete)).toBe(true);
-            expect(finishSlicedSearch(nodes, world, search)).toBe(true);
+            expect(finishSlicedSearch(nodes, search)).toBe(true);
             expect(nodes.complete).toBe(true);
         }
         expect(attached.has(Attached)).toBe(i === inside.length - 1);
+
+        const after = arrays();
+        after.forEach((array, table) => {
+            if (array !== before[table]) growths[table]++;
+        });
+        before = after;
     });
     // The queries above exercised repeated growth of every table.
     for (const count of growths) expect(count).toBeGreaterThanOrEqual(3);
 
     // With all tiles there, paths are the same as in the nav mesh that was made in one go.
-    for (const tile of tiles) if (!inside.includes(tile)) addTile(world, tile);
-    addOffMeshConnection(source, connection);
+    for (const tile of tiles) if (!inside.includes(tile)) addTile(tile);
+    navMeshActions(source).addOffMeshConnection(connection);
     for (const world_ of [world, source]) {
         const out = world_ === world ? path : expectedPath;
         expect(findPath(out, world_, first, last, half, DEFAULT_FILTER)).toBe(null);

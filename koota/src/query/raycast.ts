@@ -1,11 +1,11 @@
 import type { World } from 'koota';
 import { type Vec3, vec3 } from 'math';
+import type { QueryFilter } from '../nav-mesh/filter';
 import { isPartial, nodeRow, polyRow } from '../nav-mesh/nodes';
 import { NavMesh } from '../nav-mesh/traits';
+import { canEnter, moveCost } from '../nav-mesh/traversal';
 import type { int } from '../shared/integers';
 import { createRefList, isFiniteVec3, pushRef, type RefList } from '../shared/lists';
-import type { QueryFilter } from './filter';
-import { canEnter, moveCost } from './traversal';
 
 export type RaycastResult = {
     /** How far along the ray a wall was hit, from 0 to 1. `Number.MAX_VALUE` when the end was reached. */

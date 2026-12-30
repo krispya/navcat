@@ -2,11 +2,10 @@
 
 import type { Entity, World } from 'koota';
 import { type Vec3, vec3 } from 'math';
-import { reserveSearches } from '../query/search';
 import type { int } from '../shared/integers';
-import { releaseRow, takeRow } from '../shared/rows';
 import { reserve } from '../shared/tables';
-import { Areas, Details, Links, type NavMesh, Node, NodeLinks, Nodes, Openings, PartOf, Polygons, RowsInUse } from './traits';
+import { releaseRow, takeRow } from './rows';
+import { Areas, Details, Links, type NavMesh, Node, NodeLinks, Nodes, PartOf, Polygons } from './traits';
 
 /** Stands for no node. An entity is never -1. */
 export const NO_REF = -1 as Entity;
@@ -61,17 +60,15 @@ export function findLinkTo(navMesh: NavMesh, from: int, ref: number): number {
     return -1;
 }
 
-/** Makes space for `count` nodes, and for searches that visit all of them. */
+/** Makes space for `count` nodes. */
 export function reserveNodes(navMesh: NavMesh, count: number) {
     for (const trait of [Nodes, Areas, NodeLinks, Polygons, Details]) reserve(navMesh.world.get(trait)!, count);
-    // A node can be visited from inside its tile, and once for each side of the tile.
-    reserveSearches(navMesh, 1, count * 4);
 }
 
 /** Adds the node of an off-mesh connection. Returns its row. There has to be space for it, see `reserveNodes`. */
 export function allocateConnectionNode(navMesh: NavMesh, connection: Entity, area: number, flags: number): number {
-    const { world, nodes, areas, nodeLinks, polygons, details } = navMesh;
-    const index = takeRow(world.get(RowsInUse)!.nodes, nodes.nextUnused);
+    const { world, rows, nodes, areas, nodeLinks, polygons, details } = navMesh;
+    const index = takeRow(rows.nodes, nodes.nextUnused);
     areas.area[index] = area;
     areas.flags[index] = flags;
     nodeLinks.capacity[index] = 0;
@@ -92,7 +89,7 @@ export function allocateConnectionNode(navMesh: NavMesh, connection: Entity, are
 export function allocateNodes(navMesh: NavMesh, tile: Entity, areas: Uint8Array, flags: Int32Array, rows: Int32Array) {
     const { world, areas: nodeAreas, nodeLinks } = navMesh;
     const { entity: entities, nextUnused } = navMesh.nodes;
-    const { nodes: use } = world.get(RowsInUse)!;
+    const { nodes: use } = navMesh.rows;
     for (let poly = 0; poly < rows.length; poly++) {
         const index = takeRow(use, nextUnused);
         nodeAreas.area[index] = areas[poly];
@@ -107,18 +104,17 @@ export function allocateNodes(navMesh: NavMesh, tile: Entity, areas: Uint8Array,
 
 /** Destroys the node of a row. */
 export function releaseNode(navMesh: NavMesh, row: number) {
-    const { world, nodes, nodeLinks } = navMesh;
+    const { rows, nodes, nodeLinks } = navMesh;
     (nodes.entity[row] as Entity).destroy();
     nodes.entity[row] = NO_REF;
     nodeLinks.range[row * 2 + 1] = 0;
     nodeLinks.capacity[row] = 0;
-    releaseRow(world.get(RowsInUse)!.nodes, nodes.nextUnused, row);
+    releaseRow(rows.nodes, nodes.nextUnused, row);
 }
 
 /** Makes space for new links, by leaving out the ones that aren't used any more, and with more rows when that isn't enough. */
 export function reserveLinks(navMesh: NavMesh, count: number) {
-    const { world } = navMesh;
-    const rows = world.get(RowsInUse)!;
+    const { world, rows } = navMesh;
     const end = rows.links;
     if (end + count <= world.get(Links)!.count) return;
     const { range, capacity } = navMesh.nodeLinks;
@@ -154,10 +150,7 @@ function copyLinks({ links }: NavMesh, to: number, first: number, count: number)
 
 export function setLinkCapacity(navMesh: NavMesh, node: number, capacity: number) {
     reserveLinks(navMesh, capacity);
-    // The openings of an edge have a wall on both sides.
-    reserve(navMesh.world.get(Openings)!, capacity + 2);
-    const { nodeLinks } = navMesh;
-    const rows = navMesh.world.get(RowsInUse)!;
+    const { rows, nodeLinks } = navMesh;
     copyLinks(navMesh, rows.links, nodeLinks.range[node * 2], nodeLinks.range[node * 2 + 1]);
     nodeLinks.range[node * 2] = rows.links;
     nodeLinks.capacity[node] = capacity;

@@ -5,20 +5,17 @@
 // when the searches get more space.
 
 import { type Vec3, vec3 } from 'math';
+import type { QueryFilter } from '../nav-mesh/filter';
 import { INTERNAL_LINK, NO_REF } from '../nav-mesh/nodes';
-import { type NavMesh, OpenVisits, Searches, SearchPool, VisitSlots, Visits } from '../nav-mesh/traits';
+import type { NavMesh } from '../nav-mesh/traits';
+import { canEnter, moveCost } from '../nav-mesh/traversal';
 import type { int } from '../shared/integers';
 import { growRefs, pushRef, type RefList } from '../shared/lists';
-import { reserve } from '../shared/tables';
-import type { QueryFilter } from './filter';
 import { castRay } from './raycast';
-import { canEnter, moveCost } from './traversal';
+import type { QueryMemory } from './traits';
 
 /** Slightly less than 1, so that the estimate is never more than the real distance because of rounding. */
 const HEURISTIC_SCALE = 0.999;
-
-/** The search for queries that are done right away. Its visits are the first rows, so for this one an index is a row. */
-export const MAIN_SEARCH = 0;
 
 export const OPEN = 1;
 export const CLOSED = 2;
@@ -35,49 +32,8 @@ const position = vec3.create();
 const neighbourPosition = vec3.create();
 const parentPosition = vec3.create();
 
-/**
- * Makes space for `count` searches with at least `size` visits each. The nav mesh does this when it gets more nodes, because queries
- * can run inside a walk, where Koota waits with spawning until the end.
- */
-export function reserveSearches(navMesh: NavMesh, count: number, size: number) {
-    const { world, searches, visits, open, slots } = navMesh;
-    const pool = world.get(SearchPool)!;
-    const { count: lastCount, size: lastSize } = pool;
-    if (count <= lastCount && size <= lastSize) return;
-    pool.count = Math.max(count, lastCount);
-    if (size > lastSize) pool.size = Math.max(size, lastSize * 2);
-    reserve(world.get(Searches)!, pool.count);
-    for (const trait of [Visits, OpenVisits, VisitSlots]) reserve(world.get(trait)!, pool.count * pool.size);
-
-    // From the last one to the first, because each moves to rows after the ones it had.
-    for (let search = pool.count - 1; search >= 0; search--) {
-        const to = search * pool.size;
-        searches.first[search] = to;
-        if (search >= lastCount) {
-            slots.visit.fill(0, to, to + pool.size);
-            continue;
-        }
-        if (pool.size === lastSize) return;
-        const from = search * lastSize;
-        const end = from + searches.count[search];
-        visits.position.copyWithin(to * 3, from * 3, end * 3);
-        visits.cost.copyWithin(to, from, end);
-        visits.total.copyWithin(to, from, end);
-        visits.ref.copyWithin(to, from, end);
-        visits.node.copyWithin(to, from, end);
-        visits.parent.copyWithin(to, from, end);
-        visits.state.copyWithin(to, from, end);
-        visits.flags.copyWithin(to, from, end);
-        open.total.copyWithin(to, from, from + searches.openCount[search]);
-        open.visit.copyWithin(to, from, from + searches.openCount[search]);
-        slots.visit.copyWithin(to, from, from + lastSize);
-        slots.visit.fill(0, to + lastSize, to + pool.size);
-    }
-}
-
 /** Forgets the last search. */
-export function resetSearch(navMesh: NavMesh, search: int) {
-    const { world } = navMesh;
+export function resetSearch(memory: QueryMemory, search: int) {
     const {
         first: firsts,
         count: counts,
@@ -85,8 +41,8 @@ export function resetSearch(navMesh: NavMesh, search: int) {
         base: bases,
         best: bests,
         bestHeuristic: bestHeuristics,
-    } = navMesh.searches;
-    const { visit: slots } = navMesh.slots;
+    } = memory.searches;
+    const { visit: slots } = memory.slots;
     bases[search] += counts[search];
     counts[search] = 0;
     openCounts[search] = 0;
@@ -94,14 +50,14 @@ export function resetSearch(navMesh: NavMesh, search: int) {
     bestHeuristics[search] = Number.POSITIVE_INFINITY;
     if (bases[search] > 2 ** 30) {
         const first = firsts[search];
-        slots.fill(0, first, first + world.get(SearchPool)!.size);
+        slots.fill(0, first, first + memory.pool.size);
         bases[search] = 1;
     }
 }
 
 /** Adds a visit without checking whether the node was visited before. Returns its index. */
-export function addVisit(navMesh: NavMesh, search: int, node: int, at: Vec3, parent: int, flags: int): number {
-    const { first: firsts, count: counts, base: bases } = navMesh.searches;
+export function addVisit(memory: QueryMemory, search: int, node: int, at: Vec3, parent: int, flags: int): number {
+    const { first: firsts, count: counts, base: bases } = memory.searches;
     const {
         position: positions,
         cost: costs,
@@ -110,8 +66,8 @@ export function addVisit(navMesh: NavMesh, search: int, node: int, at: Vec3, par
         parent: parents,
         state: states,
         flags: visitFlags,
-    } = navMesh.visits;
-    const { visit: slots } = navMesh.slots;
+    } = memory.visits;
+    const { visit: slots } = memory.slots;
     const index = counts[search]++;
     const first = firsts[search];
     slots[first + node * 4] = bases[search] + index;
@@ -129,20 +85,21 @@ export function addVisit(navMesh: NavMesh, search: int, node: int, at: Vec3, par
 }
 
 /** Whether a node was visited, from inside its tile. */
-export function wasVisited(navMesh: NavMesh, search: int, node: int): boolean {
-    const { first: firsts, base: bases } = navMesh.searches;
-    const { visit: slots } = navMesh.slots;
+export function wasVisited(memory: QueryMemory, search: int, node: int): boolean {
+    const { first: firsts, base: bases } = memory.searches;
+    const { visit: slots } = memory.slots;
     return slots[firsts[search] + node * 4] >= bases[search];
 }
 
 /** Starts a path search from a node. */
-export function startSearch(navMesh: NavMesh, search: int, node: int, start: Vec3, end: Vec3) {
-    const { first: firsts, openCount: openCounts, best: bests, bestHeuristic: bestHeuristics } = navMesh.searches;
-    const { total: totals, ref: visitRefs } = navMesh.visits;
-    const { total: openTotals, visit: openVisits } = navMesh.open;
+export function startSearch(memory: QueryMemory, search: int, node: int, start: Vec3, end: Vec3) {
+    const { navMesh } = memory;
+    const { first: firsts, openCount: openCounts, best: bests, bestHeuristic: bestHeuristics } = memory.searches;
+    const { total: totals, ref: visitRefs } = memory.visits;
+    const { total: openTotals, visit: openVisits } = memory.open;
     const { entity: refs } = navMesh.nodes;
     const total = vec3.distance(start, end) * HEURISTIC_SCALE;
-    const index = addVisit(navMesh, search, node, start, -1, OPEN);
+    const index = addVisit(memory, search, node, start, -1, OPEN);
     const first = firsts[search];
     totals[first + index] = total;
     visitRefs[first + index] = refs[node];
@@ -161,7 +118,7 @@ export function startSearch(navMesh: NavMesh, search: int, node: int, start: Vec
  * uses the first one.
  */
 export function runSearch(
-    navMesh: NavMesh,
+    memory: QueryMemory,
     search: int,
     filter: QueryFilter,
     end: int,
@@ -169,6 +126,7 @@ export function runSearch(
     isSliced: boolean,
     limit: number,
 ): number {
+    const { navMesh } = memory;
     const {
         first: firsts,
         count: counts,
@@ -177,7 +135,7 @@ export function runSearch(
         best: bests,
         bestHeuristic: bestHeuristics,
         iterations: iterationCounts,
-    } = navMesh.searches;
+    } = memory.searches;
     const {
         position: positions,
         cost: costs,
@@ -187,9 +145,9 @@ export function runSearch(
         parent: parents,
         state: states,
         flags: visitFlags,
-    } = navMesh.visits;
-    const { visit: openVisits } = navMesh.open;
-    const { visit: slots } = navMesh.slots;
+    } = memory.visits;
+    const { visit: openVisits } = memory.open;
+    const { visit: slots } = memory.slots;
     const { entity: refs } = navMesh.nodes;
     const { range: ranges } = navMesh.nodeLinks;
     const { to: ends, edge: edges, position: middles } = navMesh.links;
@@ -214,7 +172,7 @@ export function runSearch(
         const currentIndex = openVisits[first];
         const current = first + currentIndex;
         openCount--;
-        if (openCount > 0) trickleDown(navMesh, first, openCount);
+        if (openCount > 0) trickleDown(memory, first, openCount);
         const node = visitNodes[current];
         visitFlags[current] = (visitFlags[current] & ~OPEN) | CLOSED;
         iterations++;
@@ -308,7 +266,7 @@ export function runSearch(
             } else {
                 openCount++;
             }
-            bubbleUp(navMesh, first, place, total, index);
+            bubbleUp(memory, first, place, total, index);
 
             if (heuristic < bestHeuristic) {
                 best = index;
@@ -329,7 +287,7 @@ export function runSearch(
  * there. Shortcuts are up to `maxDistance` long.
  */
 export function runAnyAngle(
-    navMesh: NavMesh,
+    memory: QueryMemory,
     search: int,
     filter: QueryFilter,
     end: int,
@@ -338,6 +296,7 @@ export function runAnyAngle(
     limit: number,
     maxDistance: number,
 ): number {
+    const { navMesh } = memory;
     const {
         first: firsts,
         count: counts,
@@ -346,7 +305,7 @@ export function runAnyAngle(
         best: bests,
         bestHeuristic: bestHeuristics,
         iterations: iterationCounts,
-    } = navMesh.searches;
+    } = memory.searches;
     const {
         position: positions,
         cost: costs,
@@ -356,21 +315,21 @@ export function runAnyAngle(
         parent: parents,
         state: states,
         flags: visitFlags,
-    } = navMesh.visits;
-    const { visit: openVisits } = navMesh.open;
-    const { visit: slots } = navMesh.slots;
+    } = memory.visits;
+    const { visit: openVisits } = memory.open;
+    const { visit: slots } = memory.slots;
     const { entity: refs } = navMesh.nodes;
     const { corners } = navMesh.polygons;
     const { range: ranges } = navMesh.nodeLinks;
     const { to: ends, edge: edges, position: middles } = navMesh.links;
     const { includeFlags, excludeFlags, passes, cost } = filter;
-    const { ray } = navMesh.scratch;
+    const { ray } = memory.scratch;
     const first = firsts[search];
     const base = bases[search];
     iterationCounts[search] = 0;
 
     while (iterationCounts[search] < limit) {
-        const currentIndex = popOpen(navMesh, search);
+        const currentIndex = popOpen(memory, search);
         if (currentIndex === -1) return EXHAUSTED;
         const current = first + currentIndex;
         iterationCounts[search]++;
@@ -460,7 +419,7 @@ export function runAnyAngle(
             } else {
                 openCounts[search]++;
             }
-            bubbleUp(navMesh, first, place, total, index);
+            bubbleUp(memory, first, place, total, index);
             if (heuristic < bestHeuristics[search]) {
                 bests[search] = index;
                 bestHeuristics[search] = heuristic;
@@ -471,10 +430,10 @@ export function runAnyAngle(
 }
 
 /** Puts a visit in the open list, or moves it up after its total became less. */
-export function pushOpen(navMesh: NavMesh, search: int, index: int, total: number) {
-    const { first: firsts, openCount: openCounts } = navMesh.searches;
-    const { total: totals, flags: visitFlags } = navMesh.visits;
-    const { visit: openVisits } = navMesh.open;
+export function pushOpen(memory: QueryMemory, search: int, index: int, total: number) {
+    const { first: firsts, openCount: openCounts } = memory.searches;
+    const { total: totals, flags: visitFlags } = memory.visits;
+    const { visit: openVisits } = memory.open;
     const first = firsts[search];
     const visit = first + index;
     totals[visit] = total;
@@ -486,27 +445,28 @@ export function pushOpen(navMesh: NavMesh, search: int, index: int, total: numbe
         visitFlags[visit] |= OPEN;
         openCounts[search]++;
     }
-    bubbleUp(navMesh, first, place, total, index);
+    bubbleUp(memory, first, place, total, index);
 }
 
 /** Takes the visit with the lowest total from the open list, and closes it. Returns -1 when the list is empty. */
-export function popOpen(navMesh: NavMesh, search: int): number {
-    const { first: firsts, openCount: openCounts } = navMesh.searches;
-    const { flags: visitFlags } = navMesh.visits;
-    const { visit: openVisits } = navMesh.open;
+export function popOpen(memory: QueryMemory, search: int): number {
+    const { first: firsts, openCount: openCounts } = memory.searches;
+    const { flags: visitFlags } = memory.visits;
+    const { visit: openVisits } = memory.open;
     if (openCounts[search] === 0) return -1;
     const first = firsts[search];
     const index = openVisits[first];
     const openCount = --openCounts[search];
-    if (openCount > 0) trickleDown(navMesh, first, openCount);
+    if (openCount > 0) trickleDown(memory, first, openCount);
     visitFlags[first + index] = (visitFlags[first + index] & ~OPEN) | CLOSED;
     return index;
 }
 
 /** Fills `out` with the nodes from the start to a visit. */
-export function traceSearch(navMesh: NavMesh, out: RefList, search: int, index: int, isSliced = false) {
-    const { first: firsts } = navMesh.searches;
-    const { ref: visitRefs, node: visitNodes, parent: parents } = navMesh.visits;
+export function traceSearch(memory: QueryMemory, out: RefList, search: int, index: int, isSliced = false) {
+    const { navMesh } = memory;
+    const { first: firsts } = memory.searches;
+    const { ref: visitRefs, node: visitNodes, parent: parents } = memory.visits;
     const { entity: refs } = navMesh.nodes;
     const first = firsts[search];
     let length = 0;
@@ -520,11 +480,19 @@ export function traceSearch(navMesh: NavMesh, out: RefList, search: int, index: 
 }
 
 /** Like `traceSearch`, filling in the polygons that shortcuts go through. */
-export function traceShortcuts(navMesh: NavMesh, out: RefList, search: int, index: int, filter: QueryFilter, isSliced: boolean) {
-    const { first: firsts } = navMesh.searches;
-    const { position: positions, ref: visitRefs, node: visitNodes, parent: parents, flags: visitFlags } = navMesh.visits;
+export function traceShortcuts(
+    memory: QueryMemory,
+    out: RefList,
+    search: int,
+    index: int,
+    filter: QueryFilter,
+    isSliced: boolean,
+) {
+    const { navMesh } = memory;
+    const { first: firsts } = memory.searches;
+    const { position: positions, ref: visitRefs, node: visitNodes, parent: parents, flags: visitFlags } = memory.visits;
     const { entity: refs } = navMesh.nodes;
-    const { ray } = navMesh.scratch;
+    const { ray } = memory.scratch;
     const first = firsts[search];
     const refOf = (visit: number) => (isSliced ? visitRefs[visit] : refs[visitNodes[visit]]);
     const trail: number[] = [];
@@ -555,8 +523,8 @@ function firstLinkTo(navMesh: NavMesh, first: int, to: int): number {
 }
 
 /** Moves a visit up from a place in the heap that starts at `first`. */
-function bubbleUp(navMesh: NavMesh, first: int, place: int, total: number, visit: int) {
-    const { total: openTotals, visit: openVisits } = navMesh.open;
+function bubbleUp(memory: QueryMemory, first: int, place: int, total: number, visit: int) {
+    const { total: openTotals, visit: openVisits } = memory.open;
     let i = place;
     while (i > 0) {
         const parent = (i - 1) >> 1;
@@ -571,8 +539,8 @@ function bubbleUp(navMesh: NavMesh, first: int, place: int, total: number, visit
 }
 
 /** Fills the first place of a heap with the visit right after its end, and moves that to where it belongs. */
-function trickleDown(navMesh: NavMesh, first: int, count: int) {
-    const { total: openTotals, visit: openVisits } = navMesh.open;
+function trickleDown(memory: QueryMemory, first: int, count: int) {
+    const { total: openTotals, visit: openVisits } = memory.open;
     const total = openTotals[first + count];
     const visit = openVisits[first + count];
     // The last visit most likely belongs near the bottom. Moving the lesser children up all the way takes more moves than

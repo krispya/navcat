@@ -3,10 +3,8 @@
 import type { Entity, World } from 'koota';
 import { vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
-import { releaseRow, takeRow } from '../shared/rows';
 import { reserve } from '../shared/tables';
 import { BV, BV_INDEX } from './bv-tree';
-import { attachConnections } from './connections';
 import {
     addLink,
     allocateNodes,
@@ -19,6 +17,7 @@ import {
     reserveLinks,
     reserveNodes,
 } from './nodes';
+import { releaseRow, takeRow } from './rows';
 import {
     EXTERNAL_EDGE,
     POLY,
@@ -37,10 +36,8 @@ import {
     FoundTiles,
     type NavMesh,
     Neighbours,
-    Openings,
     OutlineEdges,
     Points,
-    RowsInUse,
     Tile,
     TileAt,
     TileBounds,
@@ -139,13 +136,10 @@ export function nodesOf(navMesh: NavMesh, tile: number): Int32Array {
 
 // --- adding and removing tiles ---
 
-/** `addTile` for the tables of a nav mesh. */
+/** Adds a tile, and connects it to its neighbours. There can't be one at the same position and layer. */
 export function insertTile(navMesh: NavMesh, data: TileData) {
-    const { world, tilePositions } = navMesh;
+    const { world, rows, tilePositions } = navMesh;
     const { x, y, layer, polyCount } = data;
-    deleteTile(navMesh, x, y, layer);
-
-    const rows = world.get(RowsInUse)!;
     if (rows.tiles.unused === 0) reserveTiles(navMesh, rows.tiles.count + 1);
     const tile = takeRow(rows.tiles, navMesh.tiles.nextUnused);
     tilePositions.x[tile] = x;
@@ -181,11 +175,9 @@ export function insertTile(navMesh: NavMesh, data: TileData) {
             connectTiles(navMesh, other, others, tile, nodes, (side + 4) & 7);
         }
     }
-
-    attachConnections(navMesh);
 }
 
-/** `removeTile` for the tables of a nav mesh. */
+/** Removes a tile. Returns what it was made from, or `null` when there is no tile. */
 export function deleteTile(navMesh: NavMesh, x: number, y: number, layer: number): TileData | null {
     const tile = tileAt(navMesh, x, y, layer);
     if (tile === -1) return null;
@@ -203,9 +195,7 @@ export function deleteTile(navMesh: NavMesh, x: number, y: number, layer: number
     tileRows.polys[tile * 2 + 1] = 0;
     entity.destroy();
     tiles.entity[tile] = NO_REF;
-    releaseRow(navMesh.world.get(RowsInUse)!.tiles, tiles.nextUnused, tile);
-
-    attachConnections(navMesh);
+    releaseRow(navMesh.rows.tiles, tiles.nextUnused, tile);
     return data;
 }
 
@@ -217,8 +207,7 @@ function reserveTiles(navMesh: NavMesh, count: number) {
 
 /** Copies the geometry of a tile into the tables of the nav mesh. */
 function storeTile(navMesh: NavMesh, tile: number, data: TileData) {
-    const { world } = navMesh;
-    const rows = world.get(RowsInUse)!;
+    const { world, rows } = navMesh;
     navMesh.tileSources.data[tile] = data;
     const isFull =
         rows.polys + data.polyCount > world.get(TileNodes)!.count ||
@@ -233,8 +222,7 @@ function storeTile(navMesh: NavMesh, tile: number, data: TileData) {
 
 /** Copies the geometry of all tiles again, to larger tables and leaving out removed tiles. */
 function repack(navMesh: NavMesh) {
-    const { world } = navMesh;
-    const rows = world.get(RowsInUse)!;
+    const { world, rows } = navMesh;
     const sources = navMesh.tileSources.data.slice(0, rows.tiles.count);
     let polys = 0;
     let points = 0;
@@ -280,8 +268,7 @@ function repack(navMesh: NavMesh) {
 }
 
 function appendTile(navMesh: NavMesh, tile: number, data: TileData) {
-    const { points, faces, edges, bvNodes, tileBounds, tileRows } = navMesh;
-    const rows = navMesh.world.get(RowsInUse)!;
+    const { rows, points, faces, edges, bvNodes, tileBounds, tileRows } = navMesh;
     tileRows.polys[tile * 2] = rows.polys;
     tileRows.polys[tile * 2 + 1] = data.polyCount;
     tileRows.points[tile] = rows.points;
@@ -364,25 +351,15 @@ function disconnectTile(navMesh: NavMesh, from: number, to: number) {
 
 /** Connects the polygons inside a tile. */
 function connectInside(navMesh: NavMesh, tile: number, nodes: Int32Array) {
+    const { rows } = navMesh;
     const { node: neighbours } = navMesh.neighbours;
     const { points, starts, polys, portals, polyCount } = navMesh.tileSources.data[tile]!;
     const firstNeighbour = navMesh.tileRows.neighbours[tile];
     // Every polygon gets space for a link across each edge inside the tile, and for two across each edge on its side.
     let total = (portals.length / 3) * 2;
-    let most = 0;
-    for (let poly = 0, portal = 0; poly < polyCount; poly++) {
-        let capacity = 0;
-        for (let nei = firstNeighbour + starts[poly]; nei < firstNeighbour + starts[poly + 1]; nei++)
-            capacity += +(neighbours[nei] >= 0);
-        total += capacity;
-        for (; portal < portals.length && portals[portal] === poly; portal += 3) capacity += 2;
-        most = Math.max(most, capacity);
-    }
+    for (let nei = firstNeighbour; nei < firstNeighbour + starts[polyCount]; nei++) total += +(neighbours[nei] >= 0);
     reserveLinks(navMesh, total);
-    // The openings of an edge have a wall on both sides.
-    reserve(navMesh.world.get(Openings)!, most + 2);
 
-    const rows = navMesh.world.get(RowsInUse)!;
     const { range, capacity: capacities } = navMesh.nodeLinks;
     const { to: ends, edge: edges, position, left, right } = navMesh.links;
     let link = rows.links;

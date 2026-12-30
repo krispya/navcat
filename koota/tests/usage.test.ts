@@ -9,7 +9,7 @@ import {
     crowdActions,
     findNearestPoly,
     findPath,
-    generateSoloNavMesh,
+    generateActions,
     isAgentAtTarget,
     Motion,
     ObstacleAvoidance,
@@ -38,7 +38,7 @@ const options = {
 
 test('finds a path and moves agents', () => {
     const world = createWorld();
-    generateSoloNavMesh(world, positions, indices, options);
+    generateActions(world).generateSoloNavMesh(positions, indices, options);
     const filter = createFilter();
 
     // Results are written to an object that can be used again.

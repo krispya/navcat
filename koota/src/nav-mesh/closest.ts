@@ -1,15 +1,15 @@
 import type { Entity, World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
-import { BV, BV_INDEX, BV_LIMIT, BV_MAX, BV_MIN, BV_Y, GUARD, pack } from '../nav-mesh/bv-tree';
-import { findLink, NO_REF, nodeRow, polyRow } from '../nav-mesh/nodes';
-import { DETAIL_EDGE_BOUNDARY } from '../nav-mesh/tile';
-import { collectTiles } from '../nav-mesh/tiles';
-import { NavMesh } from '../nav-mesh/traits';
 import { closestT, lerpPoints } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { isFiniteVec3, pushRef, type RefList } from '../shared/lists';
+import { BV, BV_INDEX, BV_LIMIT, BV_MAX, BV_MIN, BV_Y, GUARD, pack } from './bv-tree';
 import type { QueryFilter } from './filter';
+import { findLink, NO_REF, nodeRow, polyRow } from './nodes';
+import { DETAIL_EDGE_BOUNDARY } from './tile';
+import { collectTiles } from './tiles';
+import { NavMesh } from './traits';
 import { canEnter } from './traversal';
 
 /** Slack on the distance to the bounds of a polygon, so that a rounding error can't wrongly skip it. */
@@ -446,17 +446,4 @@ export function getPortalPoints(left: Vec3, right: Vec3, world: World, from: num
     vec3.fromBuffer(left, lefts, link * 3);
     vec3.fromBuffer(right, rights, link * 3);
     return true;
-}
-
-/** Calls `visit` with the reference of every node that a node has a link to. */
-export function forEachLink(world: World, ref: number, visit: (ref: Entity) => void) {
-    const navMesh = world.get(NavMesh)!;
-    const { entity: refs } = navMesh.nodes;
-    const { range: ranges } = navMesh.nodeLinks;
-    const { to: ends } = navMesh.links;
-    const node = nodeRow(navMesh, ref);
-    if (node === -1) return;
-    const first = ranges[node * 2];
-    const end = first + ranges[node * 2 + 1];
-    for (let link = first; link < end; link++) visit(refs[ends[link]] as Entity);
 }

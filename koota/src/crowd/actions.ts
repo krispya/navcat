@@ -1,29 +1,18 @@
-import { createActions, type Entity, system } from 'koota';
+import { createActions, type Entity } from 'koota';
 import { type Vec3, vec3 } from 'math';
+import { createNearestPoly, findNearestPoly } from '../nav-mesh/closest';
+import { DEFAULT_FILTER, type QueryFilter } from '../nav-mesh/filter';
 import { NO_REF } from '../nav-mesh/nodes';
-import { createNearestPoly, findNearestPoly } from '../query/closest';
-import { DEFAULT_FILTER, type QueryFilter } from '../query/filter';
+import { queryActions } from '../query/actions';
 import { createWallSegments } from '../query/neighbourhood';
 import { createNodePath } from '../query/node-path';
 import { createRaycastResult } from '../query/raycast';
-import { takeSlicedSearch } from '../query/sliced-search';
-import { POINT_END } from '../query/straight-path';
+import { createStraightPath } from '../query/straight-path';
 import { createSurfaceMove } from '../query/surface';
 import { createRefList } from '../shared/lists';
 import { reserveAvoidance } from './avoidance';
-import { assignSlots, findNeighbours } from './bodies';
 import { resetPath } from './corridor';
-import { crossOffMeshConnections, integrate, resolveCollisions, updateCorridors } from './movement';
-import { checkPaths, findPaths, optimizeTopology, releasePathSearches } from './planning';
-import {
-    avoidObstacles,
-    enterOffMeshConnections,
-    separate,
-    shareVelocities,
-    steer,
-    updateCorners,
-    updateWalls,
-} from './steering';
+import { releasePathSearches } from './systems/planning';
 import {
     Agent,
     AgentOrder,
@@ -33,7 +22,6 @@ import {
     Crossing,
     Crowd,
     CrowdScratch,
-    Following,
     GridBodies,
     Idle,
     Locomotion,
@@ -63,11 +51,12 @@ export const crowdActions = createActions((world) => ({
         if (world.has(CrowdScratch)) return;
         world.add(
             CrowdScratch({
-                search: takeSlicedSearch(world),
+                search: queryActions(world).takeSlicedSearch(),
                 path: createNodePath(),
                 merged: createRefList(),
                 move: createSurfaceMove(),
                 ray: createRaycastResult(),
+                corners: createStraightPath(),
                 nearby: createRefList(),
                 walls: createWallSegments(),
             }),
@@ -135,38 +124,3 @@ export const crowdActions = createActions((world) => ({
         return true;
     },
 }));
-
-/** Whether the agent is within `threshold` of the end of its path. */
-export function isAgentAtTarget(agent: Entity, threshold: number): boolean {
-    if (!agent.has(Following)) return false;
-    const { count, positions, flags } = agent.get(Corners)!;
-    let end = agent.get(Corridor)!.target as Vec3;
-    if (count > 0) {
-        if ((flags[count - 1] & POINT_END) === 0) return false;
-        end = vec3.fromBuffer(vec3.create(), positions, count * 3 - 3);
-    } else if (!agent.has(Walking)) {
-        return false;
-    }
-    // A walking agent without corners is right at the end of its path: corners that are too close are left out.
-    return vec3.distance(agent.get(Motion)!.position as Vec3, end) <= threshold;
-}
-
-/** Moves all agents. */
-export const updateCrowd = system((world, dt: number) => {
-    assignSlots(world);
-    checkPaths(world, dt);
-    optimizeTopology(world, dt);
-    findPaths(world, dt);
-    findNeighbours(world);
-    updateWalls(world);
-    updateCorners(world);
-    enterOffMeshConnections(world);
-    steer(world);
-    separate(world);
-    shareVelocities(world);
-    avoidObstacles(world);
-    integrate(world, dt);
-    resolveCollisions(world);
-    updateCorridors(world);
-    crossOffMeshConnections(world, dt);
-});

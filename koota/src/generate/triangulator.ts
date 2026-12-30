@@ -148,7 +148,7 @@ export function triangulate(
                 const p = turn(cx, cz, dx, dz, px, pz);
                 const q = turn(cx, cz, dx, dz, qx, qz);
                 if (isStrict === 0) {
-                    // Like `crossesProperly`.
+                    // They cross at a point inside both.
                     if (before * side < 0 && p * q < 0) return 0;
                 } else if (p * q <= 0) {
                     // Like `crosses`. A crossing, or a point of one on the line through the other.

@@ -3,8 +3,10 @@
 import { createWorld, type Entity, type World } from 'koota';
 import type { Vec3 } from 'math';
 import { createRandom } from '../../rust/tests/parity/scenes';
+import { crowdActions } from '../src/crowd/actions';
 import { avoidBody, avoidWall, reserveAvoidance, sampleAdaptive, sampleGrid, startAvoidance } from '../src/crowd/avoidance';
-import { crowdActions, isAgentAtTarget, updateCrowd } from '../src/crowd/crowd';
+import { isAgentAtTarget } from '../src/crowd/corridor';
+import { updateCrowd } from '../src/crowd/schedule';
 import {
     AvoidedBodies,
     AvoidedWalls,
@@ -33,8 +35,8 @@ import {
     Walking,
     Walls,
 } from '../src/crowd/traits';
-import { createNearestPoly } from '../src/query/closest';
-import { DEFAULT_FILTER } from '../src/query/filter';
+import { createNearestPoly } from '../src/nav-mesh/closest';
+import { DEFAULT_FILTER } from '../src/nav-mesh/filter';
 import { findRandomPoint, findRandomPointAroundCircle } from '../src/query/random';
 import { nameOf, namesOf } from './names';
 import type { Sections } from './parity';

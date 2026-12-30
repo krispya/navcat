@@ -9,8 +9,10 @@ import type { Box3 } from 'math/shapes';
 import { raiseBox } from '../../rust/benches/edit';
 import { bench, MEASURE, median, only, print, quick, WARMUP } from '../../rust/benches/harness';
 import { createBoxes, createRandom, loadNavTest, type Scene } from '../../rust/tests/parity/scenes';
-import { crowdActions, updateCrowd } from '../src/crowd/crowd';
+import { crowdActions } from '../src/crowd/actions';
+import { updateCrowd } from '../src/crowd/schedule';
 import { Motion, ObstacleAvoidance, Separation } from '../src/crowd/traits';
+import { generateActions } from '../src/generate/actions';
 import { erodeWalkableArea } from '../src/generate/areas';
 import { buildCompactHeightfield } from '../src/generate/compact-heightfield';
 import { buildContours } from '../src/generate/contours';
@@ -18,38 +20,33 @@ import { filterLedgeSpans, filterLowHangingWalkableObstacles, filterWalkableLowH
 import { calculateGridSize, createHeightfield, sortSpans } from '../src/generate/heightfield';
 import { calculateMeshBounds, markWalkableTriangles } from '../src/generate/input-mesh';
 import { clearLogs } from '../src/generate/logs';
-import { generateSoloNavMesh, generateTiledNavMesh, type NavMeshOptions } from '../src/generate/nav-mesh';
 import { buildPolyMesh } from '../src/generate/poly-mesh';
 import { buildPolyMeshDetail } from '../src/generate/poly-mesh-detail';
 import { rasterizeTriangles } from '../src/generate/rasterize-triangles';
 import { buildDistanceField, buildLayerRegions, buildRegions, buildRegionsMonotone } from '../src/generate/regions';
 import { polyMeshDetailToTileDetail, polyMeshToTilePolys } from '../src/generate/tile-polys';
-import { DetailVertices, PolyMesh } from '../src/generate/traits';
-import { addTile, createNavMesh } from '../src/nav-mesh/nav-mesh';
-import { createTile } from '../src/nav-mesh/tile';
-import { InProgress, NavMesh, RowsInUse } from '../src/nav-mesh/traits';
+import { DetailVertices, type NavMeshOptions, PolyMesh } from '../src/generate/traits';
+import { navMeshActions } from '../src/nav-mesh/actions';
 import {
     createClosestPoint,
     createNearestPoly,
     findNearestPoly,
     getClosestPointOnPoly,
     queryPolygons,
-} from '../src/query/closest';
-import { DEFAULT_FILTER } from '../src/query/filter';
+} from '../src/nav-mesh/closest';
+import { DEFAULT_FILTER } from '../src/nav-mesh/filter';
+import { createTile } from '../src/nav-mesh/tile';
+import { NavMesh, RowsInUse } from '../src/nav-mesh/traits';
+import { queryActions } from '../src/query/actions';
 import { createWallSegments, findLocalNeighbourhood, getWallSegments } from '../src/query/neighbourhood';
 import { createNodePath, findNodePath } from '../src/query/node-path';
 import { createPath, findPath, findSmoothPath } from '../src/query/path';
 import { findRandomPoint, findRandomPointAroundCircle } from '../src/query/random';
 import { createRaycastResult, raycast } from '../src/query/raycast';
-import {
-    finishSlicedSearch,
-    releaseSlicedSearch,
-    startSlicedSearch,
-    takeSlicedSearch,
-    updateSlicedSearch,
-} from '../src/query/sliced-search';
 import { createStraightPath, findStraightPath, type PathPoints } from '../src/query/straight-path';
 import { createSurfaceMove, moveAlongSurface } from '../src/query/surface';
+import { InProgress } from '../src/query/traits';
+import { createNavMesh } from '../src/setup';
 import { createRefList } from '../src/shared/lists';
 
 const options: NavMeshOptions = {
@@ -132,8 +129,7 @@ const benchSteps = (scene: string, { positions, indices }: Scene) => {
         time('build and add tile', () => {
             const polys = polyMeshToTilePolys(world);
             createNavMesh(world, [b[0], b[1], b[2]], b[3] - b[0], b[5] - b[2]);
-            addTile(
-                world,
+            navMeshActions(world).addTile(
                 createTile(world, {
                     x: 0,
                     y: 0,
@@ -167,11 +163,11 @@ const benchGenerate = (name: string, scene: Scene) => {
     const { positions, indices } = scene;
     const kept = createWorld();
     const solo = (world: World) => {
-        generateSoloNavMesh(world, positions, indices, options);
+        generateActions(world).generateSoloNavMesh(positions, indices, options);
         return countLinks(world);
     };
     const tiled = (world: World) => {
-        generateTiledNavMesh(world, positions, indices, tiledOptions);
+        generateActions(world).generateTiledNavMesh(positions, indices, tiledOptions);
         return countLinks(world);
     };
     bench(`generate/${name}/solo`, 1, () => buildIn(kept, solo));
@@ -261,15 +257,17 @@ const benchQueries = (scene: string, getWorld: () => World) => {
         return total;
     });
     add('sliced search across the mesh', BATCH, () => {
-        const search = takeSlicedSearch(world);
+        const { takeSlicedSearch, startSlicedSearch, updateSlicedSearch, finishSlicedSearch, releaseSlicedSearch } =
+            queryActions(world);
+        const search = takeSlicedSearch();
         let total = 0;
         for (const { a, b } of far) {
-            startSlicedSearch(world, search, a.ref, b.ref, a.position, b.position, filter);
-            while (search.has(InProgress)) updateSlicedSearch(world, search, 50);
-            finishSlicedSearch(nodePath, world, search);
+            startSlicedSearch(search, a.ref, b.ref, a.position, b.position, filter);
+            while (search.has(InProgress)) updateSlicedSearch(search, 50);
+            finishSlicedSearch(nodePath, search);
             total += nodePath.nodes.length;
         }
-        releaseSlicedSearch(world, search);
+        releaseSlicedSearch(search);
         return total;
     });
     const paths = far.map(({ a, b }) => {
@@ -444,12 +442,12 @@ const navTestScene = loadNavTest();
 const worldScene = createBoxes(42, 300, 50);
 const navTest = cached(() => {
     const world = createWorld();
-    generateSoloNavMesh(world, navTestScene.positions, navTestScene.indices, options);
+    generateActions(world).generateSoloNavMesh(navTestScene.positions, navTestScene.indices, options);
     return world;
 });
 const boxes = cached(() => {
     const world = createWorld();
-    generateTiledNavMesh(world, worldScene.positions, worldScene.indices, tiledOptions);
+    generateActions(world).generateTiledNavMesh(worldScene.positions, worldScene.indices, tiledOptions);
     return world;
 });
 benchGenerate('nav-test', navTestScene);
@@ -461,9 +459,9 @@ for (const name of ['edit/world/full', 'edit/world/incremental']) {
     const world = createWorld();
     const { raised, changed } = raiseBox(worldScene);
     const bounds = name === 'edit/world/incremental' ? changed : undefined;
-    generateTiledNavMesh(world, worldScene.positions, worldScene.indices, tiledOptions);
+    generateActions(world).generateTiledNavMesh(worldScene.positions, worldScene.indices, tiledOptions);
     const build = (scene: Scene) => {
-        generateTiledNavMesh(world, scene.positions, scene.indices, tiledOptions, bounds);
+        generateActions(world).generateTiledNavMesh(scene.positions, scene.indices, tiledOptions, bounds);
         return countLinks(world);
     };
     bench(name, 2, () => build(raised) * 1e6 + build(worldScene));

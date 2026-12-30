@@ -1,24 +1,8 @@
 import { Or, R, Self, system } from 'koota';
 import { vec3 } from 'math';
-import { firstOf, movePosition, resetPath } from './corridor';
-import {
-    Agent,
-    Bodies,
-    Corridor,
-    Crossing,
-    CrowdScratch,
-    Idle,
-    Locomotion,
-    Motion,
-    NearbyBodies,
-    PathFilter,
-    Slot,
-    Steered,
-    Walking,
-} from './traits';
+import { firstOf, movePosition, resetPath } from '../corridor';
+import { Agent, Bodies, Corridor, CrowdScratch, Idle, Motion, NearbyBodies, PathFilter, Slot, Steered, Walking } from '../traits';
 
-/** Seconds to cross an off-mesh connection. */
-const CROSSING_DURATION = 0.5;
 const COLLISION_ITERATIONS = 4;
 const COLLISION_RESOLVE_FACTOR = 0.7;
 
@@ -137,24 +121,5 @@ export const updateCorridors = system((world) => {
             position.read(start);
             target.write(start);
             resetPath(path, firstOf(path));
-        });
-});
-
-/** Moves agents over off-mesh connections. */
-export const crossOffMeshConnections = system((world, dt: number) => {
-    world
-        .query(Crossing, R(Agent), Motion, Self)
-        .each((crossing, { autoTraverseOffMeshConnections }, { position, velocity, desiredVelocity }, agent) => {
-            if (!autoTraverseOffMeshConnections) return;
-            crossing.time += dt;
-            const { start, end } = crossing;
-            const isDone = crossing.time >= CROSSING_DURATION;
-            const t = crossing.time / CROSSING_DURATION;
-            for (let i = 0; i < 3; i++) {
-                position.set(i, isDone ? end.at(i) : start.at(i) + t * (end.at(i) - start.at(i)));
-                velocity.set(i, 0);
-                desiredVelocity.set(i, 0);
-            }
-            if (isDone) Locomotion.enter(agent, Walking);
         });
 });

@@ -6,13 +6,14 @@ Results are **bit-identical** to navcat and the Rust port. The tests compare dig
 
 This port is unpublished. It uses `koota@0.7.0-canary.b8afb79`, which has [tables as records](https://github.com/pmndrs/koota/pull/548). See [what they bring](#tables-as-records-measured). The times below were measured on `0.7.0-canary.8c54bf1`. The newer one is level with it: its [faster walks over typed columns](https://github.com/pmndrs/koota/pull/560) apply to six walks of a crowd, which are too small a part of an update to show.
 
-The [benchmarks](#benchmarks) and the comparison with [WebAssembly](#rust-as-webassembly) are of this version, measured on 29 December 2026. Sections that compare two ways to do something are of the version they were tried in, so their times differ from those tables.
+The [benchmarks](#benchmarks) and the comparison with [WebAssembly](#rust-as-webassembly) were measured on 29 December 2026, just before the source was split into [domains](#the-domains). Next to that version, the current one takes 0.6% longer for queries on average, and is level for crowds and builds. The largest difference is `getPolyWallSegments`, with 2% on `world` and 7% on `nav-test`, about 1.5 ns. Sections that compare two ways to do something are of the version they were tried in, so their times differ from those tables.
 
 ## Usage
 
 ```ts
 const world = createWorld();
-generateSoloNavMesh(world, positions, indices, options);
+const { generateSoloNavMesh } = generateActions(world);
+generateSoloNavMesh(positions, indices, options);
 
 // Results are written to an object that can be used again.
 const path = createPath();
@@ -34,18 +35,32 @@ updateCrowd(world, 1 / 60); // every frame
 
 ### Updating a tiled nav mesh
 
-Build once in a world, then pass the bounds of an edit to the same system.
+Build once in a world, then pass the bounds of an edit to the same action.
 
 ```ts
-generateTiledNavMesh(world, positions, indices, options);
+const { generateTiledNavMesh } = generateActions(world);
+generateTiledNavMesh(positions, indices, options);
 
 // After moving geometry, include both the old and new positions of every affected triangle.
-generateTiledNavMesh(world, positions, indices, options, changedBounds);
+generateTiledNavMesh(positions, indices, options, changedBounds);
 ```
 
 Pass the complete current geometry each time. `changedBounds` is a world-space box `[minX, minY, minZ, maxX, maxY, maxZ]`. The generator rebuilds the triangle index, then replaces only tiles whose padded bounds touch the box on the xz plane. A tile that becomes empty is removed. Polygons in untouched tiles keep their entities. Refresh any path that used a replaced polygon.
 
 Omitting the box, changing the scene bounds or changing any build setting triggers a full build. See [the edit tests](tests/tiled-updates.test.ts).
+
+## The domains
+
+| folder | what it owns | imports |
+| --- | --- | --- |
+| [`nav-mesh`](src/nav-mesh) | the polygons, tiles and off-mesh connections, and what is at a position | |
+| [`query`](src/query) | how to get from one place to another: searches, paths and rays | `nav-mesh` |
+| [`generate`](src/generate) | how a nav mesh is made from triangles | `nav-mesh`, `setup.ts` |
+| [`crowd`](src/crowd) | the agents that move over it | `nav-mesh`, `query` |
+
+Each folder has its data in `traits.ts` and its commands in `actions.ts`: `navMeshActions`, `queryActions`, `generateActions` and `crowdActions`. What changes the data of many things at once is a system. [`crowd/schedule.ts`](src/crowd/schedule.ts) has the order of those in `crowd/systems`, and a [build](src/generate/actions.ts) calls the steps in the other files of `generate`. Functions that only read, like a query, are neither.
+
+The nav mesh doesn't know about the queries on it. [`setup.ts`](src/setup.ts) has `createNavMesh`, which gives a world what both of them need.
 
 ## The data
 
@@ -59,18 +74,18 @@ There are no classes. Everything that outlives a call is in a trait, and a world
 | a tile | an entity with `Tile`, which has its row in the tables `TilePositions`, `TileBounds`, `TileRows` and `TileSources` |
 | the tiles at a position | the identifier `TileAt` |
 | an off-mesh connection | an entity with the machine `Attachment`: `Detached` or `Attached` |
-| a search that is spread out over time | an entity with `PathSearch` and the machine `SearchState`: `Ready`, `InProgress`, `Complete`, `Unreachable`, `Failed` |
+| a search that is spread out over time | an entity with `PathSearch`, which has its rows in the tables of [`query/traits.ts`](src/query/traits.ts), and the machine `SearchState`: `Ready`, `InProgress`, `Complete`, `Unreachable`, `Failed` |
 | an agent | an entity with the machines `Locomotion` (`Walking`, `Crossing`, `OffNavMesh`) and `Navigation` (`Idle`, `Steered`, `Requested`, `Waiting`, `Following`, `Lost`) |
 | the steps of a build: spans, regions, contours, meshes | a table per kind of element too, see [`generate/traits.ts`](src/generate/traits.ts) |
 | the grid, counts, scratch lists | small traits of the world |
 
 - **What has an identity is an entity, and everything else is a row.** Others refer to a polygon, a tile, a search or an agent, and it can have states and relations. A span or a corner is only ever reached by its index, so it is a row of a table that the world has as a trait: `trait([{ x: u16(0), y: u16(0) }])`. A step of a build adds the tables it fills and sets their size with `resize`, and `count` is how many there are.
-- **An entity is the identity, and a row is only where its data is.** What a query returns for a polygon is its entity, and that is what an agent keeps in its path. The entity is spawned and destroyed with its tile, so it isn't valid for what replaces it. Its data is in tables of the world, because a query jumps from one polygon to the next and reads only some of it. Rows stay where they are and are used again ([`shared/rows.ts`](src/shared/rows.ts)), so a link can have the row of the polygon it leads to. Only the tables of the nav mesh and a query that is running have rows.
+- **An entity is the identity, and a row is only where its data is.** What a query returns for a polygon is its entity, and that is what an agent keeps in its path. The entity is spawned and destroyed with its tile, so it isn't valid for what replaces it. Its data is in tables of the world, because a query jumps from one polygon to the next and reads only some of it. Rows stay where they are and are used again ([`nav-mesh/rows.ts`](src/nav-mesh/rows.ts)), so a link can have the row of the polygon it leads to. Only the tables of the nav mesh and a query that is running have rows.
 - **A query looks up a row once, where it starts.** `world.has(ref) ? ref.get(Node)?.row : -1` takes about 20 ns. After that it follows links from row to row. The string pull has a list of entities, and finds the link that leads to the next one instead of looking up each of them.
 - **The state holds its data.** Only `Crossing` has a start, an end and a time. Only `Waiting` has a search, and leaving that state gives the search back, also when the agent is destroyed.
-- **Queries share a view of the nav mesh.** The [`NavMesh` world trait](src/nav-mesh/traits.ts) holds the column objects for that world. Queries read it with `world.get(NavMesh)` and pass it to their helpers. Each column object stays live as its table grows. Resetting the world drops the view along with the tables.
+- **Queries share a view of the nav mesh.** The [`NavMesh` world trait](src/nav-mesh/traits.ts) holds the column objects for that world. Queries read it with `world.get(NavMesh)` and pass it to their helpers. Queries that search use `QueryMemory`, which has that view and the columns of the searches. Each column object stays live as its table grows. Resetting the world drops the view along with the tables.
 - **Not in traits**: what a query returns, which is a plain object of the caller; `TileData`, which is what a file with a tile would have; and a few vectors that a function needs for a moment.
-- **A query never spawns.** Inside a walk, Koota waits with new entities until the walk ends. So space for searches is made when the nav mesh changes. For the same reason, the path searches of a crowd, which change the state of their agent, run in loops over `query(...).toArray()`.
+- **A query never spawns or adds a trait.** Inside a walk, Koota waits with both until the walk ends. So a world gets the memory for queries together with its nav mesh. Koota doesn't wait with making a table larger, so a query does that itself when there are more nodes or links than before, [before it reads any array](src/query/memory.ts). The path searches of a crowd change the state of their agent, so they run in loops over `query(...).toArray()`.
 
 ### Entities as references, measured
 
@@ -123,7 +138,7 @@ Fields of a trait are separate arrays, and a tuple is one array. That is a choic
 
 ## How the source becomes fast
 
-A [build](src/generate/nav-mesh.ts) calls Koota systems in order. Each system reads the tables it needs and sizes the ones it writes. For example, [`erodeWalkableArea`](src/generate/areas.ts) reads the current span count and passes the arrays to a function that measures distance from obstacles.
+A [build](src/generate/actions.ts) calls Koota systems in order. Each system reads the tables it needs and sizes the ones it writes. For example, [`erodeWalkableArea`](src/generate/areas.ts) reads the current span count and passes the arrays to a function that measures distance from obstacles.
 
 Queries and crowd systems pass the nav mesh to ordinary functions. A function can follow links or visit neighbouring cells by index. It reads the arrays it needs for that call.
 

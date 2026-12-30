@@ -1,11 +1,11 @@
 // Off-mesh connections, and how they are attached to the nav mesh.
 
-import type { Entity, World } from 'koota';
+import type { Entity } from 'koota';
 import { type Vec3, vec3 } from 'math';
-import { nearestPoly } from '../query/closest';
-import { DEFAULT_FILTER } from '../query/filter';
+import { nearestPoly } from './closest';
+import { DEFAULT_FILTER } from './filter';
 import { addLink, allocateConnectionNode, nodeRow, releaseNode, removeLinks, reserveNodes } from './nodes';
-import { Attached, Attachment, Detached, NavMesh, OffMeshConnection, RowsInUse } from './traits';
+import { Attached, Attachment, Detached, type NavMesh, OffMeshConnection } from './traits';
 
 export type OffMeshConnectionParams = {
     start: Vec3;
@@ -17,37 +17,6 @@ export type OffMeshConnectionParams = {
     flags: number;
     area: number;
 };
-
-/**
- * Adds an off-mesh connection. It is attached to the nav mesh when there are polygons near both ends, now or after adding tiles
- * later. Then it is in the state `Attached`.
- */
-export function addOffMeshConnection(world: World, params: OffMeshConnectionParams): Entity {
-    const rows = world.get(RowsInUse)!;
-    const { start, end, radius, bidirectional, flags, area } = params;
-    const sequence = rows.connectionSequence++;
-    const connection = world.spawn(OffMeshConnection({ start, end, radius, bidirectional, flags, area, sequence }), Attachment);
-    attach(world.get(NavMesh)!, connection);
-    return connection;
-}
-
-/** Changes an off-mesh connection. Returns whether it is attached to the nav mesh. */
-export function updateOffMeshConnection(world: World, connection: Entity, params: OffMeshConnectionParams): boolean {
-    if (!connection.has(Attachment)) return false;
-    const { start, end, radius, bidirectional, flags, area } = params;
-    const navMesh = world.get(NavMesh)!;
-    detach(navMesh, connection);
-    connection.set(OffMeshConnection, { start, end, radius, bidirectional, flags, area });
-    return attach(navMesh, connection);
-}
-
-/** Removes an off-mesh connection. Returns whether there was one. */
-export function removeOffMeshConnection(world: World, connection: Entity): boolean {
-    if (!connection.has(Attachment)) return false;
-    detach(world.get(NavMesh)!, connection);
-    connection.destroy();
-    return true;
-}
 
 /** Attaches connections that lost one of their polygons, or got one, after the tiles changed. */
 export function attachConnections(navMesh: NavMesh) {
@@ -62,7 +31,8 @@ export function attachConnections(navMesh: NavMesh) {
 
 const bySequence = ({ sequence }: Readonly<{ sequence: number }>) => sequence;
 
-function attach(navMesh: NavMesh, connection: Entity): boolean {
+/** Adds the node of a connection when there are polygons near both ends. Returns whether there are. */
+export function attach(navMesh: NavMesh, connection: Entity): boolean {
     const { start, end, radius, bidirectional, flags, area } = connection.get(OffMeshConnection)!;
     const halfExtents = vec3.fromValues(radius, radius, radius);
     const position = vec3.create();
@@ -70,7 +40,7 @@ function attach(navMesh: NavMesh, connection: Entity): boolean {
     const to = nearestPoly(navMesh, position, end as Vec3, halfExtents, DEFAULT_FILTER);
     if (from === -1 || to === -1) return false;
 
-    reserveNodes(navMesh, navMesh.world.get(RowsInUse)!.nodes.count + 1);
+    reserveNodes(navMesh, navMesh.rows.nodes.count + 1);
     const node = allocateConnectionNode(navMesh, connection, area, flags);
     // The edge is 0 at the start of the connection, and 1 at the end.
     addLink(navMesh, from, node, 0, start as Vec3, start as Vec3, start as Vec3);
@@ -84,7 +54,8 @@ function attach(navMesh: NavMesh, connection: Entity): boolean {
     return true;
 }
 
-function detach(navMesh: NavMesh, connection: Entity) {
+/** Removes the node of a connection, if it has one. */
+export function detach(navMesh: NavMesh, connection: Entity) {
     const attached = connection.get(Attached);
     if (!attached) return;
     for (const ref of [attached.startRef, attached.endRef]) {

@@ -1,10 +1,11 @@
 // The Koota optimizer reads traits from files that import only packages, types, and files that import only packages themselves.
 
 import { type Entity, f64, i32, machine, trait, u8 } from 'koota';
-import { createFilter } from '../query/filter';
+import { createFilter } from '../nav-mesh/filter';
 import type { WallSegments } from '../query/neighbourhood';
 import type { NodePath } from '../query/node-path';
 import type { RaycastResult } from '../query/raycast';
+import type { StraightPath } from '../query/straight-path';
 import type { SurfaceMove } from '../query/surface';
 import { createRefList, type RefList } from '../shared/lists';
 
@@ -35,6 +36,8 @@ export type CrowdScratch = {
     merged: RefList;
     move: SurfaceMove;
     ray: RaycastResult;
+    /** the next corners on the path of an agent */
+    corners: StraightPath;
     /** the polygons around an agent, and their walls */
     nearby: RefList;
     walls: WallSegments;
@@ -241,8 +244,8 @@ export const Navigation = machine({
 // --- bodies ---
 
 /**
- * What agents need to know about each other. These are entities of their own, so that it doesn't matter which table an agent is in.
- * The body of an agent is in the row `Slot.index`.
+ * What agents need to know about each other, in one place, so that it doesn't matter which table an agent is in. The body of an agent is
+ * in the row `Slot.index`.
  */
 export const Bodies = trait([
     {

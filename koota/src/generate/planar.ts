@@ -14,25 +14,6 @@ export function turn(ax: number, az: number, bx: number, bz: number, cx: number,
     return (bx - ax) * (cz - az) - (cx - ax) * (bz - az);
 }
 
-/** Whether the segments `ab` and `cd` cross at a point inside both. */
-export function crossesProperly(
-    ax: number,
-    az: number,
-    bx: number,
-    bz: number,
-    cx: number,
-    cz: number,
-    dx: number,
-    dz: number,
-): boolean {
-    const c = turn(ax, az, bx, bz, cx, cz);
-    const d = turn(ax, az, bx, bz, dx, dz);
-    if (!((c < 0 && d > 0) || (c > 0 && d < 0))) return false;
-    const a = turn(cx, cz, dx, dz, ax, az);
-    const b = turn(cx, cz, dx, dz, bx, bz);
-    return (a < 0 && b > 0) || (a > 0 && b < 0);
-}
-
 /** Whether the segments `ab` and `cd` cross or touch. */
 export function crosses(ax: number, az: number, bx: number, bz: number, cx: number, cz: number, dx: number, dz: number): boolean {
     const c = turn(ax, az, bx, bz, cx, cz);

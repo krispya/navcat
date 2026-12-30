@@ -1,7 +1,7 @@
-// Generating nav meshes
-
 // Crowds
-export { crowdActions, isAgentAtTarget, updateCrowd } from './crowd/crowd';
+export { crowdActions } from './crowd/actions';
+export { isAgentAtTarget } from './crowd/corridor';
+export { updateCrowd } from './crowd/schedule';
 export {
     Agent,
     AgentOrder,
@@ -25,6 +25,8 @@ export {
     Waiting,
     Walking,
 } from './crowd/traits';
+// Generating nav meshes
+export { generateActions } from './generate/actions';
 export * from './generate/areas';
 export * from './generate/chunky-tri-mesh';
 export { BORDER_REGION, MULTIPLE_REGIONS, NO_VERTEX, NULL_AREA, WALKABLE_AREA } from './generate/common';
@@ -35,7 +37,6 @@ export { addSpan, calculateGridSize, createHeightfield, sortSpans } from './gene
 export * from './generate/input-mesh';
 export { clearLogs } from './generate/logs';
 export * from './generate/merge-positions';
-export { generateSoloNavMesh, generateTiledNavMesh, type NavMeshOptions, type TiledNavMeshOptions } from './generate/nav-mesh';
 export { buildPolyMesh } from './generate/poly-mesh';
 export { buildPolyMeshDetail } from './generate/poly-mesh-detail';
 export * from './generate/rasterize-shapes';
@@ -44,53 +45,7 @@ export { buildDistanceField, buildLayerRegions, buildRegions, buildRegionsMonoto
 export * from './generate/tile-polys';
 export * from './generate/traits';
 // Nav meshes
-export {
-    addOffMeshConnection,
-    type OffMeshConnectionParams,
-    removeOffMeshConnection,
-    updateOffMeshConnection,
-} from './nav-mesh/connections';
-export { addTile, createNavMesh, getArea, getFlags, isPoly, isValid, removeTile, setArea, setFlags } from './nav-mesh/nav-mesh';
-export { NO_REF } from './nav-mesh/nodes';
-export {
-    createTile,
-    DETAIL_EDGE_BOUNDARY,
-    EXTERNAL_EDGE,
-    type TileData,
-    type TileDetail,
-    type TileParams,
-    type TilePolys,
-} from './nav-mesh/tile';
-// The traits of the nav mesh and the states of the entities in it
-export {
-    Areas,
-    Attached,
-    Attachment,
-    Complete,
-    Detached,
-    Details,
-    Failed,
-    InProgress,
-    Links,
-    Node,
-    NodeLinks,
-    Nodes,
-    OffMeshConnection,
-    PartOf,
-    PathSearch,
-    Polygons,
-    Ready,
-    SearchState,
-    Tile,
-    TileBounds,
-    TileGrid,
-    TileNodes,
-    TilePositions,
-    TileSources,
-    Tiles,
-    Unreachable,
-} from './nav-mesh/traits';
-// Queries
+export { navMeshActions, type OffMeshConnectionParams } from './nav-mesh/actions';
 export {
     type ClosestPoint,
     createClosestPoint,
@@ -102,22 +57,48 @@ export {
     getPortalPoints,
     type NearestPoly,
     queryPolygons,
-} from './query/closest';
-export { ANY_FILTER, createFilter, DEFAULT_FILTER, type QueryFilter } from './query/filter';
+} from './nav-mesh/closest';
+export { ANY_FILTER, createFilter, DEFAULT_FILTER, type QueryFilter } from './nav-mesh/filter';
+export { getArea, getFlags, isPoly, isValid } from './nav-mesh/nav-mesh';
+export { NO_REF } from './nav-mesh/nodes';
+export {
+    createTile,
+    DETAIL_EDGE_BOUNDARY,
+    EXTERNAL_EDGE,
+    type TileData,
+    type TileDetail,
+    type TileParams,
+    type TilePolys,
+} from './nav-mesh/tile';
+export {
+    Areas,
+    Attached,
+    Attachment,
+    Detached,
+    Details,
+    Links,
+    Node,
+    NodeLinks,
+    Nodes,
+    OffMeshConnection,
+    PartOf,
+    Polygons,
+    Tile,
+    TileBounds,
+    TileGrid,
+    TileNodes,
+    TilePositions,
+    TileSources,
+    Tiles,
+} from './nav-mesh/traits';
+// Queries
+export { queryActions } from './query/actions';
 export { type FloodFill, floodFill } from './query/flood-fill';
 export { createWallSegments, findLocalNeighbourhood, getWallSegments, type WallSegments } from './query/neighbourhood';
 export { createNodePath, findNodePath, type NodePath } from './query/node-path';
 export { createPath, findPath, findSmoothPath, type Path, type PathError, type SmoothPathOptions } from './query/path';
 export { findRandomPoint, findRandomPointAroundCircle, type Random } from './query/random';
 export { createRaycastResult, type RaycastResult, raycast, raycastWithCosts } from './query/raycast';
-export {
-    finishPartialSearch,
-    finishSlicedSearch,
-    releaseSlicedSearch,
-    startSlicedSearch,
-    takeSlicedSearch,
-    updateSlicedSearch,
-} from './query/sliced-search';
 export {
     type Crossings,
     createStraightPath,
@@ -130,4 +111,6 @@ export {
     type StraightPathOptions,
 } from './query/straight-path';
 export { createSurfaceMove, moveAlongSurface, type SurfaceMove } from './query/surface';
+export { Complete, Failed, InProgress, PathSearch, Ready, SearchState, Unreachable } from './query/traits';
+export { createNavMesh } from './setup';
 export { createRefList, type RefList, refsToArray, setRefs } from './shared/lists';

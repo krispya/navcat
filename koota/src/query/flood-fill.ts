@@ -2,8 +2,8 @@ import type { Entity, World } from 'koota';
 import type { Vec3 } from 'math';
 import { nodeRow } from '../nav-mesh/nodes';
 import { nodesOf } from '../nav-mesh/tiles';
-import { NavMesh, RowsInUse } from '../nav-mesh/traits';
-import { addVisit, CLOSED, MAIN_SEARCH, resetSearch, wasVisited } from './search';
+import { MAIN_SEARCH, openMemory } from './memory';
+import { addVisit, CLOSED, resetSearch, wasVisited } from './search';
 
 /** The search doesn't use positions. */
 const NOWHERE: Vec3 = [0, 0, 0];
@@ -20,35 +20,35 @@ export type FloodFill = {
  * Starts that aren't valid are ignored.
  */
 export function floodFill(world: World, starts: number[]): FloodFill {
-    const navMesh = world.get(NavMesh)!;
+    const memory = openMemory(world);
+    const { navMesh } = memory;
     const { entity: refs } = navMesh.nodes;
     const { range: ranges } = navMesh.nodeLinks;
     const { to: ends } = navMesh.links;
-    const { count: counts } = navMesh.searches;
-    const { node: visited } = navMesh.visits;
+    const { count: counts } = memory.searches;
+    const { node: visited } = memory.visits;
     const { entity: tiles } = navMesh.tiles;
     // The visits double as the queue of a breadth-first search.
-    resetSearch(navMesh, MAIN_SEARCH);
+    resetSearch(memory, MAIN_SEARCH);
     for (const ref of starts) {
         const start = nodeRow(navMesh, ref);
-        if (start === -1 || wasVisited(navMesh, MAIN_SEARCH, start)) continue;
-        addVisit(navMesh, MAIN_SEARCH, start, NOWHERE, -1, CLOSED);
+        if (start === -1 || wasVisited(memory, MAIN_SEARCH, start)) continue;
+        addVisit(memory, MAIN_SEARCH, start, NOWHERE, -1, CLOSED);
     }
     for (let current = 0; current < counts[MAIN_SEARCH]; current++) {
         const node = visited[current];
         const linksEnd = ranges[node * 2] + ranges[node * 2 + 1];
         for (let link = ranges[node * 2]; link < linksEnd; link++) {
-            if (!wasVisited(navMesh, MAIN_SEARCH, ends[link]))
-                addVisit(navMesh, MAIN_SEARCH, ends[link], NOWHERE, current, CLOSED);
+            if (!wasVisited(memory, MAIN_SEARCH, ends[link])) addVisit(memory, MAIN_SEARCH, ends[link], NOWHERE, current, CLOSED);
         }
     }
     const reachable = Array.from(visited.subarray(0, counts[MAIN_SEARCH]), (row) => refs[row] as Entity);
 
     const unreachable: Entity[] = [];
-    for (let tile = 0; tile < world.get(RowsInUse)!.tiles.count; tile++) {
+    for (let tile = 0; tile < navMesh.rows.tiles.count; tile++) {
         if (tiles[tile] === -1) continue;
         for (const node of nodesOf(navMesh, tile))
-            if (!wasVisited(navMesh, MAIN_SEARCH, node)) unreachable.push(refs[node] as Entity);
+            if (!wasVisited(memory, MAIN_SEARCH, node)) unreachable.push(refs[node] as Entity);
     }
     return { reachable, unreachable };
 }

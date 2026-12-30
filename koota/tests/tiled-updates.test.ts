@@ -1,7 +1,7 @@
 import { createWorld, type World } from 'koota';
 import type { Box3 } from 'math/shapes';
 import { expect, test } from 'vitest';
-import { generateTiledNavMesh, isValid, type TiledNavMeshOptions } from '../src';
+import { generateActions, isValid, type TiledNavMeshOptions } from '../src';
 import { nodesOf } from '../src/nav-mesh/tiles';
 import { NavMesh, RowsInUse } from '../src/nav-mesh/traits';
 import { getTileData } from './queries';
@@ -70,8 +70,8 @@ test('local edits include the border, preserve distant polygons, and can empty a
     const full = createWorld();
     const build = (geometry: ReturnType<typeof floor>, changed: Box3) => {
         const { positions, indices } = geometry;
-        generateTiledNavMesh(world, positions, indices, options, changed);
-        generateTiledNavMesh(full, positions, indices, options);
+        generateActions(world).generateTiledNavMesh(positions, indices, options, changed);
+        generateActions(full).generateTiledNavMesh(positions, indices, options);
         expect(snapshot(world)).toEqual(snapshot(full));
     };
     const bounds: Box3 = [12, 0, 0, 16, 0, 4];
@@ -98,7 +98,7 @@ test('outside edits leave the grid alone, incompatible settings and bounds requi
     const full = createWorld();
     const settings = { ...options };
     const build = ({ positions, indices }: ReturnType<typeof floor>) =>
-        generateTiledNavMesh(world, positions, indices, settings, [40, 0, 40, 41, 0, 41]);
+        generateActions(world).generateTiledNavMesh(positions, indices, settings, [40, 0, 40, 41, 0, 41]);
     build(floor());
     const first = firstNode(world, 0);
     build(floor());
@@ -108,7 +108,7 @@ test('outside edits leave the grid alone, incompatible settings and bounds requi
     expect(isValid(world, first)).toBe(false);
     const smaller = floor(0, 8);
     build(smaller);
-    generateTiledNavMesh(full, smaller.positions, smaller.indices, settings);
+    generateActions(full).generateTiledNavMesh(smaller.positions, smaller.indices, settings);
     expect(snapshot(world)).toEqual(snapshot(full));
     build(floor(0, 56));
     expect(getTileData(world)).toHaveLength(0);

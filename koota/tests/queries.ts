@@ -2,10 +2,7 @@ import type { Entity, World } from 'koota';
 import type { Vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
 import { createRandom } from '../../rust/tests/parity/scenes';
-import { addOffMeshConnection, removeOffMeshConnection } from '../src/nav-mesh/connections';
-import { addTile, getFlags, removeTile } from '../src/nav-mesh/nav-mesh';
-import type { TileData } from '../src/nav-mesh/tile';
-import { Attached, Complete, InProgress, NavMesh, RowsInUse, TileSources, Unreachable } from '../src/nav-mesh/traits';
+import { navMeshActions } from '../src/nav-mesh/actions';
 import {
     createClosestPoint,
     createNearestPoly,
@@ -13,23 +10,20 @@ import {
     getClosestPointOnPoly,
     getClosestPointOnPolyBoundary,
     queryPolygons,
-} from '../src/query/closest';
-import { ANY_FILTER, createFilter } from '../src/query/filter';
+} from '../src/nav-mesh/closest';
+import { ANY_FILTER, createFilter } from '../src/nav-mesh/filter';
+import { getFlags } from '../src/nav-mesh/nav-mesh';
+import type { TileData } from '../src/nav-mesh/tile';
+import { Attached, NavMesh, RowsInUse, TileSources } from '../src/nav-mesh/traits';
+import { queryActions } from '../src/query/actions';
 import { floodFill } from '../src/query/flood-fill';
+import { MAIN_SEARCH } from '../src/query/memory';
 import { createWallSegments, findLocalNeighbourhood, getWallSegments } from '../src/query/neighbourhood';
 import { createNodePath, findNodePath, type NodePath } from '../src/query/node-path';
 import { createPath, findPath, findSmoothPath, type Path } from '../src/query/path';
 import { findRandomPoint, findRandomPointAroundCircle } from '../src/query/random';
 import { createRaycastResult, raycast, raycastWithCosts } from '../src/query/raycast';
-import { CLOSED, MAIN_SEARCH, OPEN } from '../src/query/search';
-import {
-    finishPartialSearch,
-    finishSlicedSearch,
-    releaseSlicedSearch,
-    startSlicedSearch,
-    takeSlicedSearch,
-    updateSlicedSearch,
-} from '../src/query/sliced-search';
+import { CLOSED, OPEN } from '../src/query/search';
 import {
     createStraightPath,
     findStraightPath,
@@ -39,6 +33,7 @@ import {
     readPoint,
 } from '../src/query/straight-path';
 import { createSurfaceMove, moveAlongSurface } from '../src/query/surface';
+import { Complete, InProgress, QueryMemory, Unreachable } from '../src/query/traits';
 import { createRefList, refsToArray, setRefs } from '../src/shared/lists';
 import { nameOf, namesOf } from './names';
 import type { Sections } from './parity';
@@ -187,10 +182,10 @@ export function runQueries(out: Sections, world: World, seed: number, count: num
 
         const nodePath = createNodePath();
         addNodePath('node-path', findNodePath(nodePath, world, a.ref, b.ref, a.position, b.position, filter), nodePath);
-        const navMesh = world.get(NavMesh)!;
-        const { entity: refs } = navMesh.nodes;
-        const { node, state, flags, cost, total, parent, position } = navMesh.visits;
-        const visits = Array.from({ length: navMesh.searches.count[MAIN_SEARCH] }, (_, visit) => [
+        const memory = world.get(QueryMemory)!;
+        const { entity: refs } = memory.navMesh.nodes;
+        const { node, state, flags, cost, total, parent, position } = memory.visits;
+        const visits = Array.from({ length: memory.searches.count[MAIN_SEARCH] }, (_, visit) => [
             nameOf(world, refs[node[visit]]),
             state[visit],
             bool(flags[visit] & OPEN),
@@ -206,14 +201,15 @@ export function runQueries(out: Sections, world: World, seed: number, count: num
         const isFound = findNodePath(anyAngle, world, a.ref, b.ref, a.position, b.position, filter, 5);
         addNodePath('node-path-any-angle', isFound, anyAngle);
 
+        const actions = queryActions(world);
         for (const isAnyAngle of [false, true]) {
-            const search = takeSlicedSearch(world);
-            startSlicedSearch(world, search, a.ref, b.ref, a.position, b.position, filter, isAnyAngle);
+            const search = actions.takeSlicedSearch();
+            actions.startSlicedSearch(search, a.ref, b.ref, a.position, b.position, filter, isAnyAngle);
             // Every other search is cut short, and finished against another path.
             const isPartial = i % 2 === 1;
             let budget = isPartial ? 12 : Number.POSITIVE_INFINITY;
             while (search.has(InProgress) && budget > 0) {
-                out.add('sliced', updateSlicedSearch(world, search, 5));
+                out.add('sliced', actions.updateSlicedSearch(search, 5));
                 budget -= 5;
             }
             out.add(
@@ -224,9 +220,9 @@ export function runQueries(out: Sections, world: World, seed: number, count: num
             );
             const path = createNodePath();
             const isFinished = isPartial
-                ? finishPartialSearch(path, world, search, nodePath.nodes)
-                : finishSlicedSearch(path, world, search);
-            releaseSlicedSearch(world, search);
+                ? actions.finishPartialSearch(path, search, nodePath.nodes)
+                : actions.finishSlicedSearch(path, search);
+            actions.releaseSlicedSearch(search);
             out.add('sliced', bool(isFinished));
             if (isFinished) out.add('sliced', path.nodes.length, ...namesOf(world, path.nodes));
         }
@@ -268,6 +264,7 @@ export function runQueries(out: Sections, world: World, seed: number, count: num
 
 /** Adds off-mesh connections, then removes and re-adds tiles and connections. */
 export function churn(out: Sections, world: World, seed: number) {
+    const { addTile, removeTile, addOffMeshConnection, removeOffMeshConnection } = navMeshActions(world);
     const rand = createRandom(seed);
     const connections: Entity[] = [];
     const point = createNearestPoly();
@@ -281,20 +278,20 @@ export function churn(out: Sections, world: World, seed: number) {
         // some start in the air, or connect to nothing
         if (i % 4 === 3) start[1] += 0.3;
         if (i === 7) end[1] += 100;
-        connections.push(addOffMeshConnection(world, { start, end, radius: 0.5, bidirectional: i % 3 !== 0, flags: 1, area: 5 }));
+        connections.push(addOffMeshConnection({ start, end, radius: 0.5, bidirectional: i % 3 !== 0, flags: 1, area: 5 }));
     }
-    removeOffMeshConnection(world, connections[4]);
+    removeOffMeshConnection(connections[4]);
     out.add('off-mesh/connected', ...connections.map((connection) => bool(connection.isAlive() && connection.has(Attached))));
     recordNavMesh(out, 'off-mesh/nav-mesh', world);
 
     const tiles = getTileData(world);
     if (tiles.length > 4) {
         const removed = tiles.filter((_, i) => i % 3 === 1);
-        for (const { x, y, layer } of removed) removeTile(world, x, y, layer);
+        for (const { x, y, layer } of removed) removeTile(x, y, layer);
         recordNavMesh(out, 'removed-tiles/nav-mesh', world);
-        for (const tile of removed.reverse()) addTile(world, tile);
+        for (const tile of removed.reverse()) addTile(tile);
         // replaces a tile that is already there
-        addTile(world, removed[0]);
+        addTile(removed[0]);
         recordNavMesh(out, 'readded-tiles/nav-mesh', world);
     }
 }

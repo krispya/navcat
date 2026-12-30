@@ -1,10 +1,11 @@
 import type { World } from 'koota';
 import { type Vec3, vec3 } from 'math';
+import { createNearestPoly, findNearestPoly, type NearestPoly } from '../nav-mesh/closest';
+import type { QueryFilter } from '../nav-mesh/filter';
 import { NO_REF, nodeRow, polyRow } from '../nav-mesh/nodes';
 import { NavMesh } from '../nav-mesh/traits';
 import { copyRefs, growRefs, type RefList } from '../shared/lists';
-import { createNearestPoly, findNearestPoly, type NearestPoly } from './closest';
-import type { QueryFilter } from './filter';
+import { openMemory } from './memory';
 import { createNodePath, findNodePath, type NodePath } from './node-path';
 import {
     createStraightPath,
@@ -101,8 +102,8 @@ const MAX_NEIGHBOURS = 16;
 
 /** Finds a path without its points. */
 function findNodes(
-    navMesh: NavMesh,
     out: Path,
+    world: World,
     start: Vec3,
     end: Vec3,
     halfExtents: Vec3,
@@ -110,11 +111,11 @@ function findNodes(
     raycastDistance: number,
 ): PathError | null {
     out.points.length = 0;
-    if (!findNearestPoly(out.start, navMesh.world, start, halfExtents, filter)) return 'start-not-found';
-    if (!findNearestPoly(out.end, navMesh.world, end, halfExtents, filter)) return 'end-not-found';
+    if (!findNearestPoly(out.start, world, start, halfExtents, filter)) return 'start-not-found';
+    if (!findNearestPoly(out.end, world, end, halfExtents, filter)) return 'end-not-found';
     const { ref: from, position: a } = out.start;
     const { ref: to, position: b } = out.end;
-    return findNodePath(out, navMesh.world, from, to, a, b, filter, raycastDistance) ? null : 'path-not-found';
+    return findNodePath(out, world, from, to, a, b, filter, raycastDistance) ? null : 'path-not-found';
 }
 
 /**
@@ -155,7 +156,7 @@ export function findPath(
     raycastDistance = 0,
 ): PathError | null {
     const navMesh = world.get(NavMesh)!;
-    const error = findNodes(navMesh, out, start, end, halfExtents, filter, raycastDistance);
+    const error = findNodes(out, world, start, end, halfExtents, filter, raycastDistance);
     if (error !== null) return error;
     const { refs, length } = out.nodes;
     if (!pullString(navMesh, out, out.start.position, out.end.position, refs, 0, length, NO_LIMIT, 'none')) {
@@ -178,12 +179,13 @@ export function findSmoothPath(
     filter: QueryFilter,
     options: SmoothPathOptions,
 ): PathError | null {
-    const navMesh = world.get(NavMesh)!;
+    const memory = openMemory(world);
+    const { navMesh, scratch } = memory;
     const { stepSize, slop, maxPoints, raycastDistance = 0 } = options;
-    const error = findNodes(navMesh, out, start, end, halfExtents, filter, raycastDistance);
+    const error = findNodes(out, world, start, end, halfExtents, filter, raycastDistance);
     if (error !== null) return error;
     const { points, end: target } = out;
-    const { corners: steer, visited, corridor } = navMesh.scratch;
+    const { corners: steer, visited, corridor } = scratch;
     vec3.copy(position, out.start.position);
     copyRefs(corridor, out.nodes);
     pushPoint(points, position, out.start.ref, 0);
@@ -205,7 +207,7 @@ export function findSmoothPath(
         const scale = distance > 0 ? Math.min(stepSize, distance) / distance : 0;
         vec3.subtract(step, corner, position);
         vec3.scaleAndAdd(step, position, step, scale);
-        slide(navMesh, position, poly, position, step, filter, visited);
+        slide(memory, position, poly, position, step, filter, visited);
         mergeCorridorStart(corridor, visited, MAX_CORRIDOR);
         cutDetour(navMesh, corridor);
 

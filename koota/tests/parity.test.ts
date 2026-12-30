@@ -3,6 +3,7 @@
 import { createWorld } from 'koota';
 import { test } from 'vitest';
 import { createBoxes, createRandom, loadNavTest } from '../../rust/tests/parity/scenes';
+import { generateActions } from '../src/generate/actions';
 import {
     erodeAndMarkWalkableAreas,
     markBoxArea,
@@ -12,8 +13,8 @@ import {
     medianFilterWalkableArea,
 } from '../src/generate/areas';
 import { mergePositionsAndIndices } from '../src/generate/merge-positions';
-import { generateSoloNavMesh, generateTiledNavMesh, type NavMeshOptions } from '../src/generate/nav-mesh';
-import { addTile, removeTile } from '../src/nav-mesh/nav-mesh';
+import type { NavMeshOptions } from '../src/generate/traits';
+import { navMeshActions } from '../src/nav-mesh/actions';
 import { runCrowd, runObstacleAvoidance, runStackedCrowd } from './crowd';
 import { addShapes, generate, type Options } from './generation';
 import { nameNodes } from './names';
@@ -142,10 +143,11 @@ test('blocks', () => {
         out.addAll('merged-indices', merged.indices);
         // What a build leaves in the world must not reach the next one.
         const world = nameNodes(createWorld());
+        const { generateSoloNavMesh, generateTiledNavMesh } = generateActions(world);
         for (const [name, { positions, indices }] of Object.entries(scenes)) {
-            generateSoloNavMesh(world, positions, indices, OPTIONS);
+            generateSoloNavMesh(positions, indices, OPTIONS);
             recordNavMesh(out, `${name}/solo`, world);
-            generateTiledNavMesh(world, positions, indices, TILED_OPTIONS);
+            generateTiledNavMesh(positions, indices, TILED_OPTIONS);
             recordNavMesh(out, `${name}/tiled`, world);
         }
     });
@@ -155,13 +157,13 @@ test('obstacle-avoidance', () => check('obstacle-avoidance', (out) => runObstacl
 
 test('crowd-stacked', () => {
     const world = nameNodes(createWorld());
-    generateSoloNavMesh(world, navTest.positions, navTest.indices, OPTIONS);
+    generateActions(world).generateSoloNavMesh(navTest.positions, navTest.indices, OPTIONS);
     check('crowd-stacked', (out) => runStackedCrowd(out, world));
 });
 
 test('crowd', () => {
     const world = nameNodes(createWorld());
-    generateSoloNavMesh(world, navTest.positions, navTest.indices, OPTIONS);
+    generateActions(world).generateSoloNavMesh(navTest.positions, navTest.indices, OPTIONS);
     check('crowd', (out) => {
         churn(out, world, 11);
         runCrowd(out, world, 12, 120, 600);
@@ -171,12 +173,13 @@ test('crowd', () => {
 test('crowd-changing-tiles', () => {
     const scene = createBoxes(9, 80);
     const world = nameNodes(createWorld());
-    generateTiledNavMesh(world, scene.positions, scene.indices, TILED_OPTIONS);
+    generateActions(world).generateTiledNavMesh(scene.positions, scene.indices, TILED_OPTIONS);
+    const { addTile, removeTile } = navMeshActions(world);
     const removed = getTileData(world).filter((_, i) => i % 3 === 1);
     check('crowd-changing-tiles', (out) => {
         runCrowd(out, world, 13, 80, 400, (update) => {
-            if (update === 150) for (const { x, y, layer } of removed) removeTile(world, x, y, layer);
-            if (update === 250) for (const tile of removed) addTile(world, tile);
+            if (update === 150) for (const { x, y, layer } of removed) removeTile(x, y, layer);
+            if (update === 250) for (const tile of removed) addTile(tile);
         });
     });
 });

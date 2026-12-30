@@ -1,14 +1,15 @@
 import type { Entity, World } from 'koota';
 import { type Vec3, vec3 } from 'math';
+import { isOverPoly, surfacePoint } from '../nav-mesh/closest';
+import type { QueryFilter } from '../nav-mesh/filter';
 import { NO_REF, polyRow } from '../nav-mesh/nodes';
-import { NavMesh } from '../nav-mesh/traits';
+import { canEnter } from '../nav-mesh/traversal';
 import { closestT, distanceToSegmentSqr, lerpPoints } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { createRefList, isFiniteVec3, type RefList } from '../shared/lists';
-import { isOverPoly, surfacePoint } from './closest';
-import type { QueryFilter } from './filter';
-import { addVisit, CLOSED, MAIN_SEARCH, resetSearch, traceSearch } from './search';
-import { canEnter } from './traversal';
+import { MAIN_SEARCH, openMemory } from './memory';
+import { addVisit, CLOSED, resetSearch, traceSearch } from './search';
+import type { QueryMemory } from './traits';
 
 /** Where `moveAlongSurface` ended up. */
 export type SurfaceMove = {
@@ -24,7 +25,7 @@ export function createSurfaceMove(): SurfaceMove {
 
 /** `moveAlongSurface` for a polygon that is known to exist. Returns the polygon the position is on. */
 export function slide(
-    navMesh: NavMesh,
+    memory: QueryMemory,
     out: Vec3,
     start: int,
     from: Vec3,
@@ -32,13 +33,14 @@ export function slide(
     filter: QueryFilter,
     visited: RefList,
 ): number {
+    const { navMesh } = memory;
     const { corners: polys } = navMesh.polygons;
     const { range: ranges } = navMesh.nodeLinks;
     const { position: points } = navMesh.points;
     const { to: ends, edge: edges } = navMesh.links;
-    const { node: visitNodes } = navMesh.visits;
-    const { visit: slots } = navMesh.slots;
-    const { base: bases } = navMesh.searches;
+    const { node: visitNodes } = memory.visits;
+    const { visit: slots } = memory.slots;
+    const { base: bases } = memory.searches;
     const { entity: refs } = navMesh.nodes;
     const { includeFlags, excludeFlags, passes } = filter;
     // Most steps are small, and stay inside the polygon.
@@ -50,8 +52,8 @@ export function slide(
     }
 
     // The search nodes double as the queue of a breadth-first search.
-    resetSearch(navMesh, MAIN_SEARCH);
-    addVisit(navMesh, MAIN_SEARCH, start, from, -1, CLOSED);
+    resetSearch(memory, MAIN_SEARCH);
+    addVisit(memory, MAIN_SEARCH, start, from, -1, CLOSED);
     const base = bases[MAIN_SEARCH];
     const endX = to[0];
     const endZ = to[2];
@@ -100,7 +102,7 @@ export function slide(
                     isNear = distance <= radiusSqr ? 1 : 0;
                 }
                 if (isNear === 1) {
-                    addVisit(navMesh, MAIN_SEARCH, neighbour, from, current, CLOSED);
+                    addVisit(memory, MAIN_SEARCH, neighbour, from, current, CLOSED);
                     count++;
                 }
             }
@@ -125,7 +127,7 @@ export function slide(
     }
 
     const node = visitNodes[best];
-    traceSearch(navMesh, visited, MAIN_SEARCH, best);
+    traceSearch(memory, visited, MAIN_SEARCH, best);
     if (isInside) {
         surfacePoint(navMesh, out, node, to);
         return node;
@@ -145,10 +147,11 @@ export function moveAlongSurface(
     end: Vec3,
     filter: QueryFilter,
 ): boolean {
-    const navMesh = world.get(NavMesh)!;
+    const memory = openMemory(world);
+    const { navMesh } = memory;
     const { entity: refs } = navMesh.nodes;
     const index = polyRow(navMesh, startRef);
     if (index === -1 || !isFiniteVec3(start) || !isFiniteVec3(end)) return false;
-    out.ref = refs[slide(navMesh, out.position, index, start, end, filter, out.visited)] as Entity;
+    out.ref = refs[slide(memory, out.position, index, start, end, filter, out.visited)] as Entity;
     return true;
 }

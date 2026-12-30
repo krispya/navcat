@@ -1,20 +1,14 @@
 import { type Entity, Not, R, Self, system, type World } from 'koota';
 import { type Vec3, vec3 } from 'math';
-import { isPoly, isValid } from '../nav-mesh/nav-mesh';
-import { NO_REF, nodeRow, polyRow } from '../nav-mesh/nodes';
-import { Failed, InProgress, NavMesh, Unreachable } from '../nav-mesh/traits';
-import { closestOnPoly, createNearestPoly, findNearestPoly } from '../query/closest';
-import {
-    finishPartialSearch,
-    finishSlicedSearch,
-    releaseSlicedSearch,
-    startSlicedSearch,
-    takeSlicedSearch,
-    updateSlicedSearch,
-} from '../query/sliced-search';
-import { canEnter } from '../query/traversal';
-import { copyRefs, isFiniteVec3, pushRef, type RefList } from '../shared/lists';
-import { firstOf, fixStart, isPathValid, lastOf, optimizePath, resetPath } from './corridor';
+import { closestOnPoly, createNearestPoly, findNearestPoly } from '../../nav-mesh/closest';
+import { isPoly, isValid } from '../../nav-mesh/nav-mesh';
+import { NO_REF, nodeRow, polyRow } from '../../nav-mesh/nodes';
+import { NavMesh } from '../../nav-mesh/traits';
+import { canEnter } from '../../nav-mesh/traversal';
+import { queryActions } from '../../query/actions';
+import { Failed, InProgress, Unreachable } from '../../query/traits';
+import { copyRefs, isFiniteVec3, pushRef, type RefList } from '../../shared/lists';
+import { firstOf, fixStart, isPathValid, lastOf, optimizePath, resetPath } from '../corridor';
 import {
     Agent,
     AgentOrder,
@@ -35,7 +29,7 @@ import {
     Waiting,
     Walking,
     Walls,
-} from './traits';
+} from '../traits';
 
 /** How many nodes of a corridor are checked for changes to the nav mesh. */
 const CHECK_LOOK_AHEAD = 10;
@@ -152,6 +146,7 @@ function byTurn(a: Entity, b: Entity): number {
 
 /** Looks for a path for a moment, and starts to follow what was found. If there is more to find, the agent waits for it. */
 function startPath(world: World, agent: Entity) {
+    const { startSlicedSearch, updateSlicedSearch, finishSlicedSearch, finishPartialSearch } = queryActions(world);
     const navMesh = world.get(NavMesh)!;
     const { quickSearchIterations } = world.get(Crowd)!;
     const { search, path: found } = world.get(CrowdScratch)!;
@@ -160,10 +155,10 @@ function startPath(world: World, agent: Entity) {
     const { position: start } = agent.get(Motion)!;
     const { path } = agent.get(Corridor)!;
     const first = firstOf(path);
-    startSlicedSearch(world, search, first, endRef, start as Vec3, end as Vec3, agent.get(PathFilter)!);
-    updateSlicedSearch(world, search, quickSearchIterations);
-    if (isReplan) finishPartialSearch(found, world, search, path);
-    else finishSlicedSearch(found, world, search);
+    startSlicedSearch(search, first, endRef, start as Vec3, end as Vec3, agent.get(PathFilter)!);
+    updateSlicedSearch(search, quickSearchIterations);
+    if (isReplan) finishPartialSearch(found, search, path);
+    else finishSlicedSearch(found, search);
 
     const { nodes } = found;
     trimConnections(world, nodes);
@@ -201,14 +196,15 @@ function startPath(world: World, agent: Entity) {
 /** Continues the search from the end of the path so far. Returns how many iterations it took. */
 function continuePath(world: World, agent: Entity, iterations: number): number {
     if (iterations === 0) return 0;
+    const { takeSlicedSearch, startSlicedSearch, updateSlicedSearch, finishSlicedSearch } = queryActions(world);
     const { startRef, start, isReplan, search: started } = agent.get(Waiting)!;
     const { ref: endRef, position: end } = agent.get(Target)!;
-    const search = started ?? takeSlicedSearch(world);
+    const search = started ?? takeSlicedSearch();
     if (started === null) {
         agent.set(Waiting, { search });
-        startSlicedSearch(world, search, startRef, endRef, start as Vec3, end as Vec3, agent.get(PathFilter)!);
+        startSlicedSearch(search, startRef, endRef, start as Vec3, end as Vec3, agent.get(PathFilter)!);
     }
-    const used = updateSlicedSearch(world, search, iterations);
+    const used = updateSlicedSearch(search, iterations);
     if (search.has(InProgress)) return used;
 
     // Leaving `Waiting` gives the search back, see `releasePathSearches`.
@@ -219,7 +215,7 @@ function continuePath(world: World, agent: Entity, iterations: number): number {
     }
     const { path: found } = world.get(CrowdScratch)!;
     agent.set(Target, { isPartial: search.has(Unreachable) });
-    if (finishSlicedSearch(found, world, search) && extendPath(world, agent, end as Vec3, endRef)) {
+    if (finishSlicedSearch(found, search) && extendPath(world, agent, end as Vec3, endRef)) {
         agent.set(Target, { pathTime: 0 });
         agent.set(Walls, { count: 0, polyCount: 0 });
         Navigation.enter(agent, Following);
@@ -234,7 +230,7 @@ function continuePath(world: World, agent: Entity, iterations: number): number {
 export function releasePathSearches(world: World) {
     world.onRemove(Waiting, (agent) => {
         const { search } = agent.get(Waiting)!;
-        if (search !== null) releaseSlicedSearch(world, search);
+        if (search !== null) queryActions(world).releaseSlicedSearch(search);
     });
 }
 

@@ -1,6 +1,6 @@
 // Rasterizes solid shapes straight into a heightfield, without triangulating them.
 
-import type { World } from 'koota';
+import { system, type World } from 'koota';
 import type { Vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
 import { addSpan, SPAN_MAX_HEIGHT } from './heightfield';
@@ -120,14 +120,14 @@ function rasterizeShape(world: World, bounds: Box3, area: number, mergeThreshold
     }
 }
 
-export function rasterizeSphere(world: World, center: Vec3, radius: number, area: number, mergeThreshold: number) {
+export const rasterizeSphere = system((world, center: Vec3, radius: number, area: number, mergeThreshold: number) => {
     recordTime(world, 'rasterize sphere', () => {
         const bounds = getCapsuleBounds(center, center, radius);
         rasterizeShape(world, bounds, area, mergeThreshold, (column) => intersectSphere(column, center, radius * radius));
     });
-}
+});
 
-export function rasterizeCapsule(world: World, start: Vec3, end: Vec3, radius: number, area: number, mergeThreshold: number) {
+export const rasterizeCapsule = system((world, start: Vec3, end: Vec3, radius: number, area: number, mergeThreshold: number) => {
     recordTime(world, 'rasterize capsule', () => {
         const side = createCylinderSide(start, end, radius);
         rasterizeShape(world, getCapsuleBounds(start, end, radius), area, mergeThreshold, (column) => {
@@ -136,9 +136,9 @@ export function rasterizeCapsule(world: World, start: Vec3, end: Vec3, radius: n
             intersectSlabs(column, side);
         });
     });
-}
+});
 
-export function rasterizeCylinder(world: World, start: Vec3, end: Vec3, radius: number, area: number, mergeThreshold: number) {
+export const rasterizeCylinder = system((world, start: Vec3, end: Vec3, radius: number, area: number, mergeThreshold: number) => {
     recordTime(world, 'rasterize cylinder', () => {
         const side = createCylinderSide(start, end, radius);
         const { axis } = side;
@@ -165,7 +165,7 @@ export function rasterizeCylinder(world: World, start: Vec3, end: Vec3, radius: 
             }
         });
     });
-}
+});
 
 /** Pairs of corners of a box that differ in one half edge. */
 const BOX_EDGES = [
@@ -184,65 +184,57 @@ const BOX_EDGES = [
 ];
 
 /** Rasterizes a box given by its center and the vectors from the center to three of its faces. */
-export function rasterizeBox(
-    world: World,
-    center: Vec3,
-    halfEdges: readonly [Vec3, Vec3, Vec3],
-    area: number,
-    mergeThreshold: number,
-) {
-    recordTime(world, 'rasterize box', () => {
-        const corners = Array.from(
-            { length: 8 },
-            (_, i) =>
-                center.map((c, axis) =>
-                    halfEdges.reduce((sum, edge, bit) => sum + (i & (1 << bit) ? 1 : -1) * edge[axis], c),
-                ) as Vec3,
-        );
-        const planes = Array.from({ length: 6 }, (_, i) => {
-            const edge = halfEdges[i % 3];
-            const sign = i < 3 ? -1 : 1;
-            const inverseLength = 1 / Math.sqrt(dot(edge, edge));
-            const normal = edge.map((v) => sign * (v * inverseLength)) as Vec3;
-            return createPlane(normal, corners[i < 3 ? 0 : 7]);
-        });
-        rasterizeShape(world, getPointsBounds(corners), area, mergeThreshold, (column) => {
-            for (const c of corners) {
-                const isInside = c[0] >= column.minX && c[0] < column.maxX && c[2] >= column.minZ && c[2] < column.maxZ;
-                if (isInside) include(column, c[1]);
-            }
-            // Vertical rays from the corners of the column.
-            for (const p of column.corners) {
-                for (const plane of planes) {
-                    if (Math.abs(plane[1]) <= EPSILON) continue;
-                    const y = p[1] + (plane[3] - (plane[0] * p[0] + plane[1] * p[1] + plane[2] * p[2])) / plane[1];
-                    if (planes.every((q) => q === plane || p[0] * q[0] + y * q[1] + p[2] * q[2] <= q[3])) include(column, y);
+export const rasterizeBox = system(
+    (world, center: Vec3, halfEdges: readonly [Vec3, Vec3, Vec3], area: number, mergeThreshold: number) => {
+        recordTime(world, 'rasterize box', () => {
+            const corners = Array.from(
+                { length: 8 },
+                (_, i) =>
+                    center.map((c, axis) =>
+                        halfEdges.reduce((sum, edge, bit) => sum + (i & (1 << bit) ? 1 : -1) * edge[axis], c),
+                    ) as Vec3,
+            );
+            const planes = Array.from({ length: 6 }, (_, i) => {
+                const edge = halfEdges[i % 3];
+                const sign = i < 3 ? -1 : 1;
+                const inverseLength = 1 / Math.sqrt(dot(edge, edge));
+                const normal = edge.map((v) => sign * (v * inverseLength)) as Vec3;
+                return createPlane(normal, corners[i < 3 ? 0 : 7]);
+            });
+            rasterizeShape(world, getPointsBounds(corners), area, mergeThreshold, (column) => {
+                for (const c of corners) {
+                    const isInside = c[0] >= column.minX && c[0] < column.maxX && c[2] >= column.minZ && c[2] < column.maxZ;
+                    if (isInside) include(column, c[1]);
                 }
-            }
-            for (const [a, b] of BOX_EDGES) includeCrossings(column, corners[a], corners[b]);
+                // Vertical rays from the corners of the column.
+                for (const p of column.corners) {
+                    for (const plane of planes) {
+                        if (Math.abs(plane[1]) <= EPSILON) continue;
+                        const y = p[1] + (plane[3] - (plane[0] * p[0] + plane[1] * p[1] + plane[2] * p[2])) / plane[1];
+                        if (planes.every((q) => q === plane || p[0] * q[0] + y * q[1] + p[2] * q[2] <= q[3])) include(column, y);
+                    }
+                }
+                for (const [a, b] of BOX_EDGES) includeCrossings(column, corners[a], corners[b]);
+            });
         });
-    });
-}
+    },
+);
 
 /** Rasterizes a convex mesh, with three indices per triangle. */
-export function rasterizeConvex(
-    world: World,
-    vertices: readonly Vec3[],
-    indices: ArrayLike<number>,
-    area: number,
-    mergeThreshold: number,
-) {
-    recordTime(world, 'rasterize convex', () => {
-        const faces: Face[] = [];
-        for (let i = 0; i < indices.length; i += 3) {
-            const face = createFace(vertices[indices[i]], vertices[indices[i + 1]], vertices[indices[i + 2]]);
-            if (Math.abs(face.plane[1]) >= EPSILON) faces.push(face);
-        }
-        rasterizeShape(world, getPointsBounds(vertices), area, mergeThreshold, (column) => {
-            for (const face of faces) intersectFace(column, face);
+export const rasterizeConvex = system(
+    (world, vertices: readonly Vec3[], indices: ArrayLike<number>, area: number, mergeThreshold: number) => {
+        recordTime(world, 'rasterize convex', () => {
+            const faces: Face[] = [];
+            for (let i = 0; i < indices.length; i += 3) {
+                const face = createFace(vertices[indices[i]], vertices[indices[i + 1]], vertices[indices[i + 2]]);
+                if (Math.abs(face.plane[1]) >= EPSILON) faces.push(face);
+            }
+            rasterizeShape(world, getPointsBounds(vertices), area, mergeThreshold, (column) => {
+                for (const face of faces) intersectFace(column, face);
+            });
         });
-    });
-}
+    },
+);
 
 function dot(a: Vec3, b: Vec3): number {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];

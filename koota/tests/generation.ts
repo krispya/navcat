@@ -41,8 +41,9 @@ import {
     RawVertices,
     SolidSpans,
 } from '../src/generate/traits';
-import { addTile, createNavMesh } from '../src/nav-mesh/nav-mesh';
+import { navMeshActions } from '../src/nav-mesh/actions';
 import { createTile, type TileData } from '../src/nav-mesh/tile';
+import { createNavMesh } from '../src/setup';
 import type { Sections } from './parity';
 import { recordNavMesh } from './queries';
 
@@ -96,11 +97,12 @@ export function generate(out: Sections, world: World, scene: Scene, overrides: P
     const b = calculateMeshBounds([0, 0, 0, 0, 0, 0], scene.positions, scene.indices);
     const [width, height] = calculateGridSize(b, cellSize);
     out.add('bounds', ...b, width, height);
+    const { addTile } = navMeshActions(world);
     if (tileSize === 0) {
         const tile = buildTile(out, world, scene, o, b, width, height, 0, 0);
         const { bounds } = tile;
         createNavMesh(world, [bounds[0], bounds[1], bounds[2]], bounds[3] - bounds[0], bounds[5] - bounds[2]);
-        addTile(world, tile);
+        addTile(tile);
     } else {
         const size = tileSize * cellSize;
         const border = o.borderSize * cellSize;
@@ -117,7 +119,7 @@ export function generate(out: Sections, world: World, scene: Scene, overrides: P
                     b[2] + (y + 1) * size + border,
                 ];
                 const tile = buildTile(out, world, scene, o, bounds, cells, cells, x, y);
-                if (tile.polyCount > 0) addTile(world, tile);
+                if (tile.polyCount > 0) addTile(tile);
             }
         }
     }
