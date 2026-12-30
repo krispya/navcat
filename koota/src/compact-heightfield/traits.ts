@@ -1,19 +1,11 @@
 import { f64, i32, trait, u8, u16 } from 'koota';
-import type { Box3 } from 'math/shapes';
+import { box3 } from 'math/shapes';
 
 /** The open space above the walkable spans of a `Heightfield`. */
-export const CompactHeightfield = trait<{
-    width: number;
-    height: number;
-    bounds: Box3;
-    cellSize: number;
-    cellHeight: number;
-    walkableHeightVoxels: number;
-    walkableClimbVoxels: number;
-}>({
+export const CompactHeightfield = trait({
     width: 0,
     height: 0,
-    bounds: [0, 0, 0, 0, 0, 0],
+    bounds: box3.create(),
     cellSize: 0,
     cellHeight: 0,
     walkableHeightVoxels: 0,

@@ -1,18 +1,22 @@
+import type { World } from 'koota';
 import type { Vec3 } from 'math';
 import type { QueryFilter } from '../nav-mesh/filter';
 import { nodeRow } from '../nav-mesh/nodes';
-import { addWallSegments } from '../query/neighbourhood';
-import type { QueryMemory } from '../query/traits';
+import { addWallSegments, type WallSegments } from '../query/neighbourhood';
 import { distanceToSegmentSqr } from '../shared/geometry';
-import { type CrowdScratch, MAX_WALLS } from './traits';
+import type { RefList } from '../shared/lists';
+import type { ColumnsOf } from '../shared/tables';
+import { MAX_WALLS, type NearestWalls } from './traits';
 
 /**
- * Finds the walls of the first `polyCount` polygons nearby that are the nearest to a position. Returns how many there are, and their
- * indices are in `CrowdScratch.nearestWalls`.
+ * Finds the walls of the first `polyCount` polygons of `nearby` that are the nearest to a position, and puts all of their walls in
+ * `found`. Returns how many there are, and their indices are in `NearestWalls`, which has to have `MAX_WALLS` rows.
  */
 export function findNearestWalls(
-    memory: QueryMemory,
-    { nearby, walls: found, nearestWalls, wallDistances }: CrowdScratch,
+    world: World,
+    nearby: RefList,
+    found: WallSegments,
+    { wall: nearestWalls, distanceSqr: wallDistances }: ColumnsOf<typeof NearestWalls>,
     position: Vec3,
     polyCount: number,
     range: number,
@@ -20,7 +24,7 @@ export function findNearestWalls(
 ): number {
     found.length = 0;
     for (let i = 0; i < polyCount; i++) {
-        addWallSegments(memory, found, nodeRow(memory.navMesh, nearby.refs[i]), filter, false);
+        addWallSegments(world, found, nodeRow(world, nearby.refs[i]), filter, false);
     }
     const { positions } = found;
     let count = 0;

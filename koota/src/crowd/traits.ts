@@ -1,13 +1,7 @@
 // The Koota optimizer reads traits from files that import only packages, types, and files that import only packages themselves.
 
-import { type Entity, f64, i32, machine, trait, u8 } from 'koota';
-import { createFilter } from '../nav-mesh/filter';
-import type { WallSegments } from '../query/neighbourhood';
-import type { NodePath } from '../query/node-path';
-import type { RaycastResult } from '../query/raycast';
-import type { StraightPath } from '../query/straight-path';
-import type { SurfaceMove } from '../query/surface';
-import { createRefList, type RefList } from '../shared/lists';
+import { f64, i32, machine, trait, u8 } from 'koota';
+import { createRefList } from '../shared/lists';
 
 // --- world traits ---
 
@@ -28,27 +22,17 @@ export const Crowd = trait({
     nextOrder: 0,
 });
 
-/** What the systems need for a moment, in memory that is reused from one agent to the next. */
-export type CrowdScratch = {
-    /** for paths that are looked for right away, see `takeQuickSearch` */
-    search: Entity | null;
-    path: NodePath;
-    merged: RefList;
-    move: SurfaceMove;
-    ray: RaycastResult;
-    /** the next corners on the path of an agent */
-    corners: StraightPath;
-    /** the polygons around an agent, and their walls */
-    nearby: RefList;
-    walls: WallSegments;
-    /** the nearest of those walls, as indices, and their squared distances */
-    nearestWalls: Int32Array;
-    wallDistances: Float64Array;
-};
+/** Marks the path search for paths that are looked for right away, see `takeQuickSearch`. */
+export const QuickSearch = trait();
 
-export const CrowdScratch = trait((): CrowdScratch => {
-    throw new Error('use createWorld or prepareWorld of navcat');
-});
+/** The walls that are the nearest to an agent while they are collected, nearest first. There are `MAX_WALLS` of these. */
+export const NearestWalls = trait([
+    {
+        /** which of the walls that were found it is */
+        wall: i32(0),
+        distanceSqr: f64(0),
+    },
+]);
 
 // --- an agent and its body ---
 
@@ -161,9 +145,6 @@ export const PathOptions = trait({
     autoTraverseOffMeshConnections: true,
 });
 
-/** Where an agent can go. */
-export const PathFilter = trait(createFilter);
-
 /** Where an agent wants to go. How it gets there is in `Navigation`. */
 export const Target = trait({
     ref: i32(-1),
@@ -237,8 +218,8 @@ export const Waiting = trait({
     startRef: i32(-1),
     start: [0, 0, 0],
     isReplan: false,
-    /** The path search. Many agents can be waiting for a path, but only a few of them are searching. */
-    search: (): Entity | null => null,
+    /** The path search, or -1. Many agents can be waiting for a path, but only a few of them are searching. */
+    search: i32(-1),
 });
 
 /** Follows its path. */

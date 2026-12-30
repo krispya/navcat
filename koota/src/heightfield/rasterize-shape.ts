@@ -1,11 +1,11 @@
 import type { World } from 'koota';
-import type { Vec3 } from 'math';
+import { vec3 } from 'math';
 import type { Column, Shape } from './shapes';
 import { addSpan } from './spans';
 import { Heightfield, SPAN_MAX_HEIGHT } from './traits';
 
 function createColumn(): Column {
-    const corners = Array.from({ length: 4 }, (): Vec3 => [0, 0, 0]);
+    const corners = Array.from({ length: 4 }, vec3.create);
     return { minX: 0, minZ: 0, maxX: 0, maxZ: 0, baseY: 0, bottom: 0, top: 0, corners };
 }
 

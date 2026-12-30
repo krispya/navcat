@@ -3,13 +3,14 @@ import { type Vec3, vec3 } from 'math';
 import { isOverPoly, surfacePoint } from '../nav-mesh/closest';
 import type { QueryFilter } from '../nav-mesh/filter';
 import { NO_REF, polyRow } from '../nav-mesh/nodes';
+import { Links, NodeLinks, Nodes, Points, Polygons } from '../nav-mesh/traits';
 import { canEnter } from '../nav-mesh/traversal';
 import { closestT, distanceToSegmentSqr, isFiniteVec3, lerpPoints } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { createRefList, type RefList } from '../shared/lists';
-import { MAIN_SEARCH, openMemory } from './memory';
+import { MAIN_SEARCH, reserveMemory } from './memory';
 import { addVisit, CLOSED, resetSearch, traceSearch } from './search';
-import type { QueryMemory } from './traits';
+import { Searches, VisitSlots, Visits } from './traits';
 
 /** Where `moveAlongSurface` ended up. */
 export type SurfaceMove = {
@@ -24,36 +25,27 @@ export function createSurfaceMove(): SurfaceMove {
 }
 
 /** `moveAlongSurface` for a polygon that is known to exist. Returns the polygon the position is on. */
-export function slide(
-    memory: QueryMemory,
-    out: Vec3,
-    start: int,
-    from: Vec3,
-    to: Vec3,
-    filter: QueryFilter,
-    visited: RefList,
-): number {
-    const { navMesh } = memory;
-    const { corners: polys } = navMesh.polygons;
-    const { range: ranges } = navMesh.nodeLinks;
-    const { position: points } = navMesh.points;
-    const { to: ends, edge: edges } = navMesh.links;
-    const { node: visitNodes } = memory.visits;
-    const { visit: slots } = memory.slots;
-    const { base: bases } = memory.searches;
-    const { entity: refs } = navMesh.nodes;
+export function slide(world: World, out: Vec3, start: int, from: Vec3, to: Vec3, filter: QueryFilter, visited: RefList): number {
+    const { corners: polys } = world.get(Polygons)!.columns;
+    const { range: ranges } = world.get(NodeLinks)!.columns;
+    const { position: points } = world.get(Points)!.columns;
+    const { to: ends, edge: edges } = world.get(Links)!.columns;
+    const { node: visitNodes } = world.get(Visits)!.columns;
+    const { visit: slots } = world.get(VisitSlots)!.columns;
+    const { base: bases } = world.get(Searches)!.columns;
+    const { entity: refs } = world.get(Nodes)!.columns;
     const { includeFlags, excludeFlags, passes } = filter;
     // Most steps are small, and stay inside the polygon.
-    if (isOverPoly(navMesh, start, to)) {
+    if (isOverPoly(world, start, to)) {
         visited.length = 1;
         visited.refs[0] = refs[start];
-        surfacePoint(navMesh, out, start, to);
+        surfacePoint(world, out, start, to);
         return start;
     }
 
     // The search nodes double as the queue of a breadth-first search.
-    resetSearch(memory, MAIN_SEARCH);
-    addVisit(memory, MAIN_SEARCH, start, from, -1, CLOSED);
+    resetSearch(world, MAIN_SEARCH);
+    addVisit(world, MAIN_SEARCH, start, from, -1, CLOSED);
     const base = bases[MAIN_SEARCH];
     const endX = to[0];
     const endZ = to[2];
@@ -73,7 +65,7 @@ export function slide(
         const node = visitNodes[current];
         const first = polys[node * 2] * 3;
         const corners = polys[node * 2 + 1];
-        if (current > 0 && isOverPoly(navMesh, node, to)) {
+        if (current > 0 && isOverPoly(world, node, to)) {
             best = current;
             isInside = true;
             break;
@@ -93,7 +85,7 @@ export function slide(
                 while (link < linksEnd && (edges[link] & 0xff) !== edge) link++;
                 if (link >= linksEnd) break;
                 const neighbour = ends[link];
-                if (polys[neighbour * 2 + 1] === 0 || !canEnter(navMesh, neighbour, includeFlags, excludeFlags, passes)) continue;
+                if (polys[neighbour * 2 + 1] === 0 || !canEnter(world, neighbour, includeFlags, excludeFlags, passes)) continue;
                 isWall = false;
                 if (slots[neighbour * 4] >= base) continue;
                 // Don't go further than needed to reach the end.
@@ -102,7 +94,7 @@ export function slide(
                     isNear = distance <= radiusSqr ? 1 : 0;
                 }
                 if (isNear === 1) {
-                    addVisit(memory, MAIN_SEARCH, neighbour, from, current, CLOSED);
+                    addVisit(world, MAIN_SEARCH, neighbour, from, current, CLOSED);
                     count++;
                 }
             }
@@ -127,14 +119,14 @@ export function slide(
     }
 
     const node = visitNodes[best];
-    traceSearch(memory, visited, MAIN_SEARCH, best);
+    traceSearch(world, visited, MAIN_SEARCH, best);
     if (isInside) {
-        surfacePoint(navMesh, out, node, to);
+        surfacePoint(world, out, node, to);
         return node;
     }
     if (wallA === -1) vec3.copy(out, from);
     else lerpPoints(out, points, wallA, wallB, wallT);
-    if (isOverPoly(navMesh, node, out)) surfacePoint(navMesh, out, node, out);
+    if (isOverPoly(world, node, out)) surfacePoint(world, out, node, out);
     return node;
 }
 
@@ -147,11 +139,10 @@ export function moveAlongSurface(
     end: Vec3,
     filter: QueryFilter,
 ): boolean {
-    const memory = openMemory(world);
-    const { navMesh } = memory;
-    const { entity: refs } = navMesh.nodes;
-    const index = polyRow(navMesh, startRef);
+    reserveMemory(world);
+    const { entity: refs } = world.get(Nodes)!.columns;
+    const index = polyRow(world, startRef);
     if (index === -1 || !isFiniteVec3(start) || !isFiniteVec3(end)) return false;
-    out.ref = refs[slide(memory, out.position, index, start, end, filter, out.visited)] as Entity;
+    out.ref = refs[slide(world, out.position, index, start, end, filter, out.visited)] as Entity;
     return true;
 }

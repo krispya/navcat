@@ -3,8 +3,7 @@ import { AvoidedBodies, AvoidedWalls, Avoider, VelocitySamples } from './avoidan
 import { CompactHeightfield, OpenCells, OpenSpans, SpanScratch } from './compact-heightfield/traits';
 import { ContourSet, Contours, ContourVertices, OutlineVertices, RawVertices, SpanEdges } from './contours/traits';
 import { subscribePathSearches } from './crowd/planning';
-import { createCrowdScratch } from './crowd/scratch';
-import { Bodies, Crowd, CrowdScratch, GridBodies, NearbyBodies } from './crowd/traits';
+import { Bodies, Crowd, GridBodies, NearbyBodies, NearestWalls } from './crowd/traits';
 import {
     DetailDraft,
     DetailMeshes,
@@ -20,7 +19,7 @@ import {
     OutlinePoints,
     PatchCells,
 } from './detail-mesh/traits';
-import { TiledBuild } from './generate/traits';
+import { TiledBuild, TiledBuildOptions } from './generate/traits';
 import { Cells, Heightfield, SlotPool, SolidSlots, SolidSpans } from './heightfield/traits';
 import { Chunks, ChunkTriangles, InputTriangles } from './input-mesh/traits';
 import {
@@ -31,12 +30,11 @@ import {
     Faces,
     FoundTiles,
     Links,
-    NavMesh,
     Neighbours,
     NodeLinks,
     Nodes,
+    NodesInUse,
     OutlineEdges,
-    openTables,
     Points,
     PolyEdges,
     Polygons,
@@ -48,6 +46,7 @@ import {
     TileRows,
     TileSources,
     Tiles,
+    TilesInUse,
     VertexEdges,
 } from './nav-mesh/traits';
 import {
@@ -62,8 +61,8 @@ import {
     PolyMesh,
     VertexBuckets,
 } from './poly-mesh/traits';
-import { createQueryMemory } from './query/memory';
-import { Openings, OpenVisits, QueryMemory, Searches, SearchPool, VisitSlots, Visits } from './query/traits';
+import { prepareSearches } from './query/memory';
+import { Openings, OpenVisits, Searches, SearchesInUse, SearchPool, VisitSlots, Visits } from './query/traits';
 import { DistanceLevels, Partition, RegionCounts, RegionScratch, Regions, SpanRegions } from './regions/traits';
 import { SortItems } from './shared/traits';
 
@@ -75,7 +74,7 @@ export function createWorld(): World {
 /** Gives a world the traits of every domain, when it comes from somewhere else or after `world.reset()`. */
 export function prepareWorld(world: World): World {
     // Building nav meshes, one tile at a time. The next build uses the memory of the last one again.
-    world.add(TiledBuild);
+    world.add(TiledBuild, TiledBuildOptions);
     world.add(SortItems);
     world.add(InputTriangles, Chunks, ChunkTriangles);
     world.add(Heightfield, Cells, SolidSlots, SlotPool, SolidSpans);
@@ -89,20 +88,19 @@ export function prepareWorld(world: World): World {
     world.add(DetailDraft, DetailPoints, OutlinePoints, DraftTriangles, DraftEdges);
 
     // The nav mesh
-    world.add(TileGrid, RowsInUse);
+    world.add(TileGrid, NodesInUse, TilesInUse, RowsInUse);
     world.add(Nodes, Areas, NodeLinks, Polygons, Details, Links);
     world.add(Points, Faces, OutlineEdges, Neighbours, BvNodes);
     world.add(BvItems, VertexEdges, PolyEdges);
     world.add(Tiles, TilePositions, TileBounds, TileRows, TileNodes, TileSources, FoundTiles);
-    world.add(NavMesh(openTables(world)));
 
     // Queries on it
-    world.add(SearchPool, Searches, Visits, OpenVisits, VisitSlots, Openings);
-    world.add(QueryMemory(createQueryMemory(world)));
+    world.add(SearchPool, SearchesInUse, Searches, Visits, OpenVisits, VisitSlots, Openings);
+    prepareSearches(world);
 
     // Its crowd
-    world.add(Bodies, NearbyBodies, GridBodies);
-    world.add(Crowd, CrowdScratch(createCrowdScratch()));
+    world.add(Bodies, NearbyBodies, GridBodies, NearestWalls);
+    world.add(Crowd);
     world.add(Avoider, AvoidedBodies, AvoidedWalls, VelocitySamples);
     subscribePathSearches(world);
     return world;

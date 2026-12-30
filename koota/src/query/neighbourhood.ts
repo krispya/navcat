@@ -2,14 +2,15 @@ import type { World } from 'koota';
 import type { Vec3 } from 'math';
 import type { QueryFilter } from '../nav-mesh/filter';
 import { NEI_EXTERNAL, NO_REF, nodeRow, polyRow } from '../nav-mesh/nodes';
+import { Links, Neighbours, NodeLinks, Nodes, Points, Polygons } from '../nav-mesh/traits';
 import { canEnter } from '../nav-mesh/traversal';
 import { distanceToSegmentSqr, isFiniteVec3, polysOverlap } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { pushRef, type RefList, resized } from '../shared/lists';
 import type { ColumnsOf } from '../shared/tables';
-import { MAIN_SEARCH, openMemory } from './memory';
+import { MAIN_SEARCH, reserveMemory } from './memory';
 import { addVisit, resetSearch, wasVisited } from './search';
-import type { Openings, QueryMemory } from './traits';
+import { Openings } from './traits';
 
 /** Parts of the outline of polygons, in memory that is reused from one query to the next. */
 export type WallSegments = {
@@ -54,20 +55,14 @@ function addPart(out: WallSegments, points: Float64Array, a: number, b: number, 
 }
 
 /** Adds the walls around a polygon, see `getWallSegments`. */
-export function addWallSegments(
-    memory: QueryMemory,
-    out: WallSegments,
-    index: int,
-    filter: QueryFilter,
-    includePortals: boolean,
-) {
-    const { navMesh, openings } = memory;
-    const { entity: refs } = navMesh.nodes;
-    const { corners: polys, neighbours: starts } = navMesh.polygons;
-    const { range: ranges } = navMesh.nodeLinks;
-    const { to: ends, edge: edges } = navMesh.links;
-    const { position: points } = navMesh.points;
-    const { node: neis } = navMesh.neighbours;
+export function addWallSegments(world: World, out: WallSegments, index: int, filter: QueryFilter, includePortals: boolean) {
+    const openings = world.get(Openings)!.columns;
+    const { entity: refs } = world.get(Nodes)!.columns;
+    const { corners: polys, neighbours: starts } = world.get(Polygons)!.columns;
+    const { range: ranges } = world.get(NodeLinks)!.columns;
+    const { to: ends, edge: edges } = world.get(Links)!.columns;
+    const { position: points } = world.get(Points)!.columns;
+    const { node: neis } = world.get(Neighbours)!.columns;
     const { min: mins, max: maxs, to: openingEnds } = openings;
     const { includeFlags, excludeFlags, passes } = filter;
     const first = polys[index * 2] * 3;
@@ -79,7 +74,7 @@ export function addWallSegments(
         const b = first + i * 3;
         const nei = neis[firstNei + edge];
         if (nei !== NEI_EXTERNAL) {
-            const ref = nei >= 0 && canEnter(navMesh, nei, includeFlags, excludeFlags, passes) ? refs[nei] : NO_REF;
+            const ref = nei >= 0 && canEnter(world, nei, includeFlags, excludeFlags, passes) ? refs[nei] : NO_REF;
             if (ref === NO_REF || includePortals) {
                 pushSegment(out, ref, points[a], points[a + 1], points[a + 2], points[b], points[b + 1], points[b + 2]);
             }
@@ -92,7 +87,7 @@ export function addWallSegments(
         for (let link = linksStart; link < linksEnd; link++) {
             const packed = edges[link];
             const to = ends[link];
-            if ((packed & 0xff) !== edge || polys[to * 2 + 1] === 0 || !canEnter(navMesh, to, includeFlags, excludeFlags, passes))
+            if ((packed & 0xff) !== edge || polys[to * 2 + 1] === 0 || !canEnter(world, to, includeFlags, excludeFlags, passes))
                 continue;
             insertOpening(openings, count++, (packed >>> 16) & 0xff, packed >>> 24, to);
         }
@@ -136,20 +131,19 @@ export function findLocalNeighbourhood(
     radius: number,
     filter: QueryFilter,
 ): boolean {
-    const memory = openMemory(world);
-    const { navMesh } = memory;
-    const { entity: refs } = navMesh.nodes;
-    const { corners: polys } = navMesh.polygons;
-    const { range: ranges } = navMesh.nodeLinks;
-    const { to: ends, left: lefts, right: rights } = navMesh.links;
-    const { position: points } = navMesh.points;
+    reserveMemory(world);
+    const { entity: refs } = world.get(Nodes)!.columns;
+    const { corners: polys } = world.get(Polygons)!.columns;
+    const { range: ranges } = world.get(NodeLinks)!.columns;
+    const { to: ends, left: lefts, right: rights } = world.get(Links)!.columns;
+    const { position: points } = world.get(Points)!.columns;
     const { includeFlags, excludeFlags, passes } = filter;
     out.length = 0;
-    const start = nodeRow(navMesh, startRef);
+    const start = nodeRow(world, startRef);
     if (start === -1 || !isFiniteVec3(center) || !(radius >= 0 && radius < Number.POSITIVE_INFINITY)) return false;
 
-    resetSearch(memory, MAIN_SEARCH);
-    addVisit(memory, MAIN_SEARCH, start, center, -1, 0);
+    resetSearch(world, MAIN_SEARCH);
+    addVisit(world, MAIN_SEARCH, start, center, -1, 0);
     const x = center[0];
     const z = center[2];
     const radiusSqr = radius * radius;
@@ -162,17 +156,13 @@ export function findLocalNeighbourhood(
         for (let link = linksStart; link < linksEnd; link++) {
             const to = ends[link];
             const corners = polys[to * 2 + 1];
-            if (
-                wasVisited(memory, MAIN_SEARCH, to) ||
-                corners === 0 ||
-                !canEnter(navMesh, to, includeFlags, excludeFlags, passes)
-            )
+            if (wasVisited(world, MAIN_SEARCH, to) || corners === 0 || !canEnter(world, to, includeFlags, excludeFlags, passes))
                 continue;
             let firstLink = linksStart;
             while (ends[firstLink] !== to) firstLink++;
             const p = firstLink * 3;
             if (distanceToSegmentSqr(x, z, lefts[p], lefts[p + 2], rights[p], rights[p + 2]) > radiusSqr) continue;
-            addVisit(memory, MAIN_SEARCH, to, center, -1, 0);
+            addVisit(world, MAIN_SEARCH, to, center, -1, 0);
 
             const first = polys[to * 2] * 3;
             let overlaps = false;
@@ -204,11 +194,10 @@ export function getWallSegments(
     filter: QueryFilter,
     includePortals: boolean,
 ): boolean {
-    const memory = openMemory(world);
-    const { navMesh } = memory;
+    reserveMemory(world);
     out.length = 0;
-    const index = polyRow(navMesh, ref);
+    const index = polyRow(world, ref);
     if (index === -1) return false;
-    addWallSegments(memory, out, index, filter, includePortals);
+    addWallSegments(world, out, index, filter, includePortals);
     return true;
 }

@@ -1,5 +1,5 @@
 import { createActions, type World } from 'koota';
-import type { Vec3 } from 'math';
+import { type Vec3, vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
 import { NULL_AREA } from '../input-mesh/traits';
 import { pointInPoly } from '../shared/geometry';
@@ -45,7 +45,7 @@ export const compactHeightfieldActions = createActions((world) => ({
         const xs = vertices.map((v) => v[0]);
         const zs = vertices.map((v) => v[2]);
         const bounds: Box3 = [Math.min(...xs), minY, Math.min(...zs), Math.max(...xs), maxY, Math.max(...zs)];
-        const p: Vec3 = [0, 0, 0];
+        const p = vec3.create();
         markArea(world, bounds, area, (x, z) => {
             p[0] = x;
             p[2] = z;

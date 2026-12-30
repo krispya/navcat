@@ -1,5 +1,6 @@
 import { createActions, type World } from 'koota';
-import type { Box3 } from 'math/shapes';
+import { vec3 } from 'math';
+import { type Box3, box3 } from 'math/shapes';
 import { buildLogActions } from '../build-log/actions';
 import { heightfieldActions } from '../heightfield/actions';
 import { calculateGridSize } from '../heightfield/grid';
@@ -11,7 +12,7 @@ import { navMeshActions } from '../nav-mesh/actions';
 import type { TileData } from '../nav-mesh/tile-data';
 import { TileGrid } from '../nav-mesh/traits';
 import { buildTile, toVoxels } from './build-tile';
-import { type NavMeshOptions, TiledBuild, type TiledNavMeshOptions } from './traits';
+import { type NavMeshOptions, TiledBuild, TiledBuildOptions, type TiledNavMeshOptions } from './traits';
 
 /** What to do with the geometry of a scene. */
 export const generateActions = createActions((world) => {
@@ -29,8 +30,8 @@ export const generateActions = createActions((world) => {
          */
         generateSoloNavMesh(positions: ArrayLike<number>, indices: ArrayLike<number>, options: NavMeshOptions) {
             clearLogs();
-            if (indices.length === 0) return createNavMesh([0, 0, 0], 0, 0);
-            const bounds = calculateMeshBounds([0, 0, 0, 0, 0, 0], positions, indices);
+            if (indices.length === 0) return createNavMesh(vec3.create(), 0, 0);
+            const bounds = calculateMeshBounds(box3.create(), positions, indices);
             const [width, height] = calculateGridSize(bounds, options.cellSize);
             createHeightfield(width, height, bounds, options.cellSize, options.cellHeight);
             const areas = markTriangles(positions, indices, indices.length / 3, options.walkableSlopeAngle);
@@ -38,7 +39,7 @@ export const generateActions = createActions((world) => {
 
             const tile = buildTile(world, 0, 0, 0, options);
             const b = tile ? tile.bounds : bounds;
-            createNavMesh([b[0], b[1], b[2]], b[3] - b[0], b[5] - b[2]);
+            createNavMesh(box3.min(vec3.create(), b), b[3] - b[0], b[5] - b[2]);
             if (tile) addTile(tile);
         },
 
@@ -56,11 +57,11 @@ export const generateActions = createActions((world) => {
             clearLogs();
             const { tileSize, cellSize, cellHeight } = options;
             const size = tileSize * cellSize;
-            if (indices.length === 0) return createNavMesh([0, 0, 0], size, size);
-            const b = calculateMeshBounds([0, 0, 0, 0, 0, 0], positions, indices);
+            if (indices.length === 0) return createNavMesh(vec3.create(), size, size);
+            const b = calculateMeshBounds(box3.create(), positions, indices);
             const [width, height] = calculateGridSize(b, cellSize);
             const update = changed && fitsLastBuild(world, b, options);
-            if (!update) createNavMesh([b[0], b[1], b[2]], size, size);
+            if (!update) createNavMesh(box3.min(vec3.create(), b), size, size);
 
             // The border includes walls outside the tile and the space needed to simplify its outline.
             const voxels = toVoxels(options);
@@ -115,7 +116,9 @@ export const generateActions = createActions((world) => {
                 if (tile) addTile(tile);
                 else removeTile(x, y, 0);
             }
-            if (!update) world.set(TiledBuild, { bounds: b, options: { ...options }, revision: world.get(TileGrid)!.revision });
+            if (update) return;
+            world.set(TiledBuild, { bounds: b, revision: world.get(TileGrid)!.revision });
+            world.set(TiledBuildOptions, options);
         },
     };
 });
@@ -123,10 +126,10 @@ export const generateActions = createActions((world) => {
 /** Whether the nav mesh is from a tiled build with the same bounds and options, so that some of its tiles can be replaced. */
 function fitsLastBuild(world: World, bounds: Box3, options: TiledNavMeshOptions): boolean {
     const last = world.get(TiledBuild)!;
-    if (last.options === null || last.revision !== world.get(TileGrid)!.revision) return false;
-    for (let i = 0; i < 6; i++) if (last.bounds[i] !== bounds[i]) return false;
-    for (const key of Object.keys(last.options) as (keyof TiledNavMeshOptions)[]) {
-        if (last.options[key] !== options[key]) return false;
+    if (last.revision !== world.get(TileGrid)!.revision || !box3.exactEquals(last.bounds, bounds)) return false;
+    const lastOptions = world.get(TiledBuildOptions)!;
+    for (const key of Object.keys(lastOptions) as (keyof TiledNavMeshOptions)[]) {
+        if (lastOptions[key] !== options[key]) return false;
     }
     return true;
 }

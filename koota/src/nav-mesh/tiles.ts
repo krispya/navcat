@@ -1,7 +1,7 @@
 // The tiles of a nav mesh, and how they are connected.
 
 import type { Entity, World } from 'koota';
-import { vec3 } from 'math';
+import { vec2, vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
 import { reserve } from '../shared/tables';
 import { BV, BV_INDEX } from './bv-tree';
@@ -32,20 +32,27 @@ import {
 } from './tile-data';
 import {
     BvNodes,
+    Details,
     Faces,
     FoundTiles,
-    type NavMesh,
+    Links,
     Neighbours,
+    NodeLinks,
+    NodesInUse,
     OutlineEdges,
     Points,
+    Polygons,
+    RowsInUse,
     Tile,
     TileAt,
     TileBounds,
+    TileGrid,
     TileNodes,
     TilePositions,
     TileRows,
     TileSources,
     Tiles,
+    TilesInUse,
 } from './traits';
 
 /** the last three bytes of `Links.edge` for a link that covers all of an edge inside a tile */
@@ -92,9 +99,10 @@ function positionKey(x: number, y: number): number {
 }
 
 /** For adding and removing tiles. Queries use `collectTiles`. */
-function tilesAt(navMesh: NavMesh, x: number, y: number): Int32Array {
-    const { tile: found } = navMesh.found;
-    return found.slice(0, findTiles(navMesh.world, found, navMesh.tilePositions.order, x, y, 0));
+function tilesAt(world: World, x: number, y: number): Int32Array {
+    const tilePositions = world.get(TilePositions)!.columns;
+    const { tile: found } = world.get(FoundTiles)!.columns;
+    return found.slice(0, findTiles(world, found, tilePositions.order, x, y, 0));
 }
 
 /**
@@ -102,16 +110,14 @@ function tilesAt(navMesh: NavMesh, x: number, y: number): Int32Array {
  *
  * Takes the box and not its four numbers: V8 makes an object of every number that it passes to a function.
  */
-export function collectTiles(navMesh: NavMesh, bounds: Box3): number {
-    const { world } = navMesh;
-    const { tile: found } = navMesh.found;
-    const { order } = navMesh.tilePositions;
-    const { grid } = navMesh;
-    const { originX, originZ, tileWidth, tileHeight } = grid;
-    const left = Math.max(Math.floor((bounds[0] - originX) / tileWidth), grid.minX);
-    const right = Math.min(Math.floor((bounds[3] - originX) / tileWidth), grid.maxX);
-    const top = Math.max(Math.floor((bounds[2] - originZ) / tileHeight), grid.minY);
-    const bottom = Math.min(Math.floor((bounds[5] - originZ) / tileHeight), grid.maxY);
+export function collectTiles(world: World, bounds: Box3): number {
+    const { tile: found } = world.get(FoundTiles)!.columns;
+    const { order } = world.get(TilePositions)!.columns;
+    const { origin, tileWidth, tileHeight, min, max } = world.get(TileGrid)!;
+    const left = Math.max(Math.floor((bounds[0] - origin[0]) / tileWidth), min[0]);
+    const right = Math.min(Math.floor((bounds[3] - origin[0]) / tileWidth), max[0]);
+    const top = Math.max(Math.floor((bounds[2] - origin[2]) / tileHeight), min[1]);
+    const bottom = Math.min(Math.floor((bounds[5] - origin[2]) / tileHeight), max[1]);
     // Also stops for NaN.
     if (!(left <= right && top <= bottom)) return 0;
     let count = 0;
@@ -122,93 +128,97 @@ export function collectTiles(navMesh: NavMesh, bounds: Box3): number {
 }
 
 /** The row of a tile, or -1. */
-function tileAt(navMesh: NavMesh, x: number, y: number, layer: number): number {
-    const { layer: layers } = navMesh.tilePositions;
-    return tilesAt(navMesh, x, y).find((tile) => layers[tile] === layer) ?? -1;
+function tileAt(world: World, x: number, y: number, layer: number): number {
+    const { layer: layers } = world.get(TilePositions)!.columns;
+    return tilesAt(world, x, y).find((tile) => layers[tile] === layer) ?? -1;
 }
 
 /** The rows of the nodes of the polygons of a tile. */
-export function nodesOf(navMesh: NavMesh, tile: number): Int32Array {
-    const { polys } = navMesh.tileRows;
+export function nodesOf(world: World, tile: number): Int32Array {
+    const tileNodes = world.get(TileNodes)!.columns;
+    const { polys } = world.get(TileRows)!.columns;
     const first = polys[tile * 2];
-    return navMesh.tileNodes.node.subarray(first, first + polys[tile * 2 + 1]);
+    return tileNodes.node.subarray(first, first + polys[tile * 2 + 1]);
 }
 
 // --- adding and removing tiles ---
 
 /** Adds a tile, and connects it to its neighbours. There can't be one at the same position and layer. */
-export function insertTile(navMesh: NavMesh, data: TileData) {
-    const { world, rows, tilePositions } = navMesh;
+export function insertTile(world: World, data: TileData) {
+    const tiles = world.get(Tiles)!.columns;
+    const tilePositions = world.get(TilePositions)!.columns;
     const { x, y, layer, polyCount } = data;
-    if (rows.tiles.unused === 0) reserveTiles(navMesh, rows.tiles.count + 1);
-    const tile = takeRow(rows.tiles, navMesh.tiles.nextUnused);
+    const tilesInUse = world.get(TilesInUse)!;
+    if (tilesInUse.unused === 0) reserveTiles(world, tilesInUse.count + 1);
+    const tile = takeRow(world, TilesInUse, tiles.nextUnused);
     tilePositions.x[tile] = x;
     tilePositions.y[tile] = y;
     tilePositions.layer[tile] = layer;
-    tilePositions.order[tile] = rows.tileOrder++;
+    const { tileOrder } = world.get(RowsInUse)!;
+    tilePositions.order[tile] = tileOrder;
+    world.set(RowsInUse, { tileOrder: tileOrder + 1 });
     const entity = world.spawn(Tile({ row: tile }));
-    navMesh.tiles.entity[tile] = entity;
-    storeTile(navMesh, tile, data);
-    reserveNodes(navMesh, rows.nodes.count + polyCount);
-    reserveLinks(navMesh, data.neis.length + polyCount * 2);
-    const nodes = nodesOf(navMesh, tile);
-    allocateNodes(navMesh, entity, data.areas, data.flags, nodes);
-    fillNodes(navMesh, tile);
-    connectInside(navMesh, tile, nodes);
+    tiles.entity[tile] = entity;
+    storeTile(world, tile, data);
+    reserveNodes(world, world.get(NodesInUse)!.count + polyCount);
+    reserveLinks(world, data.neis.length + polyCount * 2);
+    const nodes = nodesOf(world, tile);
+    allocateNodes(world, entity, data.areas, data.flags, nodes);
+    fillNodes(world, tile);
+    connectInside(world, tile, nodes);
 
     // Connect with the other layers at the same position, then with the neighbours.
-    for (const other of tilesAt(navMesh, x, y)) {
-        const others = nodesOf(navMesh, other);
-        connectTiles(navMesh, other, others, tile, nodes, -1);
-        connectTiles(navMesh, tile, nodes, other, others, -1);
+    for (const other of tilesAt(world, x, y)) {
+        const others = nodesOf(world, other);
+        connectTiles(world, other, others, tile, nodes, -1);
+        connectTiles(world, tile, nodes, other, others, -1);
     }
     entity.add(TileAt(positionKey(x, y)));
-    const { grid } = navMesh;
-    grid.minX = Math.min(grid.minX, x);
-    grid.minY = Math.min(grid.minY, y);
-    grid.maxX = Math.max(grid.maxX, x);
-    grid.maxY = Math.max(grid.maxY, y);
+    const { min, max } = world.get(TileGrid)!;
+    world.set(TileGrid, { min: vec2.min(min, min, [x, y]), max: vec2.max(max, max, [x, y]) });
     for (let side = 0; side < 8; side += 2) {
-        for (const other of tilesAt(navMesh, x + SIDE_X[side >> 1], y + SIDE_Y[side >> 1])) {
-            const others = nodesOf(navMesh, other);
-            connectTiles(navMesh, tile, nodes, other, others, side);
-            connectTiles(navMesh, other, others, tile, nodes, (side + 4) & 7);
+        for (const other of tilesAt(world, x + SIDE_X[side >> 1], y + SIDE_Y[side >> 1])) {
+            const others = nodesOf(world, other);
+            connectTiles(world, tile, nodes, other, others, side);
+            connectTiles(world, other, others, tile, nodes, (side + 4) & 7);
         }
     }
 }
 
 /** Removes a tile. Returns what it was made from, or `null` when there is no tile. */
-export function deleteTile(navMesh: NavMesh, x: number, y: number, layer: number): TileData | null {
-    const tile = tileAt(navMesh, x, y, layer);
+export function deleteTile(world: World, x: number, y: number, layer: number): TileData | null {
+    const tile = tileAt(world, x, y, layer);
     if (tile === -1) return null;
-    const { tiles, tileRows, tileSources } = navMesh;
+    const tiles = world.get(Tiles)!.columns;
+    const tileRows = world.get(TileRows)!.columns;
+    const tileSources = world.get(TileSources)!.columns;
     const entity = tiles.entity[tile] as Entity;
     entity.remove(TileAt);
-    for (const other of tilesAt(navMesh, x, y)) disconnectTile(navMesh, other, tile);
+    for (const other of tilesAt(world, x, y)) disconnectTile(world, other, tile);
     for (let side = 0; side < 4; side++) {
-        for (const other of tilesAt(navMesh, x + SIDE_X[side], y + SIDE_Y[side])) disconnectTile(navMesh, other, tile);
+        for (const other of tilesAt(world, x + SIDE_X[side], y + SIDE_Y[side])) disconnectTile(world, other, tile);
     }
 
     const data = tileSources.data[tile];
     tileSources.data[tile] = null;
-    for (const node of nodesOf(navMesh, tile)) releaseNode(navMesh, node);
+    for (const node of nodesOf(world, tile)) releaseNode(world, node);
     tileRows.polys[tile * 2 + 1] = 0;
     entity.destroy();
     tiles.entity[tile] = NO_REF;
-    releaseRow(navMesh.rows.tiles, tiles.nextUnused, tile);
+    releaseRow(world, TilesInUse, tiles.nextUnused, tile);
     return data;
 }
 
 /** Makes space for `count` tiles, and for queries that touch all of them. */
-function reserveTiles(navMesh: NavMesh, count: number) {
-    for (const trait of [Tiles, TilePositions, TileBounds, TileRows, TileSources, FoundTiles])
-        reserve(navMesh.world.get(trait)!, count);
+function reserveTiles(world: World, count: number) {
+    for (const trait of [Tiles, TilePositions, TileBounds, TileRows, TileSources, FoundTiles]) reserve(world.get(trait)!, count);
 }
 
 /** Copies the geometry of a tile into the tables of the nav mesh. */
-function storeTile(navMesh: NavMesh, tile: number, data: TileData) {
-    const { world, rows } = navMesh;
-    navMesh.tileSources.data[tile] = data;
+function storeTile(world: World, tile: number, data: TileData) {
+    const tileSources = world.get(TileSources)!.columns;
+    const rows = world.get(RowsInUse)!;
+    tileSources.data[tile] = data;
     const isFull =
         rows.polys + data.polyCount > world.get(TileNodes)!.count ||
         rows.points + data.points.length / 3 > world.get(Points)!.count ||
@@ -216,14 +226,13 @@ function storeTile(navMesh: NavMesh, tile: number, data: TileData) {
         rows.edges + data.edges.count > world.get(OutlineEdges)!.count ||
         rows.neighbours + data.neis.length > world.get(Neighbours)!.count ||
         rows.bvNodes + data.bvTree.length / BV > world.get(BvNodes)!.count;
-    if (isFull) repack(navMesh);
-    else appendTile(navMesh, tile, data);
+    if (isFull) repack(world);
+    else appendTile(world, tile, data);
 }
 
 /** Copies the geometry of all tiles again, to larger tables and leaving out removed tiles. */
-function repack(navMesh: NavMesh) {
-    const { world, rows } = navMesh;
-    const sources = navMesh.tileSources.data.slice(0, rows.tiles.count);
+function repack(world: World) {
+    const sources = world.get(TileSources)!.columns.data.slice(0, world.get(TilesInUse)!.count);
     let polys = 0;
     let points = 0;
     let faces = 0;
@@ -240,35 +249,36 @@ function repack(navMesh: NavMesh) {
         bvNodes += data.bvTree.length / BV;
     }
     // The first tile often is the only one.
-    const slack = rows.points === 0 ? 1 : 2;
-    const nodes = navMesh.tileNodes.node.slice();
+    const slack = world.get(RowsInUse)!.points === 0 ? 1 : 2;
+    const nodes = world.get(TileNodes)!.columns.node.slice();
     reserve(world.get(TileNodes)!, polys * slack);
     reserve(world.get(Points)!, points * slack);
     reserve(world.get(Faces)!, faces * slack);
     reserve(world.get(OutlineEdges)!, edges * slack);
     reserve(world.get(Neighbours)!, neighbours * slack);
     reserve(world.get(BvNodes)!, bvNodes * slack);
-    rows.polys = 0;
-    rows.points = 0;
-    rows.faces = 0;
-    rows.edges = 0;
-    rows.neighbours = 0;
-    rows.bvNodes = 0;
-    const { polys: ranges } = navMesh.tileRows;
+    world.set(RowsInUse, { polys: 0, points: 0, faces: 0, edges: 0, neighbours: 0, bvNodes: 0 });
+    const { polys: ranges } = world.get(TileRows)!.columns;
     for (let tile = 0; tile < sources.length; tile++) {
         const data = sources[tile];
         if (!data) continue;
         const [first, count] = [ranges[tile * 2], ranges[tile * 2 + 1]];
-        appendTile(navMesh, tile, data);
+        appendTile(world, tile, data);
         // The tile that is being added doesn't have nodes yet.
         if (count === 0) continue;
-        nodesOf(navMesh, tile).set(nodes.subarray(first, first + count));
-        fillNodes(navMesh, tile);
+        nodesOf(world, tile).set(nodes.subarray(first, first + count));
+        fillNodes(world, tile);
     }
 }
 
-function appendTile(navMesh: NavMesh, tile: number, data: TileData) {
-    const { rows, points, faces, edges, bvNodes, tileBounds, tileRows } = navMesh;
+function appendTile(world: World, tile: number, data: TileData) {
+    const points = world.get(Points)!.columns;
+    const faces = world.get(Faces)!.columns;
+    const edges = world.get(OutlineEdges)!.columns;
+    const bvNodes = world.get(BvNodes)!.columns;
+    const tileBounds = world.get(TileBounds)!.columns;
+    const tileRows = world.get(TileRows)!.columns;
+    const rows = world.get(RowsInUse)!;
     tileRows.polys[tile * 2] = rows.polys;
     tileRows.polys[tile * 2 + 1] = data.polyCount;
     tileRows.points[tile] = rows.points;
@@ -295,19 +305,25 @@ function appendTile(navMesh: NavMesh, tile: number, data: TileData) {
     tileBounds.bvNodes[tile * 2 + 1] = rows.bvNodes + bvCount;
     bvNodes.packed.set(data.bvTree, rows.bvNodes * BV);
 
-    rows.polys += data.polyCount;
-    rows.points += data.points.length / 3;
-    rows.faces += faceCount;
-    rows.edges += edgeCount;
-    rows.neighbours += data.neis.length;
-    rows.bvNodes += bvCount;
+    world.set(RowsInUse, {
+        polys: rows.polys + data.polyCount,
+        points: rows.points + data.points.length / 3,
+        faces: rows.faces + faceCount,
+        edges: rows.edges + edgeCount,
+        neighbours: rows.neighbours + data.neis.length,
+        bvNodes: rows.bvNodes + bvCount,
+    });
 }
 
 /** Points the nodes of a tile to its geometry, and its neighbours and bounding volumes to its nodes. */
-function fillNodes(navMesh: NavMesh, tile: number) {
-    const nodes = nodesOf(navMesh, tile);
-    const { polygons, details, neighbours, bvNodes, tileRows } = navMesh;
-    const data = navMesh.tileSources.data[tile]!;
+function fillNodes(world: World, tile: number) {
+    const nodes = nodesOf(world, tile);
+    const polygons = world.get(Polygons)!.columns;
+    const details = world.get(Details)!.columns;
+    const neighbours = world.get(Neighbours)!.columns;
+    const bvNodes = world.get(BvNodes)!.columns;
+    const tileRows = world.get(TileRows)!.columns;
+    const data = world.get(TileSources)!.columns.data[tile]!;
     const firstPoint = tileRows.points[tile];
     const firstFace = tileRows.faces[tile];
     const firstEdge = tileRows.edges[tile];
@@ -332,7 +348,7 @@ function fillNodes(navMesh: NavMesh, tile: number) {
         const across = nei & EXTERNAL_EDGE ? NEI_EXTERNAL : NEI_WALL;
         neighbours.node[firstNeighbour + i] = isInternal ? nodes[nei - 1] : across;
     }
-    const { bvNodes: ranges } = navMesh.tileBounds;
+    const { bvNodes: ranges } = world.get(TileBounds)!.columns;
     for (let i = ranges[tile * 2], j = BV_INDEX; i < ranges[tile * 2 + 1]; i++, j += BV) {
         const index = data.bvTree[j];
         bvNodes.packed[i * BV + BV_INDEX] = index < 0 ? index : nodes[index];
@@ -342,27 +358,26 @@ function fillNodes(navMesh: NavMesh, tile: number) {
 // --- connecting tiles ---
 
 /** Only polygons on the side of a tile have links to other tiles. */
-function disconnectTile(navMesh: NavMesh, from: number, to: number) {
-    const { portals } = navMesh.tileSources.data[from]!;
-    const nodes = nodesOf(navMesh, from);
-    const entity = navMesh.tiles.entity[to] as Entity;
-    for (let i = 0; i < portals.length; i += 3) removeLinks(navMesh, nodes[portals[i]], entity);
+function disconnectTile(world: World, from: number, to: number) {
+    const { portals } = world.get(TileSources)!.columns.data[from]!;
+    const nodes = nodesOf(world, from);
+    const entity = world.get(Tiles)!.columns.entity[to] as Entity;
+    for (let i = 0; i < portals.length; i += 3) removeLinks(world, nodes[portals[i]], entity);
 }
 
 /** Connects the polygons inside a tile. */
-function connectInside(navMesh: NavMesh, tile: number, nodes: Int32Array) {
-    const { rows } = navMesh;
-    const { node: neighbours } = navMesh.neighbours;
-    const { points, starts, polys, portals, polyCount } = navMesh.tileSources.data[tile]!;
-    const firstNeighbour = navMesh.tileRows.neighbours[tile];
+function connectInside(world: World, tile: number, nodes: Int32Array) {
+    const { node: neighbours } = world.get(Neighbours)!.columns;
+    const { points, starts, polys, portals, polyCount } = world.get(TileSources)!.columns.data[tile]!;
+    const firstNeighbour = world.get(TileRows)!.columns.neighbours[tile];
     // Every polygon gets space for a link across each edge inside the tile, and for two across each edge on its side.
     let total = (portals.length / 3) * 2;
     for (let nei = firstNeighbour; nei < firstNeighbour + starts[polyCount]; nei++) total += +(neighbours[nei] >= 0);
-    reserveLinks(navMesh, total);
+    reserveLinks(world, total);
 
-    const { range, capacity: capacities } = navMesh.nodeLinks;
-    const { to: ends, edge: edges, position, left, right } = navMesh.links;
-    let link = rows.links;
+    const { range, capacity: capacities } = world.get(NodeLinks)!.columns;
+    const { to: ends, edge: edges, position, left, right } = world.get(Links)!.columns;
+    let link = world.get(RowsInUse)!.links;
     for (let poly = 0, portal = 0; poly < polyCount; poly++) {
         const from = nodes[poly];
         const corners = starts[poly + 1] - starts[poly];
@@ -389,12 +404,12 @@ function connectInside(navMesh: NavMesh, tile: number, nodes: Int32Array) {
         range[from * 2 + 1] = count;
         capacities[from] = link - firstLink;
     }
-    rows.links = link;
+    world.set(RowsInUse, { links: link });
 }
 
 /** Adds links from one tile to another, across edges on `side`, or on any side for -1. */
-function connectTiles(navMesh: NavMesh, from: number, fromNodes: Int32Array, to: number, toNodes: Int32Array, side: number) {
-    const { data: sources } = navMesh.tileSources;
+function connectTiles(world: World, from: number, fromNodes: Int32Array, to: number, toNodes: Int32Array, side: number) {
+    const { data: sources } = world.get(TileSources)!.columns;
     const { slabs: aSlabs, portals: aPortals } = sources[from]!;
     const { slabs: bSlabs, portals: bPortals, walkableClimb: climb } = sources[to]!;
     for (let i = 0; i * 3 < aPortals.length; i++) {
@@ -427,7 +442,7 @@ function connectTiles(navMesh: NavMesh, from: number, fromNodes: Int32Array, to:
                 vec3.scaleAndAdd(left, left, edgeSize, bmin * (1 / 255));
             }
             vec3.scale(middle, vec3.add(middle, left, right), 0.5);
-            addLink(navMesh, fromNodes[aPortals[i * 3]], toNodes[poly], edge, middle, left, right);
+            addLink(world, fromNodes[aPortals[i * 3]], toNodes[poly], edge, middle, left, right);
         }
     }
 }

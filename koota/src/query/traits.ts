@@ -2,14 +2,9 @@
 //
 // The Koota optimizer reads traits from files that import only packages, types, and files that import only packages themselves.
 
-import { f64, i32, machine, trait, type World } from 'koota';
-import type { Vec3 } from 'math';
-import { DEFAULT_FILTER } from '../nav-mesh/filter';
-import { createRowUse } from '../nav-mesh/rows';
-import type { NavMesh } from '../nav-mesh/traits';
-import type { RefList } from '../shared/lists';
-import type { RaycastResult } from './raycast';
-import type { StraightPath } from './straight-path';
+import { f64, i32, machine, trait } from 'koota';
+import { vec3 } from 'math';
+import { createFilter } from '../nav-mesh/filter';
 
 // --- searches ---
 
@@ -38,19 +33,18 @@ export const Searches = trait([
     },
 ]);
 
-/** `PathSearch` for a row that wasn't started yet. */
-export const createPathSearch = (row = -1) => ({
+/** A path search that is spread out over time, and what it looks for. Where it can go is in its `PathFilter`. */
+export const PathSearch = trait({
     /** its row in `Searches` */
-    row,
-    startRef: -1,
-    endRef: -1,
-    end: [0, 0, 0] as Vec3,
-    filter: DEFAULT_FILTER,
+    row: i32(-1),
+    startRef: i32(-1),
+    endRef: i32(-1),
+    end: f64(vec3.create()),
     isAnyAngle: false,
 });
 
-/** A path search that is spread out over time, and what it looks for. */
-export const PathSearch = trait(createPathSearch);
+/** Where the paths of an agent or of a path search can go. A filter has functions, so it is stored as the object it is. */
+export const PathFilter = trait(createFilter);
 
 /** It can be started, or the path was taken from it. */
 export const Ready = trait();
@@ -130,34 +124,12 @@ export const Openings = trait([
 // --- world traits ---
 
 /** How much space the searches have. */
-export const SearchPool = trait(() => ({
-    /** see `takeRow` */
-    searches: createRowUse(),
+export const SearchPool = trait({
     /** how many searches there is space for */
     count: 0,
     /** how many visits each of them has space for */
     size: 0,
-}));
-
-/** What queries need for a moment. A filter can't start another query of the same kind in the same world. */
-export type QueryScratch = { ray: RaycastResult; corners: StraightPath; visited: RefList; corridor: RefList };
-
-/** What queries work with: the nav mesh, and the live columns of the searches on it. Get it with `openMemory`. */
-export type QueryMemory = Readonly<ReturnType<typeof createMemory>>;
-export const QueryMemory = trait((): QueryMemory => {
-    throw new Error('use createWorld or prepareWorld of navcat');
 });
 
-/** Looks up the live column objects once for this world. */
-export function createMemory(world: World, navMesh: NavMesh, scratch: QueryScratch) {
-    return {
-        navMesh,
-        pool: world.get(SearchPool)!,
-        searches: world.get(Searches)!.columns,
-        visits: world.get(Visits)!.columns,
-        open: world.get(OpenVisits)!.columns,
-        slots: world.get(VisitSlots)!.columns,
-        openings: world.get(Openings)!.columns,
-        scratch,
-    };
-}
+/** Which rows of `Searches` are in use, like `NodesInUse`. */
+export const SearchesInUse = trait({ count: 0, unused: 0 });

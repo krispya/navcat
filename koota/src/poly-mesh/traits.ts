@@ -1,19 +1,10 @@
 import { f64, i32, trait, u8, u16 } from 'koota';
-import type { Box3 } from 'math/shapes';
+import { box3 } from 'math/shapes';
 
 /** Convex polygons that cover the walkable space, in voxels. */
-export const PolyMesh = trait<{
-    maxVerticesPerPoly: number;
-    bounds: Box3;
-    width: number;
-    height: number;
-    cellSize: number;
-    cellHeight: number;
-    borderSize: number;
-    maxEdgeError: number;
-}>({
+export const PolyMesh = trait({
     maxVerticesPerPoly: 0,
-    bounds: [0, 0, 0, 0, 0, 0],
+    bounds: box3.create(),
     width: 0,
     height: 0,
     cellSize: 0,

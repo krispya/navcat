@@ -3,6 +3,7 @@ import { type Vec3, vec3 } from 'math';
 import { createNearestPoly, findNearestPoly } from '../nav-mesh/closest';
 import { DEFAULT_FILTER, type QueryFilter } from '../nav-mesh/filter';
 import { NO_REF } from '../nav-mesh/nodes';
+import { PathFilter } from '../query/traits';
 import { createRefList } from '../shared/lists';
 import { resetPath } from './corridor';
 import {
@@ -17,7 +18,6 @@ import {
     Motion,
     Navigation,
     OffNavMesh,
-    PathFilter,
     PathOptions,
     Requested,
     Slot,
@@ -77,7 +77,7 @@ export const crowdActions = createActions((world) => ({
     /** Stops an agent. */
     resetMoveTarget(agent: Entity) {
         agent.set(Target, { ref: NO_REF, isPartial: false });
-        agent.set(Motion, { desiredVelocity: [0, 0, 0] });
+        agent.set(Motion, { desiredVelocity: vec3.create() });
         Navigation.enter(agent, Idle);
     },
 
@@ -88,7 +88,7 @@ export const crowdActions = createActions((world) => ({
     completeOffMeshConnection(agent: Entity): boolean {
         const crossing = agent.get(Crossing);
         if (!crossing) return false;
-        agent.set(Motion, { position: crossing.end as Vec3, velocity: [0, 0, 0], desiredVelocity: [0, 0, 0] });
+        agent.set(Motion, { position: crossing.end, velocity: vec3.create(), desiredVelocity: vec3.create() });
         Locomotion.enter(agent, Walking);
         return true;
     },

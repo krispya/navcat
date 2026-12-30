@@ -3,44 +3,33 @@
 import type { Entity, World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import { closestOnPoly } from '../nav-mesh/closest';
-import { isPoly, isValid, polyRow } from '../nav-mesh/nodes';
-import { NavMesh } from '../nav-mesh/traits';
+import { isPoly, isValid, NO_REF, polyRow } from '../nav-mesh/nodes';
 import { queryActions } from '../query/actions';
-import { Failed, InProgress, Unreachable } from '../query/traits';
+import { createNodePath } from '../query/node-path';
+import { Failed, InProgress, PathFilter, Unreachable } from '../query/traits';
 import { isFiniteVec3 } from '../shared/geometry';
-import { copyRefs, pushRef, type RefList } from '../shared/lists';
+import { copyRefs, createRefList, pushRef, type RefList } from '../shared/lists';
 import { firstOf, lastOf, resetPath } from './corridor';
-import { takeQuickSearch } from './scratch';
-import {
-    Corridor,
-    Crowd,
-    CrowdScratch,
-    Following,
-    Lost,
-    Motion,
-    Navigation,
-    PathFilter,
-    Requested,
-    Target,
-    Waiting,
-    Walls,
-} from './traits';
+import { takeQuickSearch } from './quick-search';
+import { Corridor, Crowd, Following, Lost, Motion, Navigation, Requested, Target, Waiting, Walls } from './traits';
+
+// The path that a search found, and what the corridor of an agent becomes with it.
+const found = createNodePath();
+const merged = createRefList();
 
 const corridorEnd = vec3.create();
 
 /** Looks for a path for a moment, and starts to follow what was found. If there is more to find, the agent waits for it. */
 export function startPath(world: World, agent: Entity) {
     const { startSlicedSearch, updateSlicedSearch, finishSlicedSearch, finishPartialSearch } = queryActions(world);
-    const navMesh = world.get(NavMesh)!;
     const { quickSearchIterations } = world.get(Crowd)!;
     const search = takeQuickSearch(world);
-    const { path: found } = world.get(CrowdScratch)!;
     const { isReplan } = agent.get(Requested)!;
     const { ref: endRef, position: end } = agent.get(Target)!;
     const { position: start } = agent.get(Motion)!;
     const { path } = agent.get(Corridor)!;
     const first = firstOf(path);
-    startSlicedSearch(search, first, endRef, start as Vec3, end as Vec3, agent.get(PathFilter)!);
+    startSlicedSearch(search, first, endRef, start, end, agent.get(PathFilter)!);
     updateSlicedSearch(search, quickSearchIterations);
     if (isReplan) finishPartialSearch(found, search, path);
     else finishSlicedSearch(found, search);
@@ -50,14 +39,14 @@ export function startPath(world: World, agent: Entity) {
     const last = lastOf(nodes);
     const isComplete = last === endRef && nodes.length > 0;
     if (isComplete) {
-        vec3.copy(corridorEnd, end as Vec3);
+        vec3.copy(corridorEnd, end);
     } else {
-        const poly = nodes.length === 0 ? -1 : polyRow(navMesh, last);
+        const poly = nodes.length === 0 ? -1 : polyRow(world, last);
         if (poly === -1) {
-            vec3.copy(corridorEnd, start as Vec3);
+            vec3.copy(corridorEnd, start);
             resetPath(nodes, first);
         } else {
-            closestOnPoly(navMesh, corridorEnd, poly, end as Vec3);
+            closestOnPoly(world, corridorEnd, poly, end);
         }
     }
     copyRefs(path, nodes);
@@ -70,7 +59,7 @@ export function startPath(world: World, agent: Entity) {
         Navigation.enter(agent, Following);
         return;
     }
-    if (isValid(world, lastOf(path)) && isValid(world, endRef) && isFiniteVec3(end as Vec3)) {
+    if (isValid(world, lastOf(path)) && isValid(world, endRef) && isFiniteVec3(end)) {
         Navigation.enter(agent, Waiting({ startRef: lastOf(path), start: vec3.clone(corridorEnd), isReplan }));
         return;
     }
@@ -84,10 +73,10 @@ export function continuePath(world: World, agent: Entity, iterations: number): n
     const { takeSlicedSearch, startSlicedSearch, updateSlicedSearch, finishSlicedSearch } = queryActions(world);
     const { startRef, start, isReplan, search: started } = agent.get(Waiting)!;
     const { ref: endRef, position: end } = agent.get(Target)!;
-    const search = started ?? takeSlicedSearch();
-    if (started === null) {
+    const search = started === NO_REF ? takeSlicedSearch() : (started as Entity);
+    if (started === NO_REF) {
         agent.set(Waiting, { search });
-        startSlicedSearch(search, startRef, endRef, start as Vec3, end as Vec3, agent.get(PathFilter)!);
+        startSlicedSearch(search, startRef, endRef, start, end, agent.get(PathFilter)!);
     }
     const used = updateSlicedSearch(search, iterations);
     if (search.has(InProgress)) return used;
@@ -98,9 +87,8 @@ export function continuePath(world: World, agent: Entity, iterations: number): n
         Navigation.enter(agent, Lost);
         return used;
     }
-    const { path: found } = world.get(CrowdScratch)!;
     agent.set(Target, { isPartial: search.has(Unreachable) });
-    if (finishSlicedSearch(found, search) && extendPath(world, agent, end as Vec3, endRef)) {
+    if (finishSlicedSearch(found, search) && extendPath(world, agent, end, endRef)) {
         agent.set(Target, { pathTime: 0 });
         agent.set(Walls, { count: 0, polyCount: 0 });
         Navigation.enter(agent, Following);
@@ -115,14 +103,12 @@ export function continuePath(world: World, agent: Entity, iterations: number): n
 export function subscribePathSearches(world: World) {
     world.onRemove(Waiting, (agent) => {
         const { search } = agent.get(Waiting)!;
-        if (search !== null) queryActions(world).releaseSlicedSearch(search);
+        if (search !== NO_REF) queryActions(world).releaseSlicedSearch(search as Entity);
     });
 }
 
 /** Adds the path that was found to the end of a corridor. In the meantime, the agent moved along it. */
 function extendPath(world: World, agent: Entity, end: Vec3, endRef: number): boolean {
-    const navMesh = world.get(NavMesh)!;
-    const { path: found, merged } = world.get(CrowdScratch)!;
     const { nodes } = found;
     const { path } = agent.get(Corridor)!;
     trimConnections(world, nodes);
@@ -136,9 +122,9 @@ function extendPath(world: World, agent: Entity, end: Vec3, endRef: number): boo
     if (last === endRef) {
         vec3.copy(corridorEnd, end);
     } else {
-        const poly = polyRow(navMesh, last);
+        const poly = polyRow(world, last);
         if (poly === -1) return false;
-        closestOnPoly(navMesh, corridorEnd, poly, end);
+        closestOnPoly(world, corridorEnd, poly, end);
     }
     agent.set(Corridor, { target: corridorEnd });
     copyRefs(path, merged);

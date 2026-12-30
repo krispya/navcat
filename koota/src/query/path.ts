@@ -3,9 +3,9 @@ import { type Vec3, vec3 } from 'math';
 import { createNearestPoly, findNearestPoly, type NearestPoly } from '../nav-mesh/closest';
 import type { QueryFilter } from '../nav-mesh/filter';
 import { NO_REF, nodeRow, polyRow } from '../nav-mesh/nodes';
-import { NavMesh } from '../nav-mesh/traits';
-import { copyRefs, growRefs, type RefList } from '../shared/lists';
-import { openMemory } from './memory';
+import { Links, NodeLinks, Nodes } from '../nav-mesh/traits';
+import { copyRefs, createRefList, growRefs, type RefList } from '../shared/lists';
+import { reserveMemory } from './memory';
 import { createNodePath, findNodePath, type NodePath } from './node-path';
 import {
     createStraightPath,
@@ -18,6 +18,11 @@ import {
     type StraightPath,
 } from './straight-path';
 import { slide } from './surface';
+
+// What `findSmoothPath` needs for a moment.
+const steer = createStraightPath();
+const visited = createRefList();
+const corridor = createRefList();
 
 /** A path between two positions, in memory that is reused from one query to the next. */
 export type Path = StraightPath &
@@ -122,12 +127,12 @@ function findNodes(
  * Cuts out a small detour, where a node a bit further along the path is also next to the first one. That happens when
  * moving along the edge of a tile.
  */
-function cutDetour(navMesh: NavMesh, path: RefList) {
-    const { entity: nodeRefs } = navMesh.nodes;
-    const { range } = navMesh.nodeLinks;
-    const { to: ends } = navMesh.links;
+function cutDetour(world: World, path: RefList) {
+    const { entity: nodeRefs } = world.get(Nodes)!.columns;
+    const { range } = world.get(NodeLinks)!.columns;
+    const { to: ends } = world.get(Links)!.columns;
     if (path.length < 3) return;
-    const first = nodeRow(navMesh, path.refs[0]);
+    const first = nodeRow(world, path.refs[0]);
     if (first === -1) return;
     const linksStart = range[first * 2];
     const linksEnd = linksStart + Math.min(range[first * 2 + 1], MAX_NEIGHBOURS);
@@ -155,11 +160,10 @@ export function findPath(
     filter: QueryFilter,
     raycastDistance = 0,
 ): PathError | null {
-    const navMesh = world.get(NavMesh)!;
     const error = findNodes(out, world, start, end, halfExtents, filter, raycastDistance);
     if (error !== null) return error;
     const { refs, length } = out.nodes;
-    if (!pullString(navMesh, out, out.start.position, out.end.position, refs, 0, length, NO_LIMIT, 'none')) {
+    if (!pullString(world, out, out.start.position, out.end.position, refs, 0, length, NO_LIMIT, 'none')) {
         return 'path-not-found';
     }
     if (out.partial) out.complete = false;
@@ -179,20 +183,18 @@ export function findSmoothPath(
     filter: QueryFilter,
     options: SmoothPathOptions,
 ): PathError | null {
-    const memory = openMemory(world);
-    const { navMesh, scratch } = memory;
+    reserveMemory(world);
     const { stepSize, slop, maxPoints, raycastDistance = 0 } = options;
     const error = findNodes(out, world, start, end, halfExtents, filter, raycastDistance);
     if (error !== null) return error;
     const { points, end: target } = out;
-    const { corners: steer, visited, corridor } = scratch;
     vec3.copy(position, out.start.position);
     copyRefs(corridor, out.nodes);
     pushPoint(points, position, out.start.ref, 0);
 
     while (corridor.length > 0 && points.length < maxPoints) {
         // The next corner that isn't right at the start, or the next off-mesh connection.
-        if (!pullString(navMesh, steer, position, target.position, corridor.refs, 0, corridor.length, 3, 'none')) break;
+        if (!pullString(world, steer, position, target.position, corridor.refs, 0, corridor.length, 3, 'none')) break;
         const { flags, refs, length } = steer.points;
         let next = 0;
         while (next < length) {
@@ -200,16 +202,16 @@ export function findSmoothPath(
             if ((flags[next] & POINT_OFF_MESH) !== 0 || !isInRange(corner, position, slop, 1000)) break;
             next++;
         }
-        const poly = polyRow(navMesh, corridor.refs[0]);
+        const poly = polyRow(world, corridor.refs[0]);
         if (next === length || poly === -1) break;
 
         const distance = vec3.distance(position, corner);
         const scale = distance > 0 ? Math.min(stepSize, distance) / distance : 0;
         vec3.subtract(step, corner, position);
         vec3.scaleAndAdd(step, position, step, scale);
-        slide(memory, position, poly, position, step, filter, visited);
+        slide(world, position, poly, position, step, filter, visited);
         mergeCorridorStart(corridor, visited, MAX_CORRIDOR);
-        cutDetour(navMesh, corridor);
+        cutDetour(world, corridor);
 
         if (isInRange(position, corner, slop, 1)) {
             if ((flags[next] & POINT_END) !== 0) {
@@ -223,10 +225,7 @@ export function findSmoothPath(
                 while (index < corridor.length && corridor.refs[index] !== connection) index++;
                 const previous = corridor.refs[(index === corridor.length ? index : Math.max(1, index)) - 1];
                 removeFirst(corridor, Math.min(index + 1, corridor.length));
-                if (
-                    readCrossing(navMesh, connectionStart, step, nodeRow(navMesh, previous), nodeRow(navMesh, connection)) !==
-                    NO_REF
-                ) {
+                if (readCrossing(world, connectionStart, step, nodeRow(world, previous), nodeRow(world, connection)) !== NO_REF) {
                     pushPoint(points, position, connection, POINT_OFF_MESH);
                     vec3.copy(position, step);
                 }

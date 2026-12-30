@@ -86,7 +86,7 @@ export const buildPolyMesh = system((world, maxVerticesPerPoly: number) => {
 
     world.set(PolyMesh, {
         maxVerticesPerPoly,
-        bounds: [...bounds],
+        bounds,
         width,
         height,
         cellSize,

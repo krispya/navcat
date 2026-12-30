@@ -1,6 +1,6 @@
 // Which part of a vertical column is inside of a solid shape, to rasterize shapes without triangulating them.
 
-import type { Vec3 } from 'math';
+import { type Vec3, vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
 
 const EPSILON = 0.00001;
@@ -49,7 +49,7 @@ export function createCylinder(start: Vec3, end: Vec3, radius: number): Shape {
     const side = createCylinderSide(start, end, radius);
     const { axis } = side;
     /** the corners of the column, moved along y to the plane of a cap */
-    const rectangle = Array.from({ length: 4 }, (): Vec3 => [0, 0, 0]);
+    const rectangle = Array.from({ length: 4 }, vec3.create);
     return {
         bounds: getCapsuleBounds(start, end, radius),
         intersect(column) {
@@ -61,11 +61,11 @@ export function createCylinder(start: Vec3, end: Vec3, radius: number): Shape {
             if (axis[1] * axis[1] <= EPSILON) return;
             for (let cap = 0; cap < 2; cap++) {
                 const center = cap === 0 ? start : end;
-                const d = dot(axis, center);
+                const d = vec3.dot(axis, center);
                 for (let i = 0; i < 4; i++) {
                     const corner = column.corners[i];
                     rectangle[i][0] = corner[0];
-                    rectangle[i][1] = corner[1] + (d - dot(axis, corner)) / axis[1];
+                    rectangle[i][1] = corner[1] + (d - vec3.dot(axis, corner)) / axis[1];
                     rectangle[i][2] = corner[2];
                 }
                 for (let i = 0; i < 4; i++)
@@ -103,7 +103,7 @@ export function createBox(center: Vec3, halfEdges: readonly [Vec3, Vec3, Vec3]):
     const planes = Array.from({ length: 6 }, (_, i) => {
         const edge = halfEdges[i % 3];
         const sign = i < 3 ? -1 : 1;
-        const inverseLength = 1 / Math.sqrt(dot(edge, edge));
+        const inverseLength = 1 / Math.sqrt(vec3.dot(edge, edge));
         const normal = edge.map((v) => sign * (v * inverseLength)) as Vec3;
         return createPlane(normal, corners[i < 3 ? 0 : 7]);
     });
@@ -185,23 +185,11 @@ function isBetween(value: number, a: number, b: number): boolean {
     return (a < value && b > value) || (a > value && b < value);
 }
 
-function dot(a: Vec3, b: Vec3): number {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-function subtract(a: Vec3, b: Vec3): Vec3 {
-    return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-}
-
-function cross(a: Vec3, b: Vec3): Vec3 {
-    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-}
-
 /** The normal, and its dot product with every point on the plane. */
 type Plane = [x: number, y: number, z: number, d: number];
 
 function createPlane(normal: Vec3, point: Vec3): Plane {
-    return [normal[0], normal[1], normal[2], dot(normal, point)];
+    return [normal[0], normal[1], normal[2], vec3.dot(normal, point)];
 }
 
 function getPointsBounds(points: readonly Vec3[]): Box3 {
@@ -242,7 +230,7 @@ function intersectSphere(column: Column, center: Vec3, radiusSqr: number) {
 type CylinderSide = { start: Vec3; end: Vec3; axis: Vec3; radiusSqr: number };
 
 function createCylinderSide(start: Vec3, end: Vec3, radius: number): CylinderSide {
-    return { start, end, axis: subtract(end, start), radiusSqr: radius * radius };
+    return { start, end, axis: vec3.subtract(vec3.create(), end, start), radiusSqr: radius * radius };
 }
 
 /**
@@ -256,7 +244,7 @@ function intersectSide(column: Column, { start, axis, radiusSqr }: CylinderSide,
     const mz = z - start[2];
     const md = mx * axis[0] + my * axis[1] + mz * axis[2];
     const nd = axis[1];
-    const dd = dot(axis, axis);
+    const dd = vec3.dot(axis, axis);
     const a = dd - nd * nd;
     const k = mx * mx + my * my + mz * mz - radiusSqr;
     const c = dd * k - md * md;
@@ -337,18 +325,21 @@ type Face = {
 };
 
 function createFace(a: Vec3, b: Vec3, c: Vec3): Face {
-    const plane = createPlane(cross(subtract(b, a), subtract(c, a)), a);
+    const plane = createPlane(
+        vec3.cross(vec3.create(), vec3.subtract(vec3.create(), b, a), vec3.subtract(vec3.create(), c, a)),
+        a,
+    );
     const normal: Vec3 = [plane[0], plane[1], plane[2]];
     const createBarycentric = (edge: Vec3, onEdge: Vec3, opposite: Vec3): Plane => {
-        const p = createPlane(cross(normal, edge), onEdge);
+        const p = createPlane(vec3.cross(vec3.create(), normal, edge), onEdge);
         const scale = 1 / (opposite[0] * p[0] + opposite[1] * p[1] + opposite[2] * p[2] - p[3]);
         return [p[0] * scale, p[1] * scale, p[2] * scale, p[3] * scale];
     };
     return {
         vertices: [a, b, c],
         plane,
-        u: createBarycentric(subtract(c, b), b, a),
-        v: createBarycentric(subtract(a, c), c, b),
+        u: createBarycentric(vec3.subtract(vec3.create(), c, b), b, a),
+        v: createBarycentric(vec3.subtract(vec3.create(), a, c), c, b),
         bounds: getPointsBounds([a, b, c]),
     };
 }

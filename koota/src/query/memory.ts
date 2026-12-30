@@ -2,54 +2,44 @@
 
 import type { World } from 'koota';
 import { takeRow } from '../nav-mesh/rows';
-import { NavMesh } from '../nav-mesh/traits';
-import { createRefList } from '../shared/lists';
+import { NodesInUse, RowsInUse } from '../nav-mesh/traits';
 import { reserve } from '../shared/tables';
-import { createRaycastResult } from './raycast';
-import { createStraightPath } from './straight-path';
-import { createMemory, Openings, OpenVisits, QueryMemory, Searches, VisitSlots, Visits } from './traits';
+import { Openings, OpenVisits, Searches, SearchesInUse, SearchPool, VisitSlots, Visits } from './traits';
 
 /** The search for queries that are done right away. Its visits are the first rows, so for this one an index is a row. */
 export const MAIN_SEARCH = 0;
 
-/** The memory for queries on the nav mesh of a world. */
-export function createQueryMemory(world: World): QueryMemory {
-    const memory = createMemory(world, world.get(NavMesh)!, {
-        ray: createRaycastResult(),
-        corners: createStraightPath(),
-        visited: createRefList(),
-        corridor: createRefList(),
-    });
-    reserveSearches(memory, 1, 4);
-    // The first search is `MAIN_SEARCH`.
-    takeRow(memory.pool.searches, memory.searches.nextUnused);
-    return memory;
+/** Gives the searches of a world their first rows. The first search is `MAIN_SEARCH`. */
+export function prepareSearches(world: World) {
+    reserveSearches(world, 1, 4);
+    takeRow(world, SearchesInUse, world.get(Searches)!.columns.nextUnused);
 }
 
 /**
- * What a query works with. The nav mesh can have more nodes and links than the last time, so this makes space for searches that visit
- * all of them. That replaces the arrays of the columns, so a query opens the memory before it reads those.
+ * Makes space for searches that visit every node and link of the nav mesh, which can have more of them than the last time. That
+ * replaces the arrays of the columns, so a query does this before it reads those.
  */
-export function openMemory(world: World): QueryMemory {
-    const memory = world.get(QueryMemory)!;
-    const { navMesh, pool, openings } = memory;
+export function reserveMemory(world: World) {
     // A node can be visited from inside its tile, and once for each side of the tile.
-    const size = navMesh.rows.nodes.count * 4;
-    if (size > pool.size) reserveSearches(memory, pool.count, size);
+    const size = world.get(NodesInUse)!.count * 4;
+    const pool = world.get(SearchPool)!;
+    if (size > pool.size) reserveSearches(world, pool.count, size);
     // An edge has no more openings than there are links, and a wall on both sides.
-    const most = navMesh.rows.links + 2;
-    if (most > openings.min.length) reserve(world.get(Openings)!, most);
-    return memory;
+    const most = world.get(RowsInUse)!.links + 2;
+    const openings = world.get(Openings)!;
+    if (most > openings.columns.min.length) reserve(openings, most);
 }
 
 /** Makes space for `count` searches with at least `size` visits each. */
-export function reserveSearches(memory: QueryMemory, count: number, size: number) {
-    const { navMesh, pool, searches, visits, open, slots } = memory;
-    const { world } = navMesh;
-    const { count: lastCount, size: lastSize } = pool;
+export function reserveSearches(world: World, count: number, size: number) {
+    const searches = world.get(Searches)!.columns;
+    const visits = world.get(Visits)!.columns;
+    const open = world.get(OpenVisits)!.columns;
+    const slots = world.get(VisitSlots)!.columns;
+    const { count: lastCount, size: lastSize } = world.get(SearchPool)!;
     if (count <= lastCount && size <= lastSize) return;
-    pool.count = Math.max(count, lastCount);
-    if (size > lastSize) pool.size = Math.max(size, lastSize * 2);
+    const pool = { count: Math.max(count, lastCount), size: size > lastSize ? Math.max(size, lastSize * 2) : lastSize };
+    world.set(SearchPool, pool);
     reserve(world.get(Searches)!, pool.count);
     for (const trait of [Visits, OpenVisits, VisitSlots]) reserve(world.get(trait)!, pool.count * pool.size);
 

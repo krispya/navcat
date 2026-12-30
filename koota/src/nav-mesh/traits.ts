@@ -7,8 +7,8 @@
 //
 // The Koota optimizer reads traits from files that import only packages, types, and files that import only packages themselves.
 
-import { f64, i32, identifier, machine, relation, trait, u8, type World } from 'koota';
-import { createRowUse } from './rows';
+import { f64, i32, identifier, machine, relation, trait, u8 } from 'koota';
+import { vec3 } from 'math';
 import type { TileData } from './tile-data';
 
 // --- nodes: the polygons and off-mesh connections that paths go through ---
@@ -261,34 +261,34 @@ export const Attachment = machine({
 
 // --- world traits ---
 
-/** `TileGrid` without tiles. */
-export const emptyGrid = () => ({
+/** Where the tiles are. */
+export const TileGrid = trait({
     /** where tile (0, 0) starts */
-    originX: 0,
-    originY: 0,
-    originZ: 0,
+    origin: vec3.create(),
     /** the size of a tile along x */
     tileWidth: 0,
     /** the size of a tile along z */
     tileHeight: 0,
-    /** contains every position that ever had a tile */
-    minX: Number.POSITIVE_INFINITY,
-    minY: Number.POSITIVE_INFINITY,
-    maxX: Number.NEGATIVE_INFINITY,
-    maxY: Number.NEGATIVE_INFINITY,
+    /** the positions that contain every one that ever had a tile */
+    min: [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY],
+    max: [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY],
     /** increases when the nav mesh is replaced */
     revision: 0,
 });
 
-/** Where the tiles are. */
-export const TileGrid = trait(emptyGrid);
-
-/** `RowsInUse` of an empty nav mesh. */
-export const noRows = () => ({
-    /** see `takeRow` */
-    nodes: createRowUse(),
-    tiles: createRowUse(),
+/** Which rows of `Nodes` are in use, see `takeRow`. */
+export const NodesInUse = trait({
     /** how many rows were ever used. There are only gaps where something was removed. */
+    count: 0,
+    /** 1 plus the row that was released last, or 0 */
+    unused: 0,
+});
+
+/** Which rows of `Tiles` are in use, like `NodesInUse`. */
+export const TilesInUse = trait({ count: 0, unused: 0 });
+
+/** How many rows of the other tables were ever used. There are only gaps where something was removed. */
+export const RowsInUse = trait({
     links: 0,
     polys: 0,
     points: 0,
@@ -300,42 +300,6 @@ export const noRows = () => ({
     tileOrder: 0,
     connectionSequence: 0,
 });
-
-/** Which rows of the tables are in use. */
-export const RowsInUse = trait(noRows);
-
-/** The live columns for this world's nav mesh. A resize can replace an array inside a column object. */
-export type NavMesh = Readonly<ReturnType<typeof openTables>>;
-export const NavMesh = trait((): NavMesh => {
-    throw new Error('use createWorld or prepareWorld of navcat');
-});
-
-/** Look up the live column objects once for this nav mesh. */
-export function openTables(world: World) {
-    return {
-        world,
-        nodes: world.get(Nodes)!.columns,
-        areas: world.get(Areas)!.columns,
-        nodeLinks: world.get(NodeLinks)!.columns,
-        polygons: world.get(Polygons)!.columns,
-        details: world.get(Details)!.columns,
-        links: world.get(Links)!.columns,
-        points: world.get(Points)!.columns,
-        faces: world.get(Faces)!.columns,
-        edges: world.get(OutlineEdges)!.columns,
-        neighbours: world.get(Neighbours)!.columns,
-        bvNodes: world.get(BvNodes)!.columns,
-        tiles: world.get(Tiles)!.columns,
-        tilePositions: world.get(TilePositions)!.columns,
-        tileBounds: world.get(TileBounds)!.columns,
-        tileRows: world.get(TileRows)!.columns,
-        tileSources: world.get(TileSources)!.columns,
-        tileNodes: world.get(TileNodes)!.columns,
-        grid: world.get(TileGrid)!,
-        rows: world.get(RowsInUse)!,
-        found: world.get(FoundTiles)!.columns,
-    };
-}
 
 // --- making a tile: what `createTile` needs for a moment ---
 

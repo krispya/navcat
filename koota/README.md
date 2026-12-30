@@ -105,8 +105,8 @@ There are no classes. Everything that outlives a call is in a trait, and a world
 - **An entity is the identity, and a row is only where its data is.** What a query returns for a polygon is its entity, and that is what an agent keeps in its path. The entity is spawned and destroyed with its tile, so it isn't valid for what replaces it. Its data is in tables of the world, because a query jumps from one polygon to the next and reads only some of it. Rows stay where they are and are used again ([`nav-mesh/rows.ts`](src/nav-mesh/rows.ts)), so a link can have the row of the polygon it leads to. Only the tables of the nav mesh and a query that is running have rows.
 - **A query looks up a row once, where it starts.** `world.has(ref) ? ref.get(Node)?.row : -1` takes about 20 ns. After that it follows links from row to row. The string pull has a list of entities, and finds the link that leads to the next one instead of looking up each of them.
 - **The state holds its data.** Only `Crossing` has a start, an end and a time. Only `Waiting` has a search, and leaving that state gives the search back, also when the agent is destroyed.
-- **Queries share a view of the nav mesh.** The [`NavMesh` world trait](src/nav-mesh/traits.ts) holds the column objects for that world. Queries read it with `world.get(NavMesh)` and pass it to their helpers. Queries that search use `QueryMemory`, which has that view and the columns of the searches. Each column object stays live as its table grows. Resetting the world drops the view along with the tables, and `prepareWorld` makes new ones.
-- **Not in traits**: what a query returns, which is a plain object of the caller; `TileData`, which is what a file with a tile would have; and a few vectors that a function needs for a moment.
+- **Every function reads its tables from the world.** A query, an action or a system takes the `World` and reads the columns it uses with `world.get(Nodes)!.columns`. No object holds the tables, and no trait holds the world. A column object stays live as its table grows. This is the readable way to write it and not the fastest, see [World trait lookups](#world-trait-lookups).
+- **Not in traits**: what a query returns, which is a plain object of the caller, also when the caller is the crowd; `TileData`, which is what a file with a tile would have; and a few vectors that a function needs for a moment.
 - **A query never spawns or adds a trait.** Inside a walk, Koota waits with both until the walk ends. So a world has the memory for queries from the start. Koota doesn't wait with making a table larger, so a query does that itself when there are more nodes or links than before, [before it reads any array](src/query/memory.ts). The path searches of a crowd change the state of their agent, so they run in loops over `query(...).toArray()`.
 
 ### Entities as references, measured
@@ -357,6 +357,8 @@ A solo build of `world` made about 44,000 calls to `world.get` and three to `wor
 | Skip redundant zero fills | 86.4 ms | 125.3 ms |
 
 Neither experiment recovered the time saved by caching loops. In a fresh world the largest extra costs were in watershed partitioning, tracing contours and building the polygon and detail meshes. Both experiments reproduced all 68 benchmark checksums.
+
+On 30 December the view was removed, because an object that holds lookups and the world is not data. Now every function reads the tables it uses. All 445 reads in the bundle are compiled to direct calls, and one costs about 4.5 ns. Against the version with the view, queries take 1.74 times as long (1.2 to 3.2 times), an update of the crowd 1.30 times, and edits the same. A small query makes 15 to 35 reads, because every helper reads its own tables again. The tables with results in this file are from before this change.
 
 ### Queries and crowds
 

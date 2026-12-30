@@ -1,12 +1,13 @@
 import { type Entity, Index, Not, Or, R, Self, system } from 'koota';
-import { type Vec3, vec3 } from 'math';
+import { vec3 } from 'math';
 import { createNearestPoly, findNearestPoly } from '../nav-mesh/closest';
 import { NO_REF, nodeRow } from '../nav-mesh/nodes';
-import { NavMesh } from '../nav-mesh/traits';
 import { canEnter } from '../nav-mesh/traversal';
-import { openMemory } from '../query/memory';
-import { findLocalNeighbourhood } from '../query/neighbourhood';
-import { POINT_END, POINT_OFF_MESH } from '../query/straight-path';
+import { reserveMemory } from '../query/memory';
+import { createWallSegments, findLocalNeighbourhood } from '../query/neighbourhood';
+import { createStraightPath, POINT_END, POINT_OFF_MESH } from '../query/straight-path';
+import { PathFilter } from '../query/traits';
+import { createRefList } from '../shared/lists';
 import { reserve } from '../shared/tables';
 import {
     areValid,
@@ -30,7 +31,6 @@ import {
     Corridor,
     Crossing,
     Crowd,
-    CrowdScratch,
     Following,
     GridBodies,
     Idle,
@@ -38,11 +38,12 @@ import {
     Lost,
     MAX_CORNERS,
     MAX_WALL_POLYS,
+    MAX_WALLS,
     Motion,
     Navigation,
     NearbyBodies,
+    NearestWalls,
     OffNavMesh,
-    PathFilter,
     PathOptions,
     Requested,
     Slot,
@@ -64,6 +65,12 @@ const OPTIMIZE_TOPOLOGY_DELAY = 0.5;
 const position = vec3.create();
 const target = vec3.create();
 const nearest = createNearestPoly();
+/** the polygons around an agent, and their walls */
+const nearby = createRefList();
+const found = createWallSegments();
+/** the next corners on the path of an agent */
+const nextCorners = createStraightPath();
+const corners = nextCorners.points;
 
 const byOrder = ({ order }: Readonly<{ order: number }>) => order;
 
@@ -83,7 +90,6 @@ export const assignSlots = system((world) => {
 
 /** Finds a new place or path for agents after the nav mesh changed. */
 export const checkPaths = system((world, dt: number) => {
-    const navMesh = world.get(NavMesh)!;
     const { maxAgentRadius } = world.get(Crowd)!;
     const halfExtents = vec3.fromValues(maxAgentRadius, maxAgentRadius, maxAgentRadius);
     world
@@ -92,7 +98,7 @@ export const checkPaths = system((world, dt: number) => {
             const { path } = corridor;
             goal.pathTime += dt;
             let isReplan = false;
-            if (nodeRow(navMesh, firstOf(path)) === -1) {
+            if (nodeRow(world, firstOf(path)) === -1) {
                 walls.count = 0;
                 walls.polyCount = 0;
                 motion.position.read(position);
@@ -110,9 +116,9 @@ export const checkPaths = system((world, dt: number) => {
             }
             if (agent.has(Idle) || agent.has(Steered)) return;
 
-            const goalRow = nodeRow(navMesh, goal.ref);
+            const goalRow = nodeRow(world, goal.ref);
             const canEnterGoal =
-                goalRow !== -1 && canEnter(navMesh, goalRow, filter.includeFlags, filter.excludeFlags, filter.passes);
+                goalRow !== -1 && canEnter(world, goalRow, filter.includeFlags, filter.excludeFlags, filter.passes);
             if (!agent.has(Lost) && !canEnterGoal) {
                 goal.position.read(target);
                 if (!findNearestPoly(nearest, world, target, halfExtents, filter)) {
@@ -129,7 +135,7 @@ export const checkPaths = system((world, dt: number) => {
                 isReplan = true;
             }
 
-            if (!isPathValid(navMesh, path, CHECK_LOOK_AHEAD, filter)) isReplan = true;
+            if (!isPathValid(world, path, CHECK_LOOK_AHEAD, filter)) isReplan = true;
             const endsEarly = path.length < CHECK_LOOK_AHEAD && lastOf(path) !== goal.ref;
             if (agent.has(Following) && endsEarly && goal.pathTime > REPLAN_DELAY) isReplan = true;
             if (isReplan) Navigation.enter(agent, Requested({ isReplan: true }));
@@ -157,7 +163,7 @@ export const optimizeTopology = system((world, dt: number) => {
     if (longest === null) return;
     const agent = longest as Entity;
     const { position: start, target: end, path } = agent.get(Corridor)!;
-    optimizePath(world, world.get(CrowdScratch)!, path, start as Vec3, end as Vec3, agent.get(PathFilter)!);
+    optimizePath(world, path, start, end, agent.get(PathFilter)!);
     agent.set(Target, { optimizeTime: 0 });
 });
 
@@ -292,10 +298,10 @@ export const findNeighbours = system((world) => {
 
 /** Collects the walls around agents that moved away from where that was done before. */
 export const updateWalls = system((world) => {
-    const memory = openMemory(world);
-    const { navMesh } = memory;
-    const scratch = world.get(CrowdScratch)!;
-    const { nearby, walls: found, nearestWalls } = scratch;
+    reserveMemory(world);
+    const nearest = world.get(NearestWalls)!;
+    nearest.resize(MAX_WALLS);
+    const { wall: nearestWalls } = nearest.columns;
     world
         .query(Walking, R(Motion), R(Agent), Walls, R(Corridor), R(PathFilter))
         .each((motion, { collisionQueryRange: range }, walls, { path }, filter) => {
@@ -304,7 +310,7 @@ export const updateWalls = system((world) => {
             const dy = center.$1 - motion.position.$1;
             const dz = center.$2 - motion.position.$2;
             const isNear = !(Math.sqrt(dx * dx + dy * dy + dz * dz) > range * 0.25);
-            if (isNear && walls.polyCount > 0 && areValid(navMesh, polys.array, polys.offset, walls.polyCount, filter)) return;
+            if (isNear && walls.polyCount > 0 && areValid(world, polys.array, polys.offset, walls.polyCount, filter)) return;
 
             motion.position.read(position);
             center.write(position);
@@ -314,7 +320,7 @@ export const updateWalls = system((world) => {
             const polyCount = Math.min(nearby.length, MAX_WALL_POLYS);
             for (let i = 0; i < polyCount; i++) polys.set(i, nearby.refs[i]);
             walls.polyCount = polyCount;
-            const count = findNearestWalls(memory, scratch, position, polyCount, range, filter);
+            const count = findNearestWalls(world, nearby, found, nearest.columns, position, polyCount, range, filter);
             const { segments } = walls;
             for (let i = 0; i < count; i++) {
                 for (let j = 0; j < 6; j++) segments.set(i * 6 + j, found.positions[nearestWalls[i] * 6 + j]);
@@ -325,9 +331,6 @@ export const updateWalls = system((world) => {
 
 /** Finds the next corners on the path of every agent, and takes shortcuts. */
 export const updateCorners = system((world) => {
-    const navMesh = world.get(NavMesh)!;
-    const scratch = world.get(CrowdScratch)!;
-    const corners = scratch.corners.points;
     world.query(Corners).each((next) => {
         next.count = 0;
     });
@@ -337,7 +340,7 @@ export const updateCorners = system((world) => {
             const { path } = corridor;
             corridor.position.read(position);
             corridor.target.read(target);
-            const first = findCorners(navMesh, scratch, path, position, target, MAX_CORNERS);
+            const first = findCorners(world, nextCorners, path, position, target, MAX_CORNERS);
             const count = corners.length - first;
             if (count === 0) return;
             const { positions, refs, flags } = next;
@@ -351,7 +354,7 @@ export const updateCorners = system((world) => {
             const range = options.pathOptimizationRange || radius * 30;
             const seen = count > 1 ? 3 : 0;
             vec3.set(target, positions.at(seen), positions.at(seen + 1), positions.at(seen + 2));
-            takeShortcut(world, scratch, path, position, target, range, filter);
+            takeShortcut(world, path, position, target, range, filter);
         });
 });
 
@@ -362,7 +365,6 @@ const end = vec3.create();
 
 /** Starts to cross an off-mesh connection when an agent reaches it. */
 export const enterOffMeshConnections = system((world) => {
-    const navMesh = world.get(NavMesh)!;
     world
         .query(Walking, Not(Idle), Not(Steered), R(Agent), R(Corners), R(Motion), Corridor, Self)
         .each(({ radius }, { count, positions, refs, flags }, motion, corridor, agent) => {
@@ -371,10 +373,10 @@ export const enterOffMeshConnections = system((world) => {
             const dz = positions.at(count * 3 - 1) - motion.position.$2;
             if (dx * dx + dz * dz >= radius * 2.25 * (radius * 2.25)) return;
             const connection = refs.at(count - 1);
-            if (connection === NO_REF || !moveOverOffMeshConnection(end, navMesh, corridor.path, connection)) return;
+            if (connection === NO_REF || !moveOverOffMeshConnection(end, world, corridor.path, connection)) return;
             corridor.position.write(end);
-            const start: Vec3 = [motion.position.$0, motion.position.$1, motion.position.$2];
-            Locomotion.enter(agent, Crossing({ start, end: [end[0], end[1], end[2]], connection }));
+            // The state is added after the walk, when `end` is another agent's.
+            Locomotion.enter(agent, Crossing({ start: motion.position.read(vec3.create()), end: vec3.clone(end), connection }));
         });
 });
 
@@ -541,12 +543,11 @@ const goal = vec3.create();
 /** Moves agents back onto the nav mesh. */
 export const updateCorridors = system((world) => {
     if (world.query(Slot).length === 0) return;
-    const scratch = world.get(CrowdScratch)!;
     const { position: positions } = world.get(Bodies)!.columns;
     world.query(Walking, R(Slot), Corridor, R(PathFilter), Motion).each(({ index: slot }, { position, path }, filter, motion) => {
         vec3.fromBuffer(goal, positions, slot * 3);
         position.read(start);
-        movePosition(world, scratch, path, start, goal, filter);
+        movePosition(world, path, start, goal, filter);
         position.write(start);
         motion.position.write(start);
     });

@@ -1,5 +1,5 @@
 import { i32, trait, u8, u16 } from 'koota';
-import type { Box3 } from 'math/shapes';
+import { box3 } from 'math/shapes';
 
 /** The ceiling of a span with nothing above it. */
 export const MAX_HEIGHT = 0xffff;
@@ -8,12 +8,12 @@ export const MAX_HEIGHT = 0xffff;
 export const SPAN_MAX_HEIGHT = 0x1fff;
 
 /** The grid that shapes are rasterized to. */
-export const Heightfield = trait<{ width: number; height: number; bounds: Box3; cellSize: number; cellHeight: number }>({
+export const Heightfield = trait({
     /** cells along x */
     width: 0,
     /** cells along z */
     height: 0,
-    bounds: [0, 0, 0, 0, 0, 0],
+    bounds: box3.create(),
     cellSize: 0,
     cellHeight: 0,
 });

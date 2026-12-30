@@ -97,7 +97,7 @@ export const buildContours = system(
 
         const padding = borderSize * cellSize;
         world.set(ContourSet, {
-            bounds: borderSize > 0 ? [b[0] + padding, b[1], b[2] + padding, b[3] - padding, b[4], b[5] - padding] : [...b],
+            bounds: borderSize > 0 ? [b[0] + padding, b[1], b[2] + padding, b[3] - padding, b[4], b[5] - padding] : b,
             cellSize,
             cellHeight,
             width: width - borderSize * 2,

@@ -22,7 +22,6 @@ export {
     Motion,
     Navigation,
     OffNavMesh,
-    PathFilter,
     PathOptions,
     Requested,
     Steered,
@@ -112,7 +111,7 @@ export {
     type StraightPathOptions,
 } from './query/straight-path';
 export { createSurfaceMove, moveAlongSurface, type SurfaceMove } from './query/surface';
-export { Complete, Failed, InProgress, PathSearch, Ready, SearchState, Unreachable } from './query/traits';
+export { Complete, Failed, InProgress, PathFilter, PathSearch, Ready, SearchState, Unreachable } from './query/traits';
 export * from './regions/systems';
 export * from './regions/traits';
 export { updateCrowd } from './schedule';

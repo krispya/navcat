@@ -14,7 +14,7 @@ import {
 import { ANY_FILTER, createFilter } from '../src/nav-mesh/filter';
 import { getFlags } from '../src/nav-mesh/nodes';
 import type { TileData } from '../src/nav-mesh/tile-data';
-import { Attached, NavMesh, RowsInUse, TileSources } from '../src/nav-mesh/traits';
+import { Areas, Attached, Links, NodeLinks, Nodes, NodesInUse, TileSources, TilesInUse } from '../src/nav-mesh/traits';
 import { queryActions } from '../src/query/actions';
 import { floodFill } from '../src/query/flood-fill';
 import { MAIN_SEARCH } from '../src/query/memory';
@@ -33,7 +33,7 @@ import {
     readPoint,
 } from '../src/query/straight-path';
 import { createSurfaceMove, moveAlongSurface } from '../src/query/surface';
-import { Complete, InProgress, QueryMemory, Unreachable } from '../src/query/traits';
+import { Complete, InProgress, Searches, Unreachable, Visits } from '../src/query/traits';
 import { createRefList, refsToArray, setRefs } from '../src/shared/lists';
 import { nameOf, namesOf } from './names';
 import type { Sections } from './parity';
@@ -44,14 +44,17 @@ const bool = (v: unknown) => (v ? 1 : 0);
 export function getTileData(world: World): TileData[] {
     return world
         .get(TileSources)!
-        .columns.data.slice(0, world.get(RowsInUse)!.tiles.count)
+        .columns.data.slice(0, world.get(TilesInUse)!.count)
         .filter((data) => data !== null);
 }
 
 export function recordNavMesh(out: Sections, section: string, world: World) {
-    const { nodes, areas, nodeLinks, links } = world.get(NavMesh)!;
+    const nodes = world.get(Nodes)!.columns;
+    const areas = world.get(Areas)!.columns;
+    const nodeLinks = world.get(NodeLinks)!.columns;
+    const links = world.get(Links)!.columns;
     const { entity: refs } = nodes;
-    for (let index = 0; index < world.get(RowsInUse)!.nodes.count; index++) {
+    for (let index = 0; index < world.get(NodesInUse)!.count; index++) {
         if (refs[index] === -1) {
             out.add(section, -1);
             continue;
@@ -182,10 +185,9 @@ export function runQueries(out: Sections, world: World, seed: number, count: num
 
         const nodePath = createNodePath();
         addNodePath('node-path', findNodePath(nodePath, world, a.ref, b.ref, a.position, b.position, filter), nodePath);
-        const memory = world.get(QueryMemory)!;
-        const { entity: refs } = memory.navMesh.nodes;
-        const { node, state, flags, cost, total, parent, position } = memory.visits;
-        const visits = Array.from({ length: memory.searches.count[MAIN_SEARCH] }, (_, visit) => [
+        const { entity: refs } = world.get(Nodes)!.columns;
+        const { node, state, flags, cost, total, parent, position } = world.get(Visits)!.columns;
+        const visits = Array.from({ length: world.get(Searches)!.columns.count[MAIN_SEARCH] }, (_, visit) => [
             nameOf(world, refs[node[visit]]),
             state[visit],
             bool(flags[visit] & OPEN),

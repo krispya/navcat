@@ -288,11 +288,11 @@ test('queries see the tiles that are added after the tables have grown', () => {
     const positions = [0, 0, 0, 0, 0, size, size, 0, size, size, 0, 0];
     generateActions(source).generateTiledNavMesh(positions, [0, 1, 2, 0, 2, 3], { ...options, tileSize: 16 });
     const tiles = getTileData(source);
-    const { originX, originY, originZ, tileWidth, tileHeight } = source.get(TileGrid)!;
+    const { origin, tileWidth, tileHeight } = source.get(TileGrid)!;
     const centerOf = ({ x, y }: { x: number; y: number }): Vec3 => [
-        originX + (x + 0.5) * tileWidth,
-        originY,
-        originZ + (y + 0.5) * tileHeight,
+        origin[0] + (x + 0.5) * tileWidth,
+        origin[1],
+        origin[2] + (y + 0.5) * tileHeight,
     ];
     const half: Vec3 = [0.3, 1, 0.3];
     const [nearest, expected, start] = [createNearestPoly(), createNearestPoly(), createNearestPoly()];
@@ -306,7 +306,7 @@ test('queries see the tiles that are added after the tables have grown', () => {
     const world = createWorld();
     const { createNavMesh, addTile, addOffMeshConnection } = navMeshActions(world);
     const { takeSlicedSearch, startSlicedSearch, updateSlicedSearch, finishSlicedSearch } = queryActions(world);
-    createNavMesh([originX, originY, originZ], tileWidth, tileHeight);
+    createNavMesh(origin, tileWidth, tileHeight);
     // This can only be attached when the first and the last tile are there. Until then every new tile looks for its ends.
     const connection = { start: first, end: last, radius: 0.3, bidirectional: true, flags: 1, area: 0 };
     const attached = addOffMeshConnection(connection);

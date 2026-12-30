@@ -1,18 +1,10 @@
 import { i32, trait, u8, u16 } from 'koota';
-import type { Box3 } from 'math/shapes';
+import { box3 } from 'math/shapes';
 
 /** The outlines of the regions. */
-export const ContourSet = trait<{
-    bounds: Box3;
-    cellSize: number;
-    cellHeight: number;
-    width: number;
-    height: number;
-    borderSize: number;
-    maxError: number;
-}>({
+export const ContourSet = trait({
     /** without the border */
-    bounds: [0, 0, 0, 0, 0, 0],
+    bounds: box3.create(),
     cellSize: 0,
     cellHeight: 0,
     width: 0,

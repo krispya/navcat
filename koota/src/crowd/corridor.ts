@@ -4,16 +4,21 @@ import type { Entity, World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import type { QueryFilter } from '../nav-mesh/filter';
 import { NO_REF, nodeRow } from '../nav-mesh/nodes';
-import type { NavMesh } from '../nav-mesh/traits';
 import { canEnter } from '../nav-mesh/traversal';
 import { queryActions } from '../query/actions';
+import { createNodePath } from '../query/node-path';
 import { mergeCorridorStart, removeFirst } from '../query/path';
-import { raycast } from '../query/raycast';
-import { POINT_END, POINT_OFF_MESH, pullString, readCrossing } from '../query/straight-path';
-import { moveAlongSurface } from '../query/surface';
+import { createRaycastResult, raycast } from '../query/raycast';
+import { POINT_END, POINT_OFF_MESH, pullString, readCrossing, type StraightPath } from '../query/straight-path';
+import { createSurfaceMove, moveAlongSurface } from '../query/surface';
 import { growRefs, pushRef, type RefList } from '../shared/lists';
-import { takeQuickSearch } from './scratch';
-import { Corners, Corridor, type CrowdScratch, Following, Motion, Walking } from './traits';
+import { takeQuickSearch } from './quick-search';
+import { Corners, Corridor, Following, Motion, Walking } from './traits';
+
+// What these need for a moment.
+const move = createSurfaceMove();
+const found = createNodePath();
+const ray = createRaycastResult();
 
 /** Corners closer than this are skipped. */
 const MIN_CORNER_DISTANCE = 0.01;
@@ -40,26 +45,26 @@ export function resetPath(path: RefList, ref: number) {
 }
 
 /** Moves along the surface from `position` towards `to`. */
-export function movePosition(world: World, { move }: CrowdScratch, path: RefList, position: Vec3, to: Vec3, filter: QueryFilter) {
+export function movePosition(world: World, path: RefList, position: Vec3, to: Vec3, filter: QueryFilter) {
     if (!moveAlongSurface(move, world, firstOf(path), position, to, filter)) return;
     mergeCorridorStart(path, move.visited, NO_LIMIT);
     vec3.copy(position, move.position);
 }
 
 /**
- * Finds the next corners on the way to the target, up to the next off-mesh connection, and puts them in `CrowdScratch`. The first
+ * Finds the next corners on the way to the target, up to the next off-mesh connection, and puts them in `corners`. The first
  * one is at the returned index. Returns the number of corners when there are none, or the path is broken.
  */
 export function findCorners(
-    navMesh: NavMesh,
-    { corners }: CrowdScratch,
+    world: World,
+    corners: StraightPath,
     path: RefList,
     position: Vec3,
     target: Vec3,
     maxCorners: number,
 ): number {
     const { points } = corners;
-    if (!pullString(navMesh, corners, position, target, path.refs, 0, path.length, maxCorners, 'none')) {
+    if (!pullString(world, corners, position, target, path.refs, 0, path.length, maxCorners, 'none')) {
         points.length = 0;
         return 0;
     }
@@ -77,16 +82,16 @@ export function findCorners(
 }
 
 /** Whether the next `maxLookAhead` nodes still exist and pass the filter. */
-export function isPathValid(navMesh: NavMesh, path: RefList, maxLookAhead: number, filter: QueryFilter): boolean {
-    return areValid(navMesh, path.refs, 0, Math.min(path.length, maxLookAhead), filter);
+export function isPathValid(world: World, path: RefList, maxLookAhead: number, filter: QueryFilter): boolean {
+    return areValid(world, path.refs, 0, Math.min(path.length, maxLookAhead), filter);
 }
 
 /** Whether nodes still exist and pass the filter. */
-export function areValid(navMesh: NavMesh, refs: Int32Array, first: number, count: number, filter: QueryFilter): boolean {
+export function areValid(world: World, refs: Int32Array, first: number, count: number, filter: QueryFilter): boolean {
     const { includeFlags, excludeFlags, passes } = filter;
     for (let i = first; i < first + count; i++) {
-        const node = nodeRow(navMesh, refs[i]);
-        if (node === -1 || !canEnter(navMesh, node, includeFlags, excludeFlags, passes)) return false;
+        const node = nodeRow(world, refs[i]);
+        if (node === -1 || !canEnter(world, node, includeFlags, excludeFlags, passes)) return false;
     }
     return true;
 }
@@ -107,24 +112,17 @@ export function fixStart(path: RefList, ref: number) {
 }
 
 /** Continues on the other side of an off-mesh connection on the path, and copies where that is to `end`. */
-export function moveOverOffMeshConnection(end: Vec3, navMesh: NavMesh, path: RefList, connection: number): boolean {
+export function moveOverOffMeshConnection(end: Vec3, world: World, path: RefList, connection: number): boolean {
     let index = 0;
     while (index < path.length && path.refs[index] !== connection) index++;
     if (index === 0 || index === path.length) return false;
     const before = path.refs[index - 1];
     removeFirst(path, index + 1);
-    return readCrossing(navMesh, from, end, nodeRow(navMesh, before), nodeRow(navMesh, connection)) !== NO_REF;
+    return readCrossing(world, from, end, nodeRow(world, before), nodeRow(world, connection)) !== NO_REF;
 }
 
 /** Looks for a shorter path nearby. Agents that are pushed off their path can end up with a detour. */
-export function optimizePath(
-    world: World,
-    { path: found }: CrowdScratch,
-    path: RefList,
-    position: Vec3,
-    target: Vec3,
-    filter: QueryFilter,
-) {
+export function optimizePath(world: World, path: RefList, position: Vec3, target: Vec3, filter: QueryFilter) {
     if (path.length < 3) return;
     const { startSlicedSearch, updateSlicedSearch, finishPartialSearch } = queryActions(world);
     const search = takeQuickSearch(world);
@@ -134,15 +132,7 @@ export function optimizePath(
 }
 
 /** Takes a shortcut when a point further along the path can be seen from the position. `range` is how far to look. */
-export function takeShortcut(
-    world: World,
-    { ray }: CrowdScratch,
-    path: RefList,
-    position: Vec3,
-    next: Vec3,
-    range: number,
-    filter: QueryFilter,
-) {
+export function takeShortcut(world: World, path: RefList, position: Vec3, next: Vec3, range: number, filter: QueryFilter) {
     const dx = next[0] - position[0];
     const dz = next[2] - position[2];
     const distance = Math.sqrt(dx * dx + dz * dz);
@@ -175,7 +165,7 @@ function mergeShortcut(path: RefList, visited: RefList) {
 export function isAgentAtTarget(agent: Entity, threshold: number): boolean {
     if (!agent.has(Following)) return false;
     const { count, positions, flags } = agent.get(Corners)!;
-    let end = agent.get(Corridor)!.target as Vec3;
+    let end = agent.get(Corridor)!.target;
     if (count > 0) {
         if ((flags[count - 1] & POINT_END) === 0) return false;
         end = vec3.fromBuffer(vec3.create(), positions, count * 3 - 3);
@@ -183,5 +173,5 @@ export function isAgentAtTarget(agent: Entity, threshold: number): boolean {
         return false;
     }
     // A walking agent without corners is right at the end of its path: corners that are too close are left out.
-    return vec3.distance(agent.get(Motion)!.position as Vec3, end) <= threshold;
+    return vec3.distance(agent.get(Motion)!.position, end) <= threshold;
 }

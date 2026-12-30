@@ -1,5 +1,5 @@
 import { trait } from 'koota';
-import type { Box3 } from 'math/shapes';
+import { box3 } from 'math/shapes';
 
 /** Options for generating a nav mesh. Distances are in world units, unless noted otherwise. */
 export type NavMeshOptions = {
@@ -41,8 +41,25 @@ export type TiledNavMeshOptions = NavMeshOptions & {
 /** The last tiled build that was completed. A local edit replaces some of its tiles, and the new ones have to fit the others. */
 export const TiledBuild = trait({
     /** of all geometry */
-    bounds: (): Box3 => [0, 0, 0, 0, 0, 0],
-    options: (): TiledNavMeshOptions | null => null,
-    /** `TileGrid.revision` of the nav mesh that it made */
+    bounds: box3.create(),
+    /** `TileGrid.revision` of the nav mesh that it made, which no nav mesh has before the first build */
     revision: -1,
+});
+
+/** The options of the last tiled build. */
+export const TiledBuildOptions = trait<TiledNavMeshOptions>({
+    tileSize: 0,
+    cellSize: 0,
+    cellHeight: 0,
+    walkableRadius: 0,
+    walkableClimb: 0,
+    walkableHeight: 0,
+    walkableSlopeAngle: 0,
+    minRegionArea: 0,
+    mergeRegionArea: 0,
+    maxSimplificationError: 0,
+    maxEdgeLength: 0,
+    maxVerticesPerPoly: 0,
+    detailSampleDistance: 0,
+    detailSampleMaxError: 0,
 });

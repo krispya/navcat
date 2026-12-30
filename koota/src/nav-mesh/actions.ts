@@ -1,10 +1,24 @@
-import { createActions, type Entity, type World } from 'koota';
+import { createActions, type Entity, record, type World } from 'koota';
 import type { Vec3 } from 'math';
 import { attach, attachConnections, detach } from './connections';
 import { NO_REF, nodeRow } from './nodes';
 import type { TileData } from './tile-data';
 import { deleteTile, insertTile } from './tiles';
-import { Attachment, emptyGrid, NavMesh, Node, noRows, OffMeshConnection, Tile } from './traits';
+import {
+    Areas,
+    Attachment,
+    Node,
+    Nodes,
+    NodesInUse,
+    OffMeshConnection,
+    RowsInUse,
+    Tile,
+    TileGrid,
+    TileRows,
+    TileSources,
+    Tiles,
+    TilesInUse,
+} from './traits';
 
 export type OffMeshConnectionParams = {
     start: Vec3;
@@ -21,9 +35,8 @@ export type OffMeshConnectionParams = {
 export const navMeshActions = createActions((world) => {
     /** Removes a tile. Returns what it was made from, or `null` when there is no tile. */
     function removeTile(x: number, y: number, layer: number): TileData | null {
-        const navMesh = world.get(NavMesh)!;
-        const data = deleteTile(navMesh, x, y, layer);
-        if (data !== null) attachConnections(navMesh);
+        const data = deleteTile(world, x, y, layer);
+        if (data !== null) attachConnections(world);
         return data;
     }
 
@@ -34,42 +47,36 @@ export const navMeshActions = createActions((world) => {
          * Replaces the last one of the world. Then references to its nodes can't be used any more, and searches on it fail.
          */
         createNavMesh(origin: Vec3, tileWidth: number, tileHeight: number) {
-            const { grid } = clearNavMesh(world);
-            Object.assign(grid, emptyGrid(), {
-                originX: origin[0],
-                originY: origin[1],
-                originZ: origin[2],
-                tileWidth,
-                tileHeight,
-                revision: grid.revision + 1,
-            });
+            clearNavMesh(world);
+            const { revision } = world.get(TileGrid)!;
+            // The record has the defaults, which are those of a grid without tiles.
+            world.set(TileGrid, { ...record(TileGrid), origin, tileWidth, tileHeight, revision: revision + 1 });
         },
 
         removeTile,
 
         /** Adds a tile, and connects it to its neighbours. Replaces the tile at the same position and layer. */
         addTile(data: TileData) {
-            const navMesh = world.get(NavMesh)!;
             removeTile(data.x, data.y, data.layer);
-            insertTile(navMesh, data);
-            attachConnections(navMesh);
+            insertTile(world, data);
+            attachConnections(world);
         },
 
         /** Changes the flags of a node. Returns whether the node exists. */
         setFlags(ref: number, flags: number): boolean {
-            const navMesh = world.get(NavMesh)!;
-            const row = nodeRow(navMesh, ref);
+            const areas = world.get(Areas)!.columns;
+            const row = nodeRow(world, ref);
             if (row === -1) return false;
-            navMesh.areas.flags[row] = flags;
+            areas.flags[row] = flags;
             return true;
         },
 
         /** Changes the area of a node. Returns whether the node exists. */
         setArea(ref: number, area: number): boolean {
-            const navMesh = world.get(NavMesh)!;
-            const row = nodeRow(navMesh, ref);
+            const areas = world.get(Areas)!.columns;
+            const row = nodeRow(world, ref);
             if (row === -1) return false;
-            navMesh.areas.area[row] = area;
+            areas.area[row] = area;
             return true;
         },
 
@@ -78,13 +85,13 @@ export const navMeshActions = createActions((world) => {
          * later. Then it is in the state `Attached`.
          */
         addOffMeshConnection({ start, end, radius, bidirectional, flags, area }: OffMeshConnectionParams): Entity {
-            const navMesh = world.get(NavMesh)!;
-            const sequence = navMesh.rows.connectionSequence++;
+            const { connectionSequence: sequence } = world.get(RowsInUse)!;
+            world.set(RowsInUse, { connectionSequence: sequence + 1 });
             const connection = world.spawn(
                 OffMeshConnection({ start, end, radius, bidirectional, flags, area, sequence }),
                 Attachment,
             );
-            attach(navMesh, connection);
+            attach(world, connection);
             return connection;
         },
 
@@ -92,16 +99,15 @@ export const navMeshActions = createActions((world) => {
         updateOffMeshConnection(connection: Entity, params: OffMeshConnectionParams): boolean {
             if (!connection.has(Attachment)) return false;
             const { start, end, radius, bidirectional, flags, area } = params;
-            const navMesh = world.get(NavMesh)!;
-            detach(navMesh, connection);
+            detach(world, connection);
             connection.set(OffMeshConnection, { start, end, radius, bidirectional, flags, area });
-            return attach(navMesh, connection);
+            return attach(world, connection);
         },
 
         /** Removes an off-mesh connection. Returns whether there was one. */
         removeOffMeshConnection(connection: Entity): boolean {
             if (!connection.has(Attachment)) return false;
-            detach(world.get(NavMesh)!, connection);
+            detach(world, connection);
             connection.destroy();
             return true;
         },
@@ -109,15 +115,19 @@ export const navMeshActions = createActions((world) => {
 });
 
 /** Leaves the tables, but nothing in them that is still in use. */
-function clearNavMesh(world: World): NavMesh {
-    const navMesh = world.get(NavMesh)!;
+function clearNavMesh(world: World) {
+    const nodes = world.get(Nodes)!.columns;
+    const tiles = world.get(Tiles)!.columns;
+    const tileSources = world.get(TileSources)!.columns;
+    const tileRows = world.get(TileRows)!.columns;
     world.query(Node).destroyAll();
     world.query(Tile).destroyAll();
     world.query(Attachment).destroyAll();
-    navMesh.nodes.entity.fill(NO_REF);
-    navMesh.tiles.entity.fill(NO_REF);
-    navMesh.tileSources.data.fill(null);
-    navMesh.tileRows.polys.fill(0);
-    Object.assign(navMesh.rows, noRows());
-    return navMesh;
+    nodes.entity.fill(NO_REF);
+    tiles.entity.fill(NO_REF);
+    tileSources.data.fill(null);
+    tileRows.polys.fill(0);
+    world.set(NodesInUse, record(NodesInUse));
+    world.set(TilesInUse, record(TilesInUse));
+    world.set(RowsInUse, record(RowsInUse));
 }

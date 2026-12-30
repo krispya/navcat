@@ -4,30 +4,26 @@
 // it leads to, so rows stay where they are and get used again. The entity is what the rest of an app holds on to, and it knows
 // its row.
 
-/** Which rows are in use. */
-export type RowUse = {
-    /** how many rows were ever used. There are only gaps where something was removed. */
-    count: number;
-    /** 1 plus the row that was released last, or 0 */
-    unused: number;
-};
+import type { Trait, World } from 'koota';
 
-export function createRowUse(): RowUse {
-    return { count: 0, unused: 0 };
-}
+/** A world trait that says which rows of a table are in use, like `NodesInUse`. */
+export type RowUse = Trait<{ count: number; unused: number }>;
 
 /**
  * Takes the row that was released last, or a new one. There has to be space for it. `nextUnused` is a column with 1 plus the row that was
  * released before this one, or 0.
  */
-export function takeRow(use: RowUse, nextUnused: Int32Array): number {
-    if (use.unused === 0) return use.count++;
-    const row = use.unused - 1;
-    use.unused = nextUnused[row];
-    return row;
+export function takeRow(world: World, InUse: RowUse, nextUnused: Int32Array): number {
+    const { count, unused } = world.get(InUse)!;
+    if (unused === 0) {
+        world.set(InUse, { count: count + 1 });
+        return count;
+    }
+    world.set(InUse, { unused: nextUnused[unused - 1] });
+    return unused - 1;
 }
 
-export function releaseRow(use: RowUse, nextUnused: Int32Array, row: number) {
-    nextUnused[row] = use.unused;
-    use.unused = row + 1;
+export function releaseRow(world: World, InUse: RowUse, nextUnused: Int32Array, row: number) {
+    nextUnused[row] = world.get(InUse)!.unused;
+    world.set(InUse, { unused: row + 1 });
 }

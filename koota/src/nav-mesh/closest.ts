@@ -1,6 +1,6 @@
 import type { Entity, World } from 'koota';
 import { type Vec3, vec3 } from 'math';
-import type { Box3 } from 'math/shapes';
+import { type Box3, box3 } from 'math/shapes';
 import { closestT, isFiniteVec3, lerpPoints } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { pushRef, type RefList } from '../shared/lists';
@@ -9,7 +9,7 @@ import type { QueryFilter } from './filter';
 import { findLink, NO_REF, nodeRow, polyRow } from './nodes';
 import { DETAIL_EDGE_BOUNDARY } from './tile-data';
 import { collectTiles } from './tiles';
-import { NavMesh } from './traits';
+import { BvNodes, Details, Faces, FoundTiles, Links, Nodes, OutlineEdges, Points, Polygons, TileBounds } from './traits';
 import { canEnter } from './traversal';
 
 /** Slack on the distance to the bounds of a polygon, so that a rounding error can't wrongly skip it. */
@@ -47,16 +47,16 @@ function quantizeMax(value: number, min: number, max: number, factor: number): n
 
 const candidate = vec3.create();
 /** the box around the position of `nearestPoly` */
-const box: Box3 = [0, 0, 0, 0, 0, 0];
+const box = box3.create();
 
 /**
  * Whether a position is above or below a polygon, or on its outline.
  *
  * Which edges are next to the position is hard to predict, so this combines comparisons as numbers instead of branching.
  */
-export function isOverPoly(navMesh: NavMesh, index: int, position: Vec3): boolean {
-    const { corners } = navMesh.polygons;
-    const { position: points } = navMesh.points;
+export function isOverPoly(world: World, index: int, position: Vec3): boolean {
+    const { corners } = world.get(Polygons)!.columns;
+    const { position: points } = world.get(Points)!.columns;
     const x = position[0];
     const z = position[2];
     const first = corners[index * 2] * 3;
@@ -94,9 +94,9 @@ export function isOverPoly(navMesh: NavMesh, index: int, position: Vec3): boolea
  * This writes the point instead of returning its height, because V8 makes an object of a number that a function returns
  * when it doesn't write the function into its caller.
  */
-export function surfacePoint(navMesh: NavMesh, out: Vec3, index: int, position: Vec3) {
-    const { faces } = navMesh.details;
-    const { corner: faceCorners, toSecond, toThird, area: areas } = navMesh.faces;
+export function surfacePoint(world: World, out: Vec3, index: int, position: Vec3) {
+    const { faces } = world.get(Details)!.columns;
+    const { corner: faceCorners, toSecond, toThird, area: areas } = world.get(Faces)!.columns;
     const x = position[0];
     const z = position[2];
     out[0] = x;
@@ -115,15 +115,15 @@ export function surfacePoint(navMesh: NavMesh, out: Vec3, index: int, position: 
             return;
         }
     }
-    out[1] = heightOnEdges(navMesh, index, x, z);
+    out[1] = heightOnEdges(world, index, x, z);
 }
 
 /** The height for a position on an edge that is just outside of every triangle because of rounding. */
-function heightOnEdges(navMesh: NavMesh, index: int, x: number, z: number): number {
-    const { corners } = navMesh.polygons;
-    const { position: points } = navMesh.points;
-    const { faces } = navMesh.details;
-    const { points: triangles } = navMesh.faces;
+function heightOnEdges(world: World, index: int, x: number, z: number): number {
+    const { corners } = world.get(Polygons)!.columns;
+    const { position: points } = world.get(Points)!.columns;
+    const { faces } = world.get(Details)!.columns;
+    const { points: triangles } = world.get(Faces)!.columns;
     const first = corners[index * 2] * 3;
     const end = faces[index * 2 + 1] * 4;
     let min = Number.MAX_VALUE;
@@ -152,9 +152,9 @@ function heightOnEdges(navMesh: NavMesh, index: int, x: number, z: number): numb
 }
 
 /** Finds the point on the outline of a polygon closest to a position in the xz plane. */
-function closestOnOutline(navMesh: NavMesh, out: Vec3, index: int, position: Vec3) {
-    const { edges } = navMesh.details;
-    const { start: starts, way: ways, lengthSqr: lengths } = navMesh.edges;
+function closestOnOutline(world: World, out: Vec3, index: int, position: Vec3) {
+    const { edges } = world.get(Details)!.columns;
+    const { start: starts, way: ways, lengthSqr: lengths } = world.get(OutlineEdges)!.columns;
     const x = position[0];
     const z = position[2];
     const end = edges[index * 2 + 1];
@@ -188,23 +188,23 @@ function closestOnOutline(navMesh: NavMesh, out: Vec3, index: int, position: Vec
 }
 
 /** Finds the point on a polygon closest to a position. Returns whether the position is over the polygon. */
-export function closestOnPoly(navMesh: NavMesh, out: Vec3, index: int, position: Vec3): boolean {
-    if (isOverPoly(navMesh, index, position)) {
-        surfacePoint(navMesh, out, index, position);
+export function closestOnPoly(world: World, out: Vec3, index: int, position: Vec3): boolean {
+    if (isOverPoly(world, index, position)) {
+        surfacePoint(world, out, index, position);
         return true;
     }
-    closestOnOutline(navMesh, out, index, position);
+    closestOnOutline(world, out, index, position);
     return false;
 }
 
 /** Like `closestOnPoly`, without the height detail of the edges. */
-export function closestOnBoundary(navMesh: NavMesh, out: Vec3, index: int, position: Vec3) {
-    const { corners } = navMesh.polygons;
-    const { position: points } = navMesh.points;
+export function closestOnBoundary(world: World, out: Vec3, index: int, position: Vec3) {
+    const { corners } = world.get(Polygons)!.columns;
+    const { position: points } = world.get(Points)!.columns;
     const x = position[0];
     const z = position[2];
-    if (isOverPoly(navMesh, index, position)) {
-        surfacePoint(navMesh, out, index, position);
+    if (isOverPoly(world, index, position)) {
+        surfacePoint(world, out, index, position);
         return;
     }
     const first = corners[index * 2] * 3;
@@ -241,10 +241,10 @@ export function closestOnBoundary(navMesh: NavMesh, out: Vec3, index: int, posit
  *
  * Polygons straight above or below that are within the walkable climb count as having no distance.
  */
-export function nearestPoly(navMesh: NavMesh, out: Vec3, center: Vec3, halfExtents: Vec3, filter: QueryFilter): number {
-    const { bounds: tileBounds, quantFactor, walkableClimb, bvNodes } = navMesh.tileBounds;
-    const { packed: tree } = navMesh.bvNodes;
-    const { tile: found } = navMesh.found;
+export function nearestPoly(world: World, out: Vec3, center: Vec3, halfExtents: Vec3, filter: QueryFilter): number {
+    const { bounds: tileBounds, quantFactor, walkableClimb, bvNodes } = world.get(TileBounds)!.columns;
+    const { packed: tree } = world.get(BvNodes)!.columns;
+    const { tile: found } = world.get(FoundTiles)!.columns;
     const { includeFlags, excludeFlags, passes } = filter;
     const x = center[0];
     const y = center[1];
@@ -264,7 +264,7 @@ export function nearestPoly(navMesh: NavMesh, out: Vec3, center: Vec3, halfExten
     box[3] = maxX;
     box[4] = maxY;
     box[5] = maxZ;
-    const tileCount = collectTiles(navMesh, box);
+    const tileCount = collectTiles(world, box);
     for (let i = 0; i < tileCount; i++) {
         const tile = found[i];
         const tileX = tileBounds[tile * 6];
@@ -314,17 +314,17 @@ export function nearestPoly(navMesh: NavMesh, out: Vec3, center: Vec3, halfExten
                 node += next < 0 ? -next : 1;
             }
             if (index === -1) break;
-            if (!canEnter(navMesh, index, includeFlags, excludeFlags, passes)) continue;
+            if (!canEnter(world, index, includeFlags, excludeFlags, passes)) continue;
 
             // A polygon only replaces the nearest one when it is strictly nearer, so skipping nodes doesn't change the
             // result.
             let distance: number;
-            if (isInBounds && isOverPoly(navMesh, index, center)) {
-                surfacePoint(navMesh, candidate, index, center);
+            if (isInBounds && isOverPoly(world, index, center)) {
+                surfacePoint(world, candidate, index, center);
                 const aboveClimb = Math.max(0, Math.abs(y - candidate[1]) - climb);
                 distance = aboveClimb * aboveClimb;
             } else {
-                closestOnOutline(navMesh, candidate, index, center);
+                closestOnOutline(world, candidate, index, center);
                 distance = vec3.squaredDistance(candidate, center);
             }
             if (distance < min) {
@@ -344,20 +344,18 @@ export function nearestPoly(navMesh: NavMesh, out: Vec3, center: Vec3, halfExten
  * Polygons straight above or below that are within the walkable climb count as having no distance.
  */
 export function findNearestPoly(out: NearestPoly, world: World, center: Vec3, halfExtents: Vec3, filter: QueryFilter): boolean {
-    const navMesh = world.get(NavMesh)!;
-    const { entity: refs } = navMesh.nodes;
-    const index = nearestPoly(navMesh, out.position, center, halfExtents, filter);
+    const { entity: refs } = world.get(Nodes)!.columns;
+    const index = nearestPoly(world, out.position, center, halfExtents, filter);
     out.ref = index === -1 ? NO_REF : (refs[index] as Entity);
     return index !== -1;
 }
 
 /** Finds the polygons whose bounds overlap a box. Returns how many. */
 export function queryPolygons(out: RefList, world: World, bounds: Box3, filter: QueryFilter): number {
-    const navMesh = world.get(NavMesh)!;
-    const { bounds: tileBounds, quantFactor, bvNodes } = navMesh.tileBounds;
-    const { packed: tree } = navMesh.bvNodes;
-    const { tile: found } = navMesh.found;
-    const { entity: refs } = navMesh.nodes;
+    const { bounds: tileBounds, quantFactor, bvNodes } = world.get(TileBounds)!.columns;
+    const { packed: tree } = world.get(BvNodes)!.columns;
+    const { tile: found } = world.get(FoundTiles)!.columns;
+    const { entity: refs } = world.get(Nodes)!.columns;
     const { includeFlags, excludeFlags, passes } = filter;
     const minX = bounds[0];
     const minY = bounds[1];
@@ -366,7 +364,7 @@ export function queryPolygons(out: RefList, world: World, bounds: Box3, filter: 
     const maxY = bounds[4];
     const maxZ = bounds[5];
     out.length = 0;
-    const tileCount = collectTiles(navMesh, bounds);
+    const tileCount = collectTiles(world, bounds);
     for (let i = 0; i < tileCount; i++) {
         const tile = found[i];
         const tileX = tileBounds[tile * 6];
@@ -391,7 +389,7 @@ export function queryPolygons(out: RefList, world: World, bounds: Box3, filter: 
                     node -= index;
                     continue;
                 }
-            } else if (index >= 0 && canEnter(navMesh, index, includeFlags, excludeFlags, passes)) {
+            } else if (index >= 0 && canEnter(world, index, includeFlags, excludeFlags, passes)) {
                 pushRef(out, refs[index]);
             }
             node++;
@@ -402,10 +400,9 @@ export function queryPolygons(out: RefList, world: World, bounds: Box3, filter: 
 
 /** Finds the closest point on a polygon, including its height detail. Returns whether the reference is to a polygon. */
 export function getClosestPointOnPoly(out: ClosestPoint, world: World, ref: number, position: Vec3): boolean {
-    const navMesh = world.get(NavMesh)!;
-    const index = polyRow(navMesh, ref);
+    const index = polyRow(world, ref);
     if (index === -1) return false;
-    out.isOverPoly = closestOnPoly(navMesh, out.position, index, position);
+    out.isOverPoly = closestOnPoly(world, out.position, index, position);
     return true;
 }
 
@@ -415,19 +412,17 @@ export function getClosestPointOnPoly(out: ClosestPoint, world: World, ref: numb
  * is to a polygon.
  */
 export function getClosestPointOnPolyBoundary(out: Vec3, world: World, ref: number, position: Vec3): boolean {
-    const navMesh = world.get(NavMesh)!;
-    const index = polyRow(navMesh, ref);
+    const index = polyRow(world, ref);
     if (index === -1 || !isFiniteVec3(position)) return false;
-    closestOnBoundary(navMesh, out, index, position);
+    closestOnBoundary(world, out, index, position);
     return true;
 }
 
 /** The height of a polygon at a position, or `null` when the position isn't over the polygon. */
 export function getPolyHeight(world: World, ref: number, position: Vec3): number | null {
-    const navMesh = world.get(NavMesh)!;
-    const index = polyRow(navMesh, ref);
-    if (index === -1 || !isOverPoly(navMesh, index, position)) return null;
-    surfacePoint(navMesh, candidate, index, position);
+    const index = polyRow(world, ref);
+    if (index === -1 || !isOverPoly(world, index, position)) return null;
+    surfacePoint(world, candidate, index, position);
     return candidate[1];
 }
 
@@ -436,12 +431,11 @@ export function getPolyHeight(world: World, ref: number, position: Vec3): number
  * connection. Returns whether the nodes are connected.
  */
 export function getPortalPoints(left: Vec3, right: Vec3, world: World, from: number, to: number): boolean {
-    const navMesh = world.get(NavMesh)!;
-    const { left: lefts, right: rights } = navMesh.links;
-    const a = nodeRow(navMesh, from);
-    const b = nodeRow(navMesh, to);
+    const { left: lefts, right: rights } = world.get(Links)!.columns;
+    const a = nodeRow(world, from);
+    const b = nodeRow(world, to);
     if (a === -1 || b === -1) return false;
-    const link = findLink(navMesh, a, b);
+    const link = findLink(world, a, b);
     if (link === -1) return false;
     vec3.fromBuffer(left, lefts, link * 3);
     vec3.fromBuffer(right, rights, link * 3);

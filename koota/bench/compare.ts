@@ -39,7 +39,7 @@ import {
 } from '../src/nav-mesh/closest';
 import { DEFAULT_FILTER } from '../src/nav-mesh/filter';
 import { createTile } from '../src/nav-mesh/tile-data';
-import { NavMesh, RowsInUse } from '../src/nav-mesh/traits';
+import { NodeLinks, NodesInUse } from '../src/nav-mesh/traits';
 import { buildPolyMesh } from '../src/poly-mesh/systems';
 import { PolyMesh } from '../src/poly-mesh/traits';
 import { queryActions } from '../src/query/actions';
@@ -153,15 +153,15 @@ const benchSteps = (scene: string, { positions, indices }: Scene) => {
                     walkableClimb: o.walkableClimb,
                 }),
             );
-            check = world.get(RowsInUse)!.nodes.count * 1e6 + world.get(DetailVertices)!.count;
+            check = world.get(NodesInUse)!.count * 1e6 + world.get(DetailVertices)!.count;
         });
     }
     for (const [step, times] of steps) print(name + step, median(times), check);
 };
 
 const countLinks = (world: World) => {
-    const { range } = world.get(NavMesh)!.nodeLinks;
-    const nodes = world.get(RowsInUse)!.nodes.count;
+    const { range } = world.get(NodeLinks)!.columns;
+    const nodes = world.get(NodesInUse)!.count;
     let count = 0;
     for (let i = 0; i < nodes; i++) count += range[i * 2 + 1];
     return count;

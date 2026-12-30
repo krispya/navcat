@@ -4,8 +4,9 @@ import type { QueryFilter } from '../nav-mesh/filter';
 import { nodeRow } from '../nav-mesh/nodes';
 import { isFiniteVec3 } from '../shared/geometry';
 import { createRefList, pushRef, type RefList } from '../shared/lists';
-import { MAIN_SEARCH, openMemory } from './memory';
+import { MAIN_SEARCH, reserveMemory } from './memory';
 import { resetSearch, runAnyAngle, runSearch, startSearch, traceSearch, traceShortcuts } from './search';
+import { Searches } from './traits';
 
 /** The nodes that a path goes through. */
 export type NodePath = {
@@ -36,29 +37,28 @@ export function findNodePath(
     filter: QueryFilter,
     raycastDistance = 0,
 ): boolean {
-    const memory = openMemory(world);
-    const { navMesh } = memory;
-    const { best: bests } = memory.searches;
+    reserveMemory(world);
+    const { best: bests } = world.get(Searches)!.columns;
     const { nodes } = out;
     nodes.length = 0;
     out.complete = false;
-    const first = nodeRow(navMesh, startRef);
-    const last = nodeRow(navMesh, endRef);
+    const first = nodeRow(world, startRef);
+    const last = nodeRow(world, endRef);
     if (first === -1 || last === -1 || !isFiniteVec3(start) || !isFiniteVec3(end)) return false;
-    resetSearch(memory, MAIN_SEARCH);
+    resetSearch(world, MAIN_SEARCH);
     if (startRef === endRef) {
         pushRef(nodes, startRef);
         out.complete = true;
         return true;
     }
 
-    startSearch(memory, MAIN_SEARCH, first, start, end);
+    startSearch(world, MAIN_SEARCH, first, start, end);
     if (raycastDistance > 0) {
-        runAnyAngle(memory, MAIN_SEARCH, filter, last, end, false, NO_LIMIT, raycastDistance);
-        traceShortcuts(memory, nodes, MAIN_SEARCH, bests[MAIN_SEARCH], filter, false);
+        runAnyAngle(world, MAIN_SEARCH, filter, last, end, false, NO_LIMIT, raycastDistance);
+        traceShortcuts(world, nodes, MAIN_SEARCH, bests[MAIN_SEARCH], filter, false);
     } else {
-        runSearch(memory, MAIN_SEARCH, filter, last, end, false, NO_LIMIT);
-        traceSearch(memory, nodes, MAIN_SEARCH, bests[MAIN_SEARCH]);
+        runSearch(world, MAIN_SEARCH, filter, last, end, false, NO_LIMIT);
+        traceSearch(world, nodes, MAIN_SEARCH, bests[MAIN_SEARCH]);
     }
     out.complete = nodes.length > 0 && nodes.refs[nodes.length - 1] === endRef;
     return true;

@@ -2,7 +2,7 @@ import type { World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import type { QueryFilter } from '../nav-mesh/filter';
 import { isPartial, nodeRow, polyRow } from '../nav-mesh/nodes';
-import { NavMesh } from '../nav-mesh/traits';
+import { Links, NodeLinks, Nodes, Points, Polygons } from '../nav-mesh/traits';
 import { canEnter, moveCost } from '../nav-mesh/traversal';
 import { isFiniteVec3 } from '../shared/geometry';
 import type { int } from '../shared/integers';
@@ -45,7 +45,7 @@ function miss(out: RaycastResult): boolean {
  * be -1.
  */
 export function castRay(
-    navMesh: NavMesh,
+    world: World,
     out: RaycastResult,
     start: int,
     from: Vec3,
@@ -54,11 +54,11 @@ export function castRay(
     withCosts: boolean,
     previous: number,
 ) {
-    const { entity: refs } = navMesh.nodes;
-    const { corners } = navMesh.polygons;
-    const { range: ranges } = navMesh.nodeLinks;
-    const { position: points } = navMesh.points;
-    const { to: ends, edge: edges, left: lefts, right: rights } = navMesh.links;
+    const { entity: refs } = world.get(Nodes)!.columns;
+    const { corners } = world.get(Polygons)!.columns;
+    const { range: ranges } = world.get(NodeLinks)!.columns;
+    const { position: points } = world.get(Points)!.columns;
+    const { to: ends, edge: edges, left: lefts, right: rights } = world.get(Links)!.columns;
     const { includeFlags, excludeFlags, passes, cost } = filter;
     const { path, hitNormal } = out;
     const startX = from[0];
@@ -117,7 +117,7 @@ export function castRay(
         if (exit === -1) {
             edge = -1;
             t = REACHED;
-            if (withCosts) total += moveCost(navMesh, cost, entered, to, previous, current, -1);
+            if (withCosts) total += moveCost(world, cost, entered, to, previous, current, -1);
             break;
         }
         edge = (exit - first) / 3;
@@ -130,7 +130,7 @@ export function castRay(
             if (link >= linksEnd) break;
             const packed = edges[link];
             const neighbour = ends[link];
-            if (corners[neighbour * 2 + 1] === 0 || !canEnter(navMesh, neighbour, includeFlags, excludeFlags, passes)) continue;
+            if (corners[neighbour * 2 + 1] === 0 || !canEnter(world, neighbour, includeFlags, excludeFlags, passes)) continue;
             if (isPartial(packed)) {
                 // The link covers a part of the edge: check that the ray goes through it.
                 const axis = ((packed >>> 8) & 3) === 0 ? 2 : 0;
@@ -155,13 +155,13 @@ export function castRay(
                 hitNormal[0] = edgeZ;
                 hitNormal[2] = -edgeX;
                 vec3.normalize(hitNormal, hitNormal);
-                if (withCosts) total += moveCost(navMesh, cost, entered, reached, previous, current, -1);
+                if (withCosts) total += moveCost(world, cost, entered, reached, previous, current, -1);
                 break;
             }
             // Use the height of the edge where it is crossed.
             const along = edgeX * edgeX > edgeZ * edgeZ ? (reached[0] - points[a]) / edgeX : (reached[2] - points[a + 2]) / edgeZ;
             reached[1] = points[a + 1] + (points[b + 1] - points[a + 1]) * along;
-            total += moveCost(navMesh, cost, entered, reached, previous, current, next);
+            total += moveCost(world, cost, entered, reached, previous, current, next);
             vec3.copy(entered, reached);
         }
         previous = current;
@@ -186,10 +186,9 @@ export function raycast(
     end: Vec3,
     filter: QueryFilter,
 ): boolean {
-    const navMesh = world.get(NavMesh)!;
-    const index = polyRow(navMesh, startRef);
+    const index = polyRow(world, startRef);
     if (index === -1 || !isFiniteVec3(start) || !isFiniteVec3(end)) return miss(out);
-    castRay(navMesh, out, index, start, end, filter, false, -1);
+    castRay(world, out, index, start, end, filter, false, -1);
     return out.t === REACHED;
 }
 
@@ -206,9 +205,8 @@ export function raycastWithCosts(
     filter: QueryFilter,
     previousRef: number,
 ): boolean {
-    const navMesh = world.get(NavMesh)!;
-    const index = polyRow(navMesh, startRef);
+    const index = polyRow(world, startRef);
     if (index === -1 || !isFiniteVec3(start) || !isFiniteVec3(end)) return miss(out);
-    castRay(navMesh, out, index, start, end, filter, true, nodeRow(navMesh, previousRef));
+    castRay(world, out, index, start, end, filter, true, nodeRow(world, previousRef));
     return out.t === REACHED;
 }
