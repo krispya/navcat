@@ -2,7 +2,6 @@
 
 import type { Entity, World } from 'koota';
 import { type Vec3, vec3 } from 'math';
-import { Motion } from '../agents/traits';
 import { closestOnPoly } from '../nav-mesh/closest';
 import { isPoly, isValid, polyRow } from '../nav-mesh/nodes';
 import { NavMesh } from '../nav-mesh/traits';
@@ -18,6 +17,7 @@ import {
     CrowdScratch,
     Following,
     Lost,
+    Motion,
     Navigation,
     PathFilter,
     Requested,

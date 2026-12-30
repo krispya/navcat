@@ -1,12 +1,16 @@
 import { system } from 'koota';
-import { assignSlots, findNeighbours, integrate, resolveCollisions } from './agents/systems';
-import { avoidObstacles, separate, shareVelocities } from './avoidance/systems';
+import { avoidObstacles, separate } from './avoidance/systems';
 import {
+    assignSlots,
     checkPaths,
     crossOffMeshConnections,
     enterOffMeshConnections,
+    findNeighbours,
     findPaths,
+    integrate,
     optimizeTopology,
+    resolveCollisions,
+    shareVelocities,
     steer,
     updateCorners,
     updateCorridors,

@@ -1,8 +1,7 @@
 import { system } from 'koota';
 import { buildLogActions } from '../build-log/actions';
 import { CompactHeightfield, OpenCells, OpenSpans } from '../compact-heightfield/traits';
-import { BORDER_REGION } from '../regions/config';
-import { Partition, SpanRegions } from '../regions/traits';
+import { BORDER_REGION, Partition, SpanRegions } from '../regions/traits';
 import { type int, maxInt } from '../shared/integers';
 import { reserve } from '../shared/tables';
 import { joinHoles } from './holes';

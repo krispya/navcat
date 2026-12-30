@@ -1,6 +1,6 @@
 import type { Box3 } from 'math/shapes';
 import type { int } from '../shared/integers';
-import { NULL_AREA, WALKABLE_AREA } from './config';
+import { NULL_AREA, WALKABLE_AREA } from './traits';
 
 /** The y of the normal of a triangle, which is the cosine of its slope. */
 function getSlope(positions: ArrayLike<number>, a: int, b: int, c: int): number {

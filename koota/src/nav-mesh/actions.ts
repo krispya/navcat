@@ -1,8 +1,8 @@
 import { createActions, type Entity, type World } from 'koota';
 import type { Vec3 } from 'math';
-import type { TileData } from '../tile-data/tile';
 import { attach, attachConnections, detach } from './connections';
 import { NO_REF, nodeRow } from './nodes';
+import type { TileData } from './tile-data';
 import { deleteTile, insertTile } from './tiles';
 import { Attachment, emptyGrid, NavMesh, Node, noRows, OffMeshConnection, Tile } from './traits';
 

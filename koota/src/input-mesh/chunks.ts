@@ -1,7 +1,7 @@
 // Triangles sorted into chunks that are near each other on the xz plane, for finding the triangles in a tile.
 
 import type { World } from 'koota';
-import { type SortColumns, sort } from '../sorting/sort';
+import { type SortColumns, sort } from '../shared/sort';
 import { Chunks, ChunkTriangles } from './traits';
 
 /** Numbers per triangle and per chunk in `bounds`. */

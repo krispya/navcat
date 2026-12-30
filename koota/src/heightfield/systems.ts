@@ -1,10 +1,9 @@
 import { system } from 'koota';
-import { NULL_AREA } from '../input-mesh/config';
+import { NULL_AREA } from '../input-mesh/traits';
 import type { int } from '../shared/integers';
 import type { ColumnsOf } from '../shared/tables';
-import { MAX_HEIGHT } from './grid';
 import { NO_SPAN, SPAN, SPAN_AREA, SPAN_MAX, SPAN_MIN } from './spans';
-import { Cells, Heightfield, SlotPool, SolidSlots, SolidSpans } from './traits';
+import { Cells, Heightfield, MAX_HEIGHT, SlotPool, SolidSlots, SolidSpans } from './traits';
 
 /** Sorts the spans of the heightfield by cell, for the filters. */
 export const sortSpans = system((world) => {

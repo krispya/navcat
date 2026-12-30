@@ -1,5 +1,5 @@
 import type { World } from 'koota';
-import { type ColumnsOf, reserve } from '../shared/tables';
+import { type ColumnsOf, reserve } from './tables';
 import { SortItems } from './traits';
 
 /** Runs up to one longer than this are sorted by insertion, before merging them. */

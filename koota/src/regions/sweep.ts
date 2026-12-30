@@ -1,10 +1,9 @@
 import type { World } from 'koota';
 import { CompactHeightfield, OpenCells, OpenSpans } from '../compact-heightfield/traits';
-import { NULL_AREA } from '../input-mesh/config';
+import { NULL_AREA } from '../input-mesh/traits';
 import type { int } from '../shared/integers';
-import { BORDER_REGION } from './config';
 import { overflow, paintBorders, TOO_MANY_REGIONS } from './partition';
-import { Partition, RegionCounts, RegionScratch, SpanRegions } from './traits';
+import { BORDER_REGION, Partition, RegionCounts, RegionScratch, SpanRegions } from './traits';
 
 /** Marks a run of spans that has several regions above it. */
 const SEVERAL = 0xffff;

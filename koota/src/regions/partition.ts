@@ -3,10 +3,9 @@
 import type { World } from 'koota';
 import { buildLogActions } from '../build-log/actions';
 import { CompactHeightfield, OpenCells, OpenSpans } from '../compact-heightfield/traits';
-import { NULL_AREA } from '../input-mesh/config';
+import { NULL_AREA } from '../input-mesh/traits';
 import { reserve } from '../shared/tables';
-import { BORDER_REGION, MAX_REGIONS } from './config';
-import { RegionCounts, RegionScratch, SpanRegions } from './traits';
+import { BORDER_REGION, MAX_REGIONS, RegionCounts, RegionScratch, SpanRegions } from './traits';
 
 export const NO_LIMIT = 0x7fffffff;
 export const TOO_MANY_REGIONS = -1;

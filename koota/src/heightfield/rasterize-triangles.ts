@@ -3,9 +3,8 @@ import type { Vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
 import type { int } from '../shared/integers';
 import { reserve } from '../shared/tables';
-import { SPAN_MAX_HEIGHT } from './grid';
 import { insertSpan, SPAN } from './spans';
-import { Cells, Heightfield, SlotPool, SolidSlots } from './traits';
+import { Cells, Heightfield, SlotPool, SolidSlots, SPAN_MAX_HEIGHT } from './traits';
 
 // A triangle that is clipped by up to 4 planes has at most 7 vertices, plus one for a vertex on the dividing line.
 const MAX_VERTICES = 8;

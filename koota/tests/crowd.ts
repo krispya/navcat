@@ -3,7 +3,6 @@
 import type { Entity, World } from 'koota';
 import type { Vec3 } from 'math';
 import { createRandom } from '../../rust/tests/parity/scenes';
-import { Bodies, Crossing, Locomotion, Motion, NearbyBodies, OffNavMesh, Slot, Walking } from '../src/agents/traits';
 import { AvoidedBodies, AvoidedWalls, Avoider, ObstacleAvoidance, Separation, VelocitySamples } from '../src/avoidance/traits';
 import {
     avoidBody,
@@ -16,17 +15,25 @@ import {
 import { crowdActions } from '../src/crowd/actions';
 import { isAgentAtTarget } from '../src/crowd/corridor';
 import {
+    Bodies,
     Corners,
     Corridor,
+    Crossing,
     Crowd,
     Following,
     Idle,
+    Locomotion,
     Lost,
+    Motion,
     Navigation,
+    NearbyBodies,
+    OffNavMesh,
     Requested,
+    Slot,
     Steered,
     Target,
     Waiting,
+    Walking,
     Walls,
 } from '../src/crowd/traits';
 import { createNearestPoly } from '../src/nav-mesh/closest';

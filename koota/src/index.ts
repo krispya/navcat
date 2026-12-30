@@ -1,4 +1,3 @@
-export { Agent, AgentOrder, Crossing, Locomotion, Motion, OffNavMesh, Walking } from './agents/traits';
 export { ObstacleAvoidance, Separation } from './avoidance/traits';
 export { buildLogActions } from './build-log/actions';
 export * from './build-log/traits';
@@ -10,19 +9,26 @@ export * from './contours/traits';
 export { type AgentParams, crowdActions } from './crowd/actions';
 export { isAgentAtTarget } from './crowd/corridor';
 export {
+    Agent,
+    AgentOrder,
     Corners,
     Corridor,
+    Crossing,
     Crowd,
     Following,
     Idle,
+    Locomotion,
     Lost,
+    Motion,
     Navigation,
+    OffNavMesh,
     PathFilter,
     PathOptions,
     Requested,
     Steered,
     Target,
     Waiting,
+    Walking,
 } from './crowd/traits';
 export * from './detail-mesh/systems';
 export * from './detail-mesh/traits';
@@ -35,7 +41,6 @@ export * from './heightfield/systems';
 export * from './heightfield/traits';
 export { inputMeshActions } from './input-mesh/actions';
 export { forEachChunkInRect, forEachChunkOnSegment } from './input-mesh/chunks';
-export * from './input-mesh/config';
 export { mergePositionsAndIndices } from './input-mesh/merge-positions';
 export * from './input-mesh/traits';
 export { calculateMeshBounds, clearUnwalkableTriangles, markWalkableTriangles } from './input-mesh/triangles';
@@ -54,6 +59,16 @@ export {
 } from './nav-mesh/closest';
 export { ANY_FILTER, createFilter, DEFAULT_FILTER, type QueryFilter } from './nav-mesh/filter';
 export { getArea, getFlags, isPoly, isValid, NO_REF } from './nav-mesh/nodes';
+export {
+    createTile,
+    DETAIL_EDGE_BOUNDARY,
+    EXTERNAL_EDGE,
+    type TileData,
+    type TileDetail,
+    type TileParams,
+    type TilePolys,
+} from './nav-mesh/tile-data';
+export { type Polygon, polygonsToTilePolys, polysToTileDetail } from './nav-mesh/tile-polys';
 export {
     Areas,
     Attached,
@@ -98,19 +113,8 @@ export {
 } from './query/straight-path';
 export { createSurfaceMove, moveAlongSurface, type SurfaceMove } from './query/surface';
 export { Complete, Failed, InProgress, PathSearch, Ready, SearchState, Unreachable } from './query/traits';
-export { BORDER_REGION, MULTIPLE_REGIONS } from './regions/config';
 export * from './regions/systems';
 export * from './regions/traits';
 export { updateCrowd } from './schedule';
 export { createRefList, type RefList, refsToArray, setRefs } from './shared/lists';
-export { type Polygon, polygonsToTilePolys, polysToTileDetail } from './tile-data/polygons';
-export {
-    createTile,
-    DETAIL_EDGE_BOUNDARY,
-    EXTERNAL_EDGE,
-    type TileData,
-    type TileDetail,
-    type TileParams,
-    type TilePolys,
-} from './tile-data/tile';
 export { createWorld, prepareWorld } from './world';

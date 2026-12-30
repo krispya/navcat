@@ -1,7 +1,7 @@
 import type { World } from 'koota';
 import type { Vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
-import { DETAIL_EDGE_BOUNDARY, EXTERNAL_EDGE, type TileDetail, type TilePolys } from './tile';
+import { DETAIL_EDGE_BOUNDARY, EXTERNAL_EDGE, type TileDetail, type TilePolys } from './tile-data';
 import { PolyEdges, VertexEdges } from './traits';
 
 export type Polygon = {

@@ -10,11 +10,11 @@ import {
     filterWalkableLowHeightSpans,
     sortSpans,
 } from '../heightfield/systems';
-import { NULL_AREA, WALKABLE_AREA } from '../input-mesh/config';
+import { NULL_AREA, WALKABLE_AREA } from '../input-mesh/traits';
+import { createTile, type TileData } from '../nav-mesh/tile-data';
 import { buildPolyMesh } from '../poly-mesh/systems';
 import { MeshPolys, PolyMesh } from '../poly-mesh/traits';
 import { buildDistanceField, buildRegions } from '../regions/systems';
-import { createTile, type TileData } from '../tile-data/tile';
 import { polyMeshDetailToTileDetail, polyMeshToTilePolys } from './mesh-to-tile';
 import type { NavMeshOptions } from './traits';
 

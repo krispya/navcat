@@ -1,5 +1,10 @@
 import { f64, i32, trait, u8 } from 'koota';
 
+/** The area of what can't be walked on. */
+export const NULL_AREA = 0;
+/** The area of what can be walked on, unless it gets another one. */
+export const WALKABLE_AREA = 1;
+
 /** A triangle of the mesh that a nav mesh is generated for. */
 export const InputTriangles = trait([
     {

@@ -1,5 +1,5 @@
 import type { SolidSpans } from '../heightfield/traits';
-import { NULL_AREA } from '../input-mesh/config';
+import { NULL_AREA } from '../input-mesh/traits';
 import { type int, maxInt, minInt } from '../shared/integers';
 import type { ColumnsOf } from '../shared/tables';
 import type { OpenSpans } from './traits';

@@ -1,10 +1,10 @@
 import type { World } from 'koota';
 import type { Box3 } from 'math/shapes';
 import { DetailMeshes, DetailTriangles, DetailVertices } from '../detail-mesh/traits';
+import type { TileDetail, TilePolys } from '../nav-mesh/tile-data';
+import { findPolyNeighbours } from '../nav-mesh/tile-polys';
 import { MeshPolys, MeshPolyVertices, MeshVertices, PolyMesh } from '../poly-mesh/traits';
 import { countVertices } from '../poly-mesh/vertices';
-import { findPolyNeighbours } from '../tile-data/polygons';
-import type { TileDetail, TilePolys } from '../tile-data/tile';
 
 /** Copies the polygons of the `PolyMesh`, and finds their neighbours. */
 export function polyMeshToTilePolys(world: World): TilePolys {

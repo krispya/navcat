@@ -1,7 +1,6 @@
 import { Not, R, system } from 'koota';
 import { vec3 } from 'math';
-import { Agent, Bodies, Motion, NearbyBodies, Slot, Walking } from '../agents/traits';
-import { Steered, Walls } from '../crowd/traits';
+import { Agent, Bodies, Motion, NearbyBodies, Slot, Steered, Walking, Walls } from '../crowd/traits';
 import { AvoidedBodies, AvoidedWalls, Avoider, ObstacleAvoidance, Separation, VelocitySamples } from './traits';
 import { avoidBody, avoidWall, MAX_AVOIDED, reserveAvoidance, sampleAdaptive, startAvoidance } from './velocity-search';
 
@@ -52,17 +51,6 @@ export const separate = system((world) => {
 });
 
 const velocity = vec3.create();
-
-/** Copies the desired velocities to the bodies, for agents that avoid each other. */
-export const shareVelocities = system((world) => {
-    if (world.query(Slot).length === 0) return;
-    const { desiredVelocity: shared } = world.get(Bodies)!.columns;
-    world.query(R(Slot), Motion).each(({ index: slot }, { desiredVelocity, newVelocity }) => {
-        shared[slot * 3] = newVelocity.$0 = desiredVelocity.$0;
-        shared[slot * 3 + 1] = newVelocity.$1 = desiredVelocity.$1;
-        shared[slot * 3 + 2] = newVelocity.$2 = desiredVelocity.$2;
-    });
-});
 
 /** Changes the velocity of agents that would run into others or a wall. */
 export const avoidObstacles = system((world) => {

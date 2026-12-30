@@ -9,12 +9,12 @@ import type { Box3 } from 'math/shapes';
 import { raiseBox } from '../../rust/benches/edit';
 import { bench, MEASURE, median, only, print, quick, WARMUP } from '../../rust/benches/harness';
 import { createBoxes, createRandom, loadNavTest, type Scene } from '../../rust/tests/parity/scenes';
-import { Motion } from '../src/agents/traits';
 import { ObstacleAvoidance, Separation } from '../src/avoidance/traits';
 import { buildLogActions } from '../src/build-log/actions';
 import { buildCompactHeightfield, erodeWalkableArea } from '../src/compact-heightfield/systems';
 import { buildContours } from '../src/contours/systems';
 import { crowdActions } from '../src/crowd/actions';
+import { Motion } from '../src/crowd/traits';
 import { buildPolyMeshDetail } from '../src/detail-mesh/systems';
 import { DetailVertices } from '../src/detail-mesh/traits';
 import { generateActions } from '../src/generate/actions';
@@ -38,6 +38,7 @@ import {
     queryPolygons,
 } from '../src/nav-mesh/closest';
 import { DEFAULT_FILTER } from '../src/nav-mesh/filter';
+import { createTile } from '../src/nav-mesh/tile-data';
 import { NavMesh, RowsInUse } from '../src/nav-mesh/traits';
 import { buildPolyMesh } from '../src/poly-mesh/systems';
 import { PolyMesh } from '../src/poly-mesh/traits';
@@ -53,7 +54,6 @@ import { InProgress } from '../src/query/traits';
 import { buildDistanceField, buildLayerRegions, buildRegions, buildRegionsMonotone } from '../src/regions/systems';
 import { updateCrowd } from '../src/schedule';
 import { createRefList } from '../src/shared/lists';
-import { createTile } from '../src/tile-data/tile';
 import { createWorld } from '../src/world';
 
 const options: NavMeshOptions = {

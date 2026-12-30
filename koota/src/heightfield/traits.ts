@@ -1,6 +1,12 @@
 import { i32, trait, u8, u16 } from 'koota';
 import type { Box3 } from 'math/shapes';
 
+/** The ceiling of a span with nothing above it. */
+export const MAX_HEIGHT = 0xffff;
+
+/** The highest top of a span. */
+export const SPAN_MAX_HEIGHT = 0x1fff;
+
 /** The grid that shapes are rasterized to. */
 export const Heightfield = trait<{ width: number; height: number; bounds: Box3; cellSize: number; cellHeight: number }>({
     /** cells along x */

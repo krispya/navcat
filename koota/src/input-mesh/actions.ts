@@ -1,8 +1,7 @@
 import { createActions } from 'koota';
-import { reserveSort } from '../sorting/sort';
+import { reserveSort } from '../shared/sort';
 import { countChunks, RECT, subdivide } from './chunks';
-import { NULL_AREA } from './config';
-import { Chunks, ChunkTriangles, InputTriangles } from './traits';
+import { Chunks, ChunkTriangles, InputTriangles, NULL_AREA } from './traits';
 import { markWalkableTriangles } from './triangles';
 
 /** What to do with the triangles of a scene. */

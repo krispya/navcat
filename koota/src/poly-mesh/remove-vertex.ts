@@ -1,6 +1,6 @@
 import type { World } from 'koota';
 import { buildLogActions } from '../build-log/actions';
-import { MULTIPLE_REGIONS } from '../regions/config';
+import { MULTIPLE_REGIONS } from '../regions/traits';
 import { previous } from '../shared/planar';
 import { mergePolys, reservePolys, setTriangle } from './poly-merger';
 import {

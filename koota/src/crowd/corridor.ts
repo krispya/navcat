@@ -2,7 +2,6 @@
 
 import type { Entity, World } from 'koota';
 import { type Vec3, vec3 } from 'math';
-import { Motion, Walking } from '../agents/traits';
 import type { QueryFilter } from '../nav-mesh/filter';
 import { NO_REF, nodeRow } from '../nav-mesh/nodes';
 import type { NavMesh } from '../nav-mesh/traits';
@@ -14,7 +13,7 @@ import { POINT_END, POINT_OFF_MESH, pullString, readCrossing } from '../query/st
 import { moveAlongSurface } from '../query/surface';
 import { growRefs, pushRef, type RefList } from '../shared/lists';
 import { takeQuickSearch } from './scratch';
-import { Corners, Corridor, type CrowdScratch, Following } from './traits';
+import { Corners, Corridor, type CrowdScratch, Following, Motion, Walking } from './traits';
 
 /** Corners closer than this are skipped. */
 const MIN_CORNER_DISTANCE = 0.01;

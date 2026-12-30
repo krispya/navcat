@@ -1,5 +1,5 @@
 import type { World } from 'koota';
-import { reserveSort, type SortColumns, sort } from '../sorting/sort';
+import { reserveSort, type SortColumns, sort } from '../shared/sort';
 import { BvItems } from './traits';
 
 /**

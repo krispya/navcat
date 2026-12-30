@@ -1,12 +1,12 @@
 import type { World } from 'koota';
 import { buildLogActions } from '../build-log/actions';
+import { DETAIL_EDGE_BOUNDARY } from '../nav-mesh/tile-data';
 import { MeshPolys, MeshPolyVertices, MeshVertices, PolyMesh } from '../poly-mesh/traits';
 import { countVertices } from '../poly-mesh/vertices';
 import { distanceToSegmentSqr } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { next, previous } from '../shared/planar';
 import { reserve } from '../shared/tables';
-import { DETAIL_EDGE_BOUNDARY } from '../tile-data/tile';
 import { EDGES_PER_POINT, triangulatePoints } from './delaunay';
 import { heightAt, type PatchSource } from './height-patch';
 import {

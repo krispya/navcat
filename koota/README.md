@@ -50,35 +50,39 @@ Omitting the box, changing the scene bounds or changing any build setting trigge
 
 ## The domains
 
-Each folder of [`src`](src) owns one concept. The simpler ones come first, and a domain only imports from the ones above it.
+Each folder of [`src`](src) owns one concept, and only imports from folders above it in these tables.
+
+The nav mesh and what runs on it:
+
+| domain | what it owns |
+| --- | --- |
+| [`nav-mesh`](src/nav-mesh) | the polygons, tiles and off-mesh connections, what a tile is made from, and what is at a position |
+| [`query`](src/query) | how to get from one place to another: searches, paths and rays |
+| [`crowd`](src/crowd) | agents that follow a path over the nav mesh, and push each other apart |
+| [`avoidance`](src/avoidance) | how agents steer around each other and around walls, for the agents that ask for it |
+
+Making one from a scene, a step per domain:
 
 | domain | what it owns |
 | --- | --- |
 | [`build-log`](src/build-log) | what went wrong in a build, and how long its steps took |
-| [`sorting`](src/sorting) | sorting items by a number, in memory that is used again |
 | [`input-mesh`](src/input-mesh) | the triangles of a scene: which can be walked on, and which are near each other |
 | [`heightfield`](src/heightfield) | the solid space of a scene, as spans in a grid |
 | [`compact-heightfield`](src/compact-heightfield) | the open space above the solid one, and its areas |
 | [`regions`](src/regions) | how the open space is divided |
 | [`contours`](src/contours) | the outlines of the regions |
 | [`poly-mesh`](src/poly-mesh) | the convex polygons inside the outlines |
-| [`tile-data`](src/tile-data) | what a tile is made from, which a file could have |
 | [`detail-mesh`](src/detail-mesh) | the height of the surface inside each polygon |
-| [`nav-mesh`](src/nav-mesh) | the polygons, tiles and off-mesh connections, and what is at a position |
 | [`generate`](src/generate) | how a scene becomes a nav mesh: the order of the steps above |
-| [`query`](src/query) | how to get from one place to another: searches, paths and rays |
-| [`agents`](src/agents) | bodies that move, and push each other apart |
-| [`crowd`](src/crowd) | how agents follow a path over the nav mesh |
-| [`avoidance`](src/avoidance) | how agents steer around each other and around walls |
 
-The files of a domain say what it has:
+A folder is a domain when it has state that only it writes, and commands or steps of its own. The files say which:
 
 - **`traits.ts` is its state.**
 - **`actions.ts` has commands**, which change that state with data of the caller, like `addTile`.
 - **`systems.ts` has steps**, which work on what is in the world, and which something else puts in order.
 - **Other files are named after what they do.** A function that only reads, like a query, is just a function.
 
-Two places put systems in order. [`schedule.ts`](src/schedule.ts) has the update of a crowd, with the systems of `agents`, `crowd` and `avoidance`. [`generate/build-tile.ts`](src/generate/build-tile.ts) has the steps that make a tile. [`world.ts`](src/world.ts) has `createWorld`, which gives a world the traits of every domain, and `prepareWorld` for a world that comes from somewhere else or was reset. [`shared`](src/shared) has functions without state.
+Two places put systems in order. [`schedule.ts`](src/schedule.ts) has the update of a crowd, with the systems of `crowd` and `avoidance`. [`generate/build-tile.ts`](src/generate/build-tile.ts) has the steps that make a tile. [`world.ts`](src/world.ts) has `createWorld`, which gives a world the traits of every domain, and `prepareWorld` for a world that comes from somewhere else or was reset. [`shared`](src/shared) has tools that are no concept of the app: geometry, lists, and a sort with the memory it needs.
 
 ## The data
 

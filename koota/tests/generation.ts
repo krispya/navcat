@@ -21,14 +21,14 @@ import {
     sortSpans,
 } from '../src/heightfield/systems';
 import { Cells, Heightfield, SolidSpans } from '../src/heightfield/traits';
-import { WALKABLE_AREA } from '../src/input-mesh/config';
+import { WALKABLE_AREA } from '../src/input-mesh/traits';
 import { calculateMeshBounds, markWalkableTriangles } from '../src/input-mesh/triangles';
 import { navMeshActions } from '../src/nav-mesh/actions';
+import { createTile, type TileData } from '../src/nav-mesh/tile-data';
 import { buildPolyMesh } from '../src/poly-mesh/systems';
 import { MeshPolys, MeshPolyVertices, MeshVertices, PolyMesh } from '../src/poly-mesh/traits';
 import { buildDistanceField, buildLayerRegions, buildRegions, buildRegionsMonotone } from '../src/regions/systems';
 import { Partition, SpanRegions } from '../src/regions/traits';
-import { createTile, type TileData } from '../src/tile-data/tile';
 import type { Sections } from './parity';
 import { recordNavMesh } from './queries';
 

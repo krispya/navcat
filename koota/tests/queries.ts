@@ -13,6 +13,7 @@ import {
 } from '../src/nav-mesh/closest';
 import { ANY_FILTER, createFilter } from '../src/nav-mesh/filter';
 import { getFlags } from '../src/nav-mesh/nodes';
+import type { TileData } from '../src/nav-mesh/tile-data';
 import { Attached, NavMesh, RowsInUse, TileSources } from '../src/nav-mesh/traits';
 import { queryActions } from '../src/query/actions';
 import { floodFill } from '../src/query/flood-fill';
@@ -34,7 +35,6 @@ import {
 import { createSurfaceMove, moveAlongSurface } from '../src/query/surface';
 import { Complete, InProgress, QueryMemory, Unreachable } from '../src/query/traits';
 import { createRefList, refsToArray, setRefs } from '../src/shared/lists';
-import type { TileData } from '../src/tile-data/tile';
 import { nameOf, namesOf } from './names';
 import type { Sections } from './parity';
 

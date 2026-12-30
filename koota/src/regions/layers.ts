@@ -1,9 +1,8 @@
 import type { World } from 'koota';
 import { CompactHeightfield, OpenCells, OpenSpans } from '../compact-heightfield/traits';
 import type { int } from '../shared/integers';
-import { BORDER_REGION } from './config';
 import { addFloor, compressRegionIds, findStacks, type RegionColumns, resetRegions } from './merge';
-import { Partition, RegionCounts, RegionScratch, SpanRegions } from './traits';
+import { BORDER_REGION, Partition, RegionCounts, RegionScratch, SpanRegions } from './traits';
 
 /** Merges regions into layers that don't overlap, and removes the small ones. */
 export function mergeLayers(world: World, minRegionArea: number) {

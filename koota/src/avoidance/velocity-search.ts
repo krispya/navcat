@@ -1,7 +1,6 @@
 import type { World } from 'koota';
 import type { Vec3 } from 'math';
-import type { Bodies } from '../agents/traits';
-import { MAX_WALLS } from '../crowd/traits';
+import { type Bodies, MAX_WALLS } from '../crowd/traits';
 import { distanceToSegmentSqr } from '../shared/geometry';
 import { type ColumnsOf, reserve } from '../shared/tables';
 import { AvoidedBodies, AvoidedWalls, Avoider, VelocitySamples } from './traits';

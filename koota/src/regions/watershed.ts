@@ -1,10 +1,9 @@
 import type { World } from 'koota';
 import { OpenSpans } from '../compact-heightfield/traits';
-import { NULL_AREA } from '../input-mesh/config';
+import { NULL_AREA } from '../input-mesh/traits';
 import type { int } from '../shared/integers';
-import { BORDER_REGION } from './config';
 import { NO_LIMIT, overflow, paintBorders, TOO_MANY_REGIONS } from './partition';
-import { DistanceLevels, Partition, RegionScratch, SpanRegions } from './traits';
+import { BORDER_REGION, DistanceLevels, Partition, RegionScratch, SpanRegions } from './traits';
 
 const EXPAND_ITERATIONS = 8;
 const MIN_LEVELS = 1024;

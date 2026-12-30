@@ -1,12 +1,31 @@
 import { createActions, type Entity } from 'koota';
 import { type Vec3, vec3 } from 'math';
-import { Agent, AgentOrder, Crossing, Locomotion, Motion, OffNavMesh, Slot, Walking } from '../agents/traits';
 import { createNearestPoly, findNearestPoly } from '../nav-mesh/closest';
 import { DEFAULT_FILTER, type QueryFilter } from '../nav-mesh/filter';
 import { NO_REF } from '../nav-mesh/nodes';
 import { createRefList } from '../shared/lists';
 import { resetPath } from './corridor';
-import { Corners, Corridor, Crowd, Idle, Navigation, PathFilter, PathOptions, Requested, Steered, Target, Walls } from './traits';
+import {
+    Agent,
+    AgentOrder,
+    Corners,
+    Corridor,
+    Crossing,
+    Crowd,
+    Idle,
+    Locomotion,
+    Motion,
+    Navigation,
+    OffNavMesh,
+    PathFilter,
+    PathOptions,
+    Requested,
+    Slot,
+    Steered,
+    Target,
+    Walking,
+    Walls,
+} from './traits';
 
 const nearest = createNearestPoly();
 

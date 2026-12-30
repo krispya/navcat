@@ -5,8 +5,7 @@ import { buildLogActions } from '../build-log/actions';
 import { CompactHeightfield, OpenCells, OpenSpans } from '../compact-heightfield/traits';
 import type { int } from '../shared/integers';
 import type { ColumnsOf } from '../shared/tables';
-import { BORDER_REGION } from './config';
-import { Partition, RegionCounts, RegionScratch, Regions, SpanRegions } from './traits';
+import { BORDER_REGION, Partition, RegionCounts, RegionScratch, Regions, SpanRegions } from './traits';
 
 export type RegionColumns = ColumnsOf<typeof Regions>;
 

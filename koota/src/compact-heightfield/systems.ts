@@ -1,7 +1,7 @@
 import { system } from 'koota';
 import { buildLogActions } from '../build-log/actions';
 import { Cells, Heightfield, SolidSpans } from '../heightfield/traits';
-import { NULL_AREA } from '../input-mesh/config';
+import { NULL_AREA } from '../input-mesh/traits';
 import { reserve } from '../shared/tables';
 import { connectRow, copyRow, MAX_LAYERS } from './connect';
 import { findDistancesToBoundary } from './distances';

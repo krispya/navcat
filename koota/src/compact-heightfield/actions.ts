@@ -1,7 +1,7 @@
 import { createActions, type World } from 'koota';
 import type { Vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
-import { NULL_AREA } from '../input-mesh/config';
+import { NULL_AREA } from '../input-mesh/traits';
 import { pointInPoly } from '../shared/geometry';
 import { CompactHeightfield, OpenCells, OpenSpans } from './traits';
 

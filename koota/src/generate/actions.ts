@@ -8,8 +8,8 @@ import { forEachChunkInRect } from '../input-mesh/chunks';
 import { ChunkTriangles } from '../input-mesh/traits';
 import { calculateMeshBounds } from '../input-mesh/triangles';
 import { navMeshActions } from '../nav-mesh/actions';
+import type { TileData } from '../nav-mesh/tile-data';
 import { TileGrid } from '../nav-mesh/traits';
-import type { TileData } from '../tile-data/tile';
 import { buildTile, toVoxels } from './build-tile';
 import { type NavMeshOptions, TiledBuild, type TiledNavMeshOptions } from './traits';
 
