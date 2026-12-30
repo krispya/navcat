@@ -4,7 +4,19 @@ import type { Entity, World } from 'koota';
 import { vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
 import { reserve } from '../shared/tables';
-import { BV, BV_INDEX } from './bv-tree';
+import { BV, BV_INDEX } from '../tile-data/bv-tree';
+import {
+    EXTERNAL_EDGE,
+    POLY,
+    POLY_CORNERS,
+    POLY_EDGE_COUNT,
+    POLY_EDGES,
+    POLY_POINTS,
+    POLY_TRIANGLE_COUNT,
+    POLY_TRIANGLES,
+    SLAB,
+    type TileData,
+} from '../tile-data/tile';
 import {
     addLink,
     allocateNodes,
@@ -18,18 +30,6 @@ import {
     reserveNodes,
 } from './nodes';
 import { releaseRow, takeRow } from './rows';
-import {
-    EXTERNAL_EDGE,
-    POLY,
-    POLY_CORNERS,
-    POLY_EDGE_COUNT,
-    POLY_EDGES,
-    POLY_POINTS,
-    POLY_TRIANGLE_COUNT,
-    POLY_TRIANGLES,
-    SLAB,
-    type TileData,
-} from './tile';
 import {
     BvNodes,
     Faces,

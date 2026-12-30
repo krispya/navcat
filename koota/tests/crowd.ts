@@ -1,43 +1,39 @@
 // Simulates the crowds that rust/tests/parity/record.ts recorded.
 
-import { createWorld, type Entity, type World } from 'koota';
+import type { Entity, World } from 'koota';
 import type { Vec3 } from 'math';
 import { createRandom } from '../../rust/tests/parity/scenes';
-import { crowdActions } from '../src/crowd/actions';
-import { avoidBody, avoidWall, reserveAvoidance, sampleAdaptive, sampleGrid, startAvoidance } from '../src/crowd/avoidance';
-import { isAgentAtTarget } from '../src/crowd/corridor';
-import { updateCrowd } from '../src/crowd/schedule';
+import { Bodies, Crossing, Locomotion, Motion, NearbyBodies, OffNavMesh, Slot, Walking } from '../src/agents/traits';
+import { AvoidedBodies, AvoidedWalls, Avoider, ObstacleAvoidance, Separation, VelocitySamples } from '../src/avoidance/traits';
 import {
-    AvoidedBodies,
-    AvoidedWalls,
-    Avoider,
-    Bodies,
+    avoidBody,
+    avoidWall,
+    reserveAvoidance,
+    sampleAdaptive,
+    sampleGrid,
+    startAvoidance,
+} from '../src/avoidance/velocity-search';
+import { crowdActions } from '../src/crowd/actions';
+import { isAgentAtTarget } from '../src/crowd/corridor';
+import {
     Corners,
     Corridor,
-    Crossing,
     Crowd,
     Following,
     Idle,
-    Locomotion,
     Lost,
-    Motion,
     Navigation,
-    NearbyBodies,
-    ObstacleAvoidance,
-    OffNavMesh,
     Requested,
-    Separation,
-    Slot,
     Steered,
     Target,
-    VelocitySamples,
     Waiting,
-    Walking,
     Walls,
 } from '../src/crowd/traits';
 import { createNearestPoly } from '../src/nav-mesh/closest';
 import { DEFAULT_FILTER } from '../src/nav-mesh/filter';
 import { findRandomPoint, findRandomPointAroundCircle } from '../src/query/random';
+import { updateCrowd } from '../src/schedule';
+import { createWorld } from '../src/world';
 import { nameOf, namesOf } from './names';
 import type { Sections } from './parity';
 
@@ -89,7 +85,6 @@ export function runCrowd(
 ) {
     const rand = createRandom(seed);
     const actions = crowdActions(world);
-    actions.createCrowd();
     // little enough that some agents have to wait
     world.set(Crowd, { maxIterationsPerUpdate: 100, maxIterationsPerAgent: 40, quickSearchIterations: 8 });
     const agents: Entity[] = [];
@@ -161,7 +156,6 @@ export function runCrowd(
 export function runStackedCrowd(out: Sections, world: World) {
     const rand = createRandom(15);
     const actions = crowdActions(world);
-    actions.createCrowd();
     const start = createNearestPoly();
     const end = createNearestPoly();
     findRandomPoint(start, world, DEFAULT_FILTER, rand);

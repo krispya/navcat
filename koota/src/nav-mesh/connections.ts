@@ -7,17 +7,6 @@ import { DEFAULT_FILTER } from './filter';
 import { addLink, allocateConnectionNode, nodeRow, releaseNode, removeLinks, reserveNodes } from './nodes';
 import { Attached, Attachment, Detached, type NavMesh, OffMeshConnection } from './traits';
 
-export type OffMeshConnectionParams = {
-    start: Vec3;
-    end: Vec3;
-    /** how far the end points can be from the nav mesh */
-    radius: number;
-    /** whether agents can also go from the end to the start */
-    bidirectional: boolean;
-    flags: number;
-    area: number;
-};
-
 /** Attaches connections that lost one of their polygons, or got one, after the tiles changed. */
 export function attachConnections(navMesh: NavMesh) {
     const { world } = navMesh;

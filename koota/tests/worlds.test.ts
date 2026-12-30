@@ -1,17 +1,17 @@
 // What happens to a world that is used for more than one build, or has little in it.
 
-import { createWorld, trait, type World } from 'koota';
+import { trait, type World } from 'koota';
 import type { Vec3 } from 'math';
 import { expect, test } from 'vitest';
 import {
     Attached,
     Complete,
-    createNavMesh,
     createNearestPoly,
     createNodePath,
     createPath,
     createRaycastResult,
     createSurfaceMove,
+    createWorld,
     crowdActions,
     DEFAULT_FILTER,
     erodeWalkableArea,
@@ -21,6 +21,7 @@ import {
     findPath,
     generateActions,
     getFlags,
+    heightfieldActions,
     InProgress,
     isValid,
     Motion,
@@ -29,18 +30,19 @@ import {
     ObstacleAvoidance,
     OffNavMesh,
     POINT_OFF_MESH,
+    prepareWorld,
     queryActions,
-    rasterizeTriangles,
     raycast,
     Separation,
     TileGrid,
     updateCrowd,
     Walking,
 } from '../src';
-import { addSpan, createHeightfield, sortSpans } from '../src/generate/heightfield';
-import { Cells, OpenSpans, SolidSpans, SpanScratch } from '../src/generate/traits';
+import { OpenSpans, SpanScratch } from '../src/compact-heightfield/traits';
+import { sortSpans } from '../src/heightfield/systems';
+import { Cells, SolidSpans } from '../src/heightfield/traits';
 import { ANY_FILTER } from '../src/nav-mesh/filter';
-import { Links, NavMesh, Node, Nodes, Points, TileBounds } from '../src/nav-mesh/traits';
+import { Links, Node, Nodes, Points, TileBounds } from '../src/nav-mesh/traits';
 import { Visits } from '../src/query/traits';
 import { nameNodes } from './names';
 import { Sections } from './parity';
@@ -107,7 +109,7 @@ test('resetting a world drops its nav mesh and the next build uses the new table
     expect(findNearestPoly(nearest, world, [3, 0, 3], [1, 1, 1], ANY_FILTER)).toBe(true);
 
     world.reset();
-    expect(world.has(NavMesh)).toBe(false);
+    prepareWorld(world);
     buildFloors(world, 6, [8]);
     expect(findNearestPoly(nearest, world, [3, 0, 3], [1, 1, 1], ANY_FILTER)).toBe(false);
     expect(findNearestPoly(nearest, world, [3, 8, 3], [1, 1, 1], ANY_FILTER)).toBe(true);
@@ -118,9 +120,10 @@ test('a heightfield keeps its spans when its tables grow', () => {
     const world = createWorld();
     const size = 64;
     const layers = 70;
-    createHeightfield(world, size, size, [0, 0, 0, size, layers * 2, size], 1, 1);
+    const { createHeightfield, addSpan } = heightfieldActions(world);
+    createHeightfield(size, size, [0, 0, 0, size, layers * 2, size], 1, 1);
     for (let layer = 0; layer < layers; layer++) {
-        for (let cell = 0; cell < size * size; cell++) addSpan(world, cell, layer * 2, layer * 2 + 1, 1 + (layer & 1), 1);
+        for (let cell = 0; cell < size * size; cell++) addSpan(cell, layer * 2, layer * 2 + 1, 1 + (layer & 1), 1);
     }
     sortSpans(world);
     const { solid: cells } = world.get(Cells)!.columns;
@@ -139,14 +142,15 @@ test('a heightfield keeps its spans when its tables grow', () => {
 test('rasterization keeps every layer when the slot table grows mid-batch', () => {
     const world = createWorld();
     const layers = 80;
-    createHeightfield(world, 1, 1, [0, 0, 0, 1, layers * 3, 1], 1, 1);
+    const { createHeightfield, rasterizeTriangles } = heightfieldActions(world);
+    createHeightfield(1, 1, [0, 0, 0, 1, layers * 3, 1], 1, 1);
     const positions: number[] = [];
     for (let layer = layers - 1; layer >= 0; layer--) {
         const y = layer * 3;
         positions.push(0, y, 0, 0, y, 1, 1, y, 0);
     }
     const indices = Array.from({ length: layers * 3 }, (_, i) => i);
-    rasterizeTriangles(world, positions, indices, new Uint8Array(layers).fill(1), 1);
+    rasterizeTriangles(positions, indices, new Uint8Array(layers).fill(1), 1);
     sortSpans(world);
 
     expect(world.get(Cells)!.columns.solid[1]).toBe(layers);
@@ -157,7 +161,6 @@ test('rasterization keeps every layer when the slot table grows mid-batch', () =
 
 test('erosion visits only the active spans when the world reuses a larger scratch table', () => {
     const world = createWorld();
-    world.add(OpenSpans, SpanScratch);
     const spans = world.get(OpenSpans)!;
     const scratch = world.get(SpanScratch)!;
     scratch.resize(100);
@@ -188,8 +191,7 @@ test('searches fail when their nav mesh is replaced', () => {
     expect(search.has(InProgress)).toBe(true);
 
     buildFloors(world, 14, [0]);
-    expect(search.has(Failed)).toBe(true);
-    expect(updateSlicedSearch(search, 100)).toBe(0);
+    updateSlicedSearch(search, 100);
     expect(search.has(Failed)).toBe(true);
     world.destroy();
 });
@@ -244,8 +246,7 @@ test('a reference is not valid for what replaces its node', () => {
 test('a crowd can be empty, off the nav mesh, or lose the nav mesh', () => {
     const world = createWorld();
     buildFloors(world, 6, [0]);
-    const { createCrowd, addAgent, requestMoveTarget } = crowdActions(world);
-    createCrowd();
+    const { addAgent, requestMoveTarget } = crowdActions(world);
     updateCrowd(world, 1 / 60);
 
     const addAgentWithAll = (position: Vec3) => {
@@ -303,9 +304,9 @@ test('queries see the tiles that are added after the tables have grown', () => {
     const [first, last] = [centerOf(inside[0]), centerOf(inside[inside.length - 1])];
 
     const world = createWorld();
-    const { addTile, addOffMeshConnection } = navMeshActions(world);
+    const { createNavMesh, addTile, addOffMeshConnection } = navMeshActions(world);
     const { takeSlicedSearch, startSlicedSearch, updateSlicedSearch, finishSlicedSearch } = queryActions(world);
-    createNavMesh(world, [originX, originY, originZ], tileWidth, tileHeight);
+    createNavMesh([originX, originY, originZ], tileWidth, tileHeight);
     // This can only be attached when the first and the last tile are there. Until then every new tile looks for its ends.
     const connection = { start: first, end: last, radius: 0.3, bidirectional: true, flags: 1, area: 0 };
     const attached = addOffMeshConnection(connection);

@@ -4,8 +4,9 @@ import type { QueryFilter } from '../nav-mesh/filter';
 import { isPartial, nodeRow, polyRow } from '../nav-mesh/nodes';
 import { NavMesh } from '../nav-mesh/traits';
 import { canEnter, moveCost } from '../nav-mesh/traversal';
+import { isFiniteVec3 } from '../shared/geometry';
 import type { int } from '../shared/integers';
-import { createRefList, isFiniteVec3, pushRef, type RefList } from '../shared/lists';
+import { createRefList, pushRef, type RefList } from '../shared/lists';
 
 export type RaycastResult = {
     /** How far along the ray a wall was hit, from 0 to 1. `Number.MAX_VALUE` when the end was reached. */

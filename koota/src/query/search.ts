@@ -25,7 +25,7 @@ export const PARENT_DETACHED = 4;
 /** What `runSearch` ended with. */
 export const FOUND = 0;
 export const EXHAUSTED = 1;
-export const PAUSED = 2;
+const PAUSED = 2;
 
 /** Positions for calls to a filter and for raycasts. */
 const position = vec3.create();

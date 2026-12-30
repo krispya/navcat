@@ -1,20 +1,14 @@
 // Runs the scenarios of rust/tests/parity/record.ts, and compares every intermediate result with the TypeScript library.
 
-import { createWorld } from 'koota';
 import { test } from 'vitest';
 import { createBoxes, createRandom, loadNavTest } from '../../rust/tests/parity/scenes';
+import { compactHeightfieldActions } from '../src/compact-heightfield/actions';
+import { erodeAndMarkWalkableAreas, medianFilterWalkableArea } from '../src/compact-heightfield/systems';
 import { generateActions } from '../src/generate/actions';
-import {
-    erodeAndMarkWalkableAreas,
-    markBoxArea,
-    markConvexPolyArea,
-    markCylinderArea,
-    markRotatedBoxArea,
-    medianFilterWalkableArea,
-} from '../src/generate/areas';
-import { mergePositionsAndIndices } from '../src/generate/merge-positions';
 import type { NavMeshOptions } from '../src/generate/traits';
+import { mergePositionsAndIndices } from '../src/input-mesh/merge-positions';
 import { navMeshActions } from '../src/nav-mesh/actions';
+import { createWorld } from '../src/world';
 import { runCrowd, runObstacleAvoidance, runStackedCrowd } from './crowd';
 import { addShapes, generate, type Options } from './generation';
 import { nameNodes } from './names';
@@ -67,11 +61,12 @@ test.for<[string, Partial<Options>]>([
 
 test('nav-test-areas', () => {
     const edit: Options['edit'] = (world, b) => {
+        const { markBoxArea, markCylinderArea, markConvexPolyArea, markRotatedBoxArea } = compactHeightfieldActions(world);
         const x = (b[0] + b[3]) / 2;
         const y = b[1];
         const z = (b[2] + b[5]) / 2;
-        markBoxArea(world, [x - 3, y, z - 4, x + 1, y + 2, z - 2], 2);
-        markCylinderArea(world, [x + 3, y, z + 2], 1.7, 3, 3);
+        markBoxArea([x - 3, y, z - 4, x + 1, y + 2, z - 2], 2);
+        markCylinderArea([x + 3, y, z + 2], 1.7, 3, 3);
         const polygon = [
             [x - 2, 0, z + 1],
             [x, 0, z + 4],
@@ -79,13 +74,12 @@ test('nav-test-areas', () => {
             [x + 0.5, 0, z - 0.5],
         ] as const;
         markConvexPolyArea(
-            world,
             polygon.map((v) => [...v]),
             y,
             y + 4,
             4,
         );
-        markRotatedBoxArea(world, [x - 3, y + 1, z + 3], [1.5, 1, 0.5], 0, 5);
+        markRotatedBoxArea([x - 3, y + 1, z + 3], [1.5, 1, 0.5], 0, 5);
         const thresholds = [
             { area: 7, walkableRadiusVoxels: 5 },
             { area: 6, walkableRadiusVoxels: 3 },

@@ -1,10 +1,10 @@
-import { createActions, type Entity } from 'koota';
+import { createActions, type Entity, type World } from 'koota';
 import type { Vec3 } from 'math';
+import type { TileData } from '../tile-data/tile';
 import { attach, attachConnections, detach } from './connections';
-import { nodeRow } from './nodes';
-import type { TileData } from './tile';
+import { NO_REF, nodeRow } from './nodes';
 import { deleteTile, insertTile } from './tiles';
-import { Attachment, NavMesh, OffMeshConnection } from './traits';
+import { Attachment, emptyGrid, NavMesh, Node, noRows, OffMeshConnection, Tile } from './traits';
 
 export type OffMeshConnectionParams = {
     start: Vec3;
@@ -17,7 +17,7 @@ export type OffMeshConnectionParams = {
     area: number;
 };
 
-/** What to do with the nav mesh of a world. It has one after `createNavMesh`. */
+/** What to do with the nav mesh of a world. It has no tiles, and no place for them, until `createNavMesh`. */
 export const navMeshActions = createActions((world) => {
     /** Removes a tile. Returns what it was made from, or `null` when there is no tile. */
     function removeTile(x: number, y: number, layer: number): TileData | null {
@@ -28,6 +28,23 @@ export const navMeshActions = createActions((world) => {
     }
 
     return {
+        /**
+         * Starts an empty nav mesh. Tile (0, 0) starts at `origin`, and tiles are `tileWidth` along x and `tileHeight` along z.
+         *
+         * Replaces the last one of the world. Then references to its nodes can't be used any more, and searches on it fail.
+         */
+        createNavMesh(origin: Vec3, tileWidth: number, tileHeight: number) {
+            const { grid } = clearNavMesh(world);
+            Object.assign(grid, emptyGrid(), {
+                originX: origin[0],
+                originY: origin[1],
+                originZ: origin[2],
+                tileWidth,
+                tileHeight,
+                revision: grid.revision + 1,
+            });
+        },
+
         removeTile,
 
         /** Adds a tile, and connects it to its neighbours. Replaces the tile at the same position and layer. */
@@ -90,3 +107,17 @@ export const navMeshActions = createActions((world) => {
         },
     };
 });
+
+/** Leaves the tables, but nothing in them that is still in use. */
+function clearNavMesh(world: World): NavMesh {
+    const navMesh = world.get(NavMesh)!;
+    world.query(Node).destroyAll();
+    world.query(Tile).destroyAll();
+    world.query(Attachment).destroyAll();
+    navMesh.nodes.entity.fill(NO_REF);
+    navMesh.tiles.entity.fill(NO_REF);
+    navMesh.tileSources.data.fill(null);
+    navMesh.tileRows.polys.fill(0);
+    Object.assign(navMesh.rows, noRows());
+    return navMesh;
+}

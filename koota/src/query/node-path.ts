@@ -2,7 +2,8 @@ import type { World } from 'koota';
 import type { Vec3 } from 'math';
 import type { QueryFilter } from '../nav-mesh/filter';
 import { nodeRow } from '../nav-mesh/nodes';
-import { createRefList, isFiniteVec3, pushRef, type RefList } from '../shared/lists';
+import { isFiniteVec3 } from '../shared/geometry';
+import { createRefList, pushRef, type RefList } from '../shared/lists';
 import { MAIN_SEARCH, openMemory } from './memory';
 import { resetSearch, runAnyAngle, runSearch, startSearch, traceSearch, traceShortcuts } from './search';
 

@@ -145,7 +145,7 @@ export type QueryScratch = { ray: RaycastResult; corners: StraightPath; visited:
 /** What queries work with: the nav mesh, and the live columns of the searches on it. Get it with `openMemory`. */
 export type QueryMemory = Readonly<ReturnType<typeof createMemory>>;
 export const QueryMemory = trait((): QueryMemory => {
-    throw new Error('add a nav mesh with createNavMesh');
+    throw new Error('use createWorld or prepareWorld of navcat');
 });
 
 /** Looks up the live column objects once for this world. */

@@ -8,8 +8,8 @@
 // The Koota optimizer reads traits from files that import only packages, types, and files that import only packages themselves.
 
 import { f64, i32, identifier, machine, relation, trait, u8, type World } from 'koota';
+import type { TileData } from '../tile-data/tile';
 import { createRowUse } from './rows';
-import type { TileData } from './tile';
 
 // --- nodes: the polygons and off-mesh connections that paths go through ---
 
@@ -259,16 +259,6 @@ export const Attachment = machine({
     transitions: { Detached: [Attached], Attached: [Detached] },
 });
 
-// --- building tiles ---
-
-/** A box while the bounding volume tree of a tile is built. */
-export const BvItems = trait([
-    {
-        bounds: f64([0, 0, 0, 0, 0, 0]),
-        order: i32(0),
-    },
-]);
-
 // --- world traits ---
 
 /** `TileGrid` without tiles. */
@@ -317,7 +307,7 @@ export const RowsInUse = trait(noRows);
 /** The live columns for this world's nav mesh. A resize can replace an array inside a column object. */
 export type NavMesh = Readonly<ReturnType<typeof openTables>>;
 export const NavMesh = trait((): NavMesh => {
-    throw new Error('add a nav mesh with createNavMesh');
+    throw new Error('use createWorld or prepareWorld of navcat');
 });
 
 /** Look up the live column objects once for this nav mesh. */

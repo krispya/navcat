@@ -1,7 +1,7 @@
-import { createWorld, type World } from 'koota';
+import type { World } from 'koota';
 import type { Box3 } from 'math/shapes';
 import { expect, test } from 'vitest';
-import { generateActions, isValid, type TiledNavMeshOptions } from '../src';
+import { createWorld, generateActions, isValid, type TiledNavMeshOptions } from '../src';
 import { nodesOf } from '../src/nav-mesh/tiles';
 import { NavMesh, RowsInUse } from '../src/nav-mesh/traits';
 import { getTileData } from './queries';

@@ -1,76 +1,25 @@
 import { createActions, type Entity } from 'koota';
 import { type Vec3, vec3 } from 'math';
+import { Agent, AgentOrder, Crossing, Locomotion, Motion, OffNavMesh, Slot, Walking } from '../agents/traits';
 import { createNearestPoly, findNearestPoly } from '../nav-mesh/closest';
 import { DEFAULT_FILTER, type QueryFilter } from '../nav-mesh/filter';
 import { NO_REF } from '../nav-mesh/nodes';
-import { queryActions } from '../query/actions';
-import { createWallSegments } from '../query/neighbourhood';
-import { createNodePath } from '../query/node-path';
-import { createRaycastResult } from '../query/raycast';
-import { createStraightPath } from '../query/straight-path';
-import { createSurfaceMove } from '../query/surface';
 import { createRefList } from '../shared/lists';
-import { reserveAvoidance } from './avoidance';
 import { resetPath } from './corridor';
-import { releasePathSearches } from './systems/planning';
-import {
-    Agent,
-    AgentOrder,
-    Bodies,
-    Corners,
-    Corridor,
-    Crossing,
-    Crowd,
-    CrowdScratch,
-    GridBodies,
-    Idle,
-    Locomotion,
-    Motion,
-    Navigation,
-    NearbyBodies,
-    OffNavMesh,
-    PathFilter,
-    Requested,
-    Slot,
-    Steered,
-    Target,
-    Walking,
-    Walls,
-} from './traits';
+import { Corners, Corridor, Crowd, Idle, Navigation, PathFilter, PathOptions, Requested, Steered, Target, Walls } from './traits';
 
 const nearest = createNearestPoly();
+
+/** The size of an agent, how it moves and how it follows its path. */
+export type AgentParams = Parameters<typeof Agent>[0] & Parameters<typeof PathOptions>[0];
 
 /** What to do with the agents of a world. */
 export const crowdActions = createActions((world) => ({
     /**
-     * Prepares a world that has a nav mesh for agents. They are placed on the nav mesh if they are at most `maxAgentRadius` away
-     * from it.
+     * Adds an agent where the nav mesh is nearest to a position, at most `Crowd.maxAgentRadius` away. When there is none, its state is
+     * `OffNavMesh`. Give it `Separation` and `ObstacleAvoidance` to keep a distance from other agents, and to steer around them.
      */
-    createCrowd(options: { maxAgentRadius?: number } = {}) {
-        world.upsert(Crowd, options);
-        if (world.has(CrowdScratch)) return;
-        world.add(
-            CrowdScratch({
-                search: queryActions(world).takeSlicedSearch(),
-                path: createNodePath(),
-                merged: createRefList(),
-                move: createSurfaceMove(),
-                ray: createRaycastResult(),
-                corners: createStraightPath(),
-                nearby: createRefList(),
-                walls: createWallSegments(),
-            }),
-        );
-        world.add(Bodies, GridBodies, NearbyBodies);
-        reserveAvoidance(world);
-        releasePathSearches(world);
-    },
-
-    /**
-     * Adds an agent. When there is no nav mesh at its position, its state is `OffNavMesh`. Give it `Separation` and
-     * `ObstacleAvoidance` to keep a distance from other agents, and to steer around them.
-     */
-    addAgent(position: Vec3, params: Parameters<typeof Agent>[0] = {}, filter: QueryFilter = DEFAULT_FILTER): Entity {
+    addAgent(position: Vec3, params: AgentParams = {}, filter: QueryFilter = DEFAULT_FILTER): Entity {
         const { maxAgentRadius, nextOrder } = world.get(Crowd)!;
         world.set(Crowd, { nextOrder: nextOrder + 1 });
         const halfExtents = vec3.fromValues(maxAgentRadius, maxAgentRadius, maxAgentRadius);
@@ -80,6 +29,7 @@ export const crowdActions = createActions((world) => ({
         resetPath(path, isValid ? nearest.ref : NO_REF);
         return world.spawn(
             Agent(params),
+            PathOptions(params),
             AgentOrder({ order: nextOrder }),
             Slot,
             Motion({ position: start }),

@@ -3,29 +3,32 @@
 // Everything is built in the same world again and again, like an app that builds its nav mesh again when the scene changes. With
 // FRESH=1, every build gets a new world.
 
-import { createWorld, type World } from 'koota';
+import type { World } from 'koota';
 import type { Vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
 import { raiseBox } from '../../rust/benches/edit';
 import { bench, MEASURE, median, only, print, quick, WARMUP } from '../../rust/benches/harness';
 import { createBoxes, createRandom, loadNavTest, type Scene } from '../../rust/tests/parity/scenes';
+import { Motion } from '../src/agents/traits';
+import { ObstacleAvoidance, Separation } from '../src/avoidance/traits';
+import { buildLogActions } from '../src/build-log/actions';
+import { buildCompactHeightfield, erodeWalkableArea } from '../src/compact-heightfield/systems';
+import { buildContours } from '../src/contours/systems';
 import { crowdActions } from '../src/crowd/actions';
-import { updateCrowd } from '../src/crowd/schedule';
-import { Motion, ObstacleAvoidance, Separation } from '../src/crowd/traits';
+import { buildPolyMeshDetail } from '../src/detail-mesh/systems';
+import { DetailVertices } from '../src/detail-mesh/traits';
 import { generateActions } from '../src/generate/actions';
-import { erodeWalkableArea } from '../src/generate/areas';
-import { buildCompactHeightfield } from '../src/generate/compact-heightfield';
-import { buildContours } from '../src/generate/contours';
-import { filterLedgeSpans, filterLowHangingWalkableObstacles, filterWalkableLowHeightSpans } from '../src/generate/filters';
-import { calculateGridSize, createHeightfield, sortSpans } from '../src/generate/heightfield';
-import { calculateMeshBounds, markWalkableTriangles } from '../src/generate/input-mesh';
-import { clearLogs } from '../src/generate/logs';
-import { buildPolyMesh } from '../src/generate/poly-mesh';
-import { buildPolyMeshDetail } from '../src/generate/poly-mesh-detail';
-import { rasterizeTriangles } from '../src/generate/rasterize-triangles';
-import { buildDistanceField, buildLayerRegions, buildRegions, buildRegionsMonotone } from '../src/generate/regions';
-import { polyMeshDetailToTileDetail, polyMeshToTilePolys } from '../src/generate/tile-polys';
-import { DetailVertices, type NavMeshOptions, PolyMesh } from '../src/generate/traits';
+import { polyMeshDetailToTileDetail, polyMeshToTilePolys } from '../src/generate/mesh-to-tile';
+import type { NavMeshOptions } from '../src/generate/traits';
+import { heightfieldActions } from '../src/heightfield/actions';
+import { calculateGridSize } from '../src/heightfield/grid';
+import {
+    filterLedgeSpans,
+    filterLowHangingWalkableObstacles,
+    filterWalkableLowHeightSpans,
+    sortSpans,
+} from '../src/heightfield/systems';
+import { calculateMeshBounds, markWalkableTriangles } from '../src/input-mesh/triangles';
 import { navMeshActions } from '../src/nav-mesh/actions';
 import {
     createClosestPoint,
@@ -35,8 +38,9 @@ import {
     queryPolygons,
 } from '../src/nav-mesh/closest';
 import { DEFAULT_FILTER } from '../src/nav-mesh/filter';
-import { createTile } from '../src/nav-mesh/tile';
 import { NavMesh, RowsInUse } from '../src/nav-mesh/traits';
+import { buildPolyMesh } from '../src/poly-mesh/systems';
+import { PolyMesh } from '../src/poly-mesh/traits';
 import { queryActions } from '../src/query/actions';
 import { createWallSegments, findLocalNeighbourhood, getWallSegments } from '../src/query/neighbourhood';
 import { createNodePath, findNodePath } from '../src/query/node-path';
@@ -46,8 +50,11 @@ import { createRaycastResult, raycast } from '../src/query/raycast';
 import { createStraightPath, findStraightPath, type PathPoints } from '../src/query/straight-path';
 import { createSurfaceMove, moveAlongSurface } from '../src/query/surface';
 import { InProgress } from '../src/query/traits';
-import { createNavMesh } from '../src/setup';
+import { buildDistanceField, buildLayerRegions, buildRegions, buildRegionsMonotone } from '../src/regions/systems';
+import { updateCrowd } from '../src/schedule';
 import { createRefList } from '../src/shared/lists';
+import { createTile } from '../src/tile-data/tile';
+import { createWorld } from '../src/world';
 
 const options: NavMeshOptions = {
     cellSize: 0.15,
@@ -83,6 +90,8 @@ const benchSteps = (scene: string, { positions, indices }: Scene) => {
     if (!name.startsWith(only) && !only.startsWith(name)) return;
     const o = options;
     const world = createWorld();
+    const { createHeightfield, rasterizeTriangles } = heightfieldActions(world);
+    const { createNavMesh, addTile } = navMeshActions(world);
     const steps = new Map<string, number[]>();
     let check = 0;
     let runs = 0;
@@ -100,14 +109,14 @@ const benchSteps = (scene: string, { positions, indices }: Scene) => {
             else steps.set(step, [ms]);
             return result;
         }
-        clearLogs(world);
+        buildLogActions(world).clearLogs();
         const b = calculateMeshBounds([0, 0, 0, 0, 0, 0], positions, indices);
         const [w, h] = calculateGridSize(b, o.cellSize);
         const areas = new Uint8Array(indices.length / 3);
         time('mark walkable triangles', () => markWalkableTriangles(positions, indices, areas, 45));
         time('rasterize triangles', () => {
-            createHeightfield(world, w, h, b, o.cellSize, o.cellHeight);
-            rasterizeTriangles(world, positions, indices, areas, 4);
+            createHeightfield(w, h, b, o.cellSize, o.cellHeight);
+            rasterizeTriangles(positions, indices, areas, 4);
         });
         time('filter spans', () => {
             sortSpans(world);
@@ -125,11 +134,11 @@ const benchSteps = (scene: string, { positions, indices }: Scene) => {
         time('build poly mesh', () => buildPolyMesh(world, o.maxVerticesPerPoly));
         time('build detail mesh', () => buildPolyMeshDetail(world, o.detailSampleDistance, o.detailSampleMaxError));
         // Rust drops the nav mesh of the run before after its last step, so clearing it isn't part of this one either.
-        createNavMesh(world, [b[0], b[1], b[2]], b[3] - b[0], b[5] - b[2]);
+        createNavMesh([b[0], b[1], b[2]], b[3] - b[0], b[5] - b[2]);
         time('build and add tile', () => {
             const polys = polyMeshToTilePolys(world);
-            createNavMesh(world, [b[0], b[1], b[2]], b[3] - b[0], b[5] - b[2]);
-            navMeshActions(world).addTile(
+            createNavMesh([b[0], b[1], b[2]], b[3] - b[0], b[5] - b[2]);
+            addTile(
                 createTile(world, {
                     x: 0,
                     y: 0,
@@ -403,7 +412,6 @@ const benchCrowd = (name: string, getWorld: () => World, count: number, avoidsOb
     const starts = Array.from({ length: count }, random);
     const targets = Array.from({ length: count * 2 }, random);
     const actions = crowdActions(world);
-    actions.createCrowd();
     bench(`crowd/${name}`, CROWD_UPDATES, () => {
         const agents = starts.map((start) => {
             const agent = actions.addAgent(start.position);

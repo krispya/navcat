@@ -2,7 +2,6 @@
 // fill them again without allocating.
 
 import type { Entity } from 'koota';
-import type { Vec3 } from 'math';
 
 /** A list of nodes, which are entities. */
 export type RefList = {
@@ -46,9 +45,4 @@ export function resized<T extends Float64Array | Int32Array | Uint8Array>(column
     const result = new (column.constructor as new (length: number) => T)(length);
     result.set(column);
     return result;
-}
-
-export function isFiniteVec3(v: Vec3): boolean {
-    // Anything that isn't finite makes the sum of the products NaN.
-    return v[0] * 0 + v[1] * 0 + v[2] * 0 === 0;
 }

@@ -1,11 +1,11 @@
 // The example of the readme, using only what the package exports.
 
-import { createWorld } from 'koota';
 import { expect, test } from 'vitest';
 import {
     createFilter,
     createNearestPoly,
     createPath,
+    createWorld,
     crowdActions,
     findNearestPoly,
     findPath,
@@ -46,8 +46,7 @@ test('finds a path and moves agents', () => {
     expect(findPath(path, world, [1, 0, 1], [9, 0, 9], [1, 1, 1], filter)).toBe(null);
     expect(path.points.length).toBe(2);
 
-    const { createCrowd, addAgent, requestMoveTarget } = crowdActions(world);
-    createCrowd();
+    const { addAgent, requestMoveTarget } = crowdActions(world);
     const agents = [addAgent([1, 0, 1], { maxSpeed: 3 }), addAgent([2, 0, 1], { maxSpeed: 3 })];
     for (const agent of agents) agent.add(Separation, ObstacleAvoidance);
 

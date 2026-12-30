@@ -7,8 +7,9 @@ import { type Vec3, vec3 } from 'math';
 import { DEFAULT_FILTER, type QueryFilter } from '../nav-mesh/filter';
 import { nodeRow } from '../nav-mesh/nodes';
 import { releaseRow, takeRow } from '../nav-mesh/rows';
+import { isFiniteVec3 } from '../shared/geometry';
 import type { int } from '../shared/integers';
-import { isFiniteVec3, type RefList } from '../shared/lists';
+import type { RefList } from '../shared/lists';
 import { openMemory, reserveSearches } from './memory';
 import type { NodePath } from './node-path';
 import { EXHAUSTED, FOUND, resetSearch, runAnyAngle, runSearch, startSearch, traceSearch, traceShortcuts } from './search';
@@ -29,9 +30,10 @@ const ANY_ANGLE_RAYCAST_DISTANCE = 5;
 /** What to do with path searches. */
 export const queryActions = createActions((world) => {
     function finishAt(memory: QueryMemory, out: NodePath, search: Entity, visit: int): boolean {
-        const { row, endRef, filter, isAnyAngle } = search.get(PathSearch)!;
+        const { row, startRef, endRef, filter, isAnyAngle } = search.get(PathSearch)!;
         const { nodes } = out;
-        const hasFailed = search.has(Failed) || visit === -1;
+        // The start is also gone when the nav mesh was replaced since the last update.
+        const hasFailed = search.has(Failed) || visit === -1 || nodeRow(memory.navMesh, startRef) === -1;
         SearchState.enter(search, Ready);
         nodes.length = 0;
         out.complete = false;

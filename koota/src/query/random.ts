@@ -5,9 +5,8 @@ import type { QueryFilter } from '../nav-mesh/filter';
 import { polyRow } from '../nav-mesh/nodes';
 import { NavMesh } from '../nav-mesh/traits';
 import { canEnter } from '../nav-mesh/traversal';
-import { area2, distanceToSegmentSqr } from '../shared/geometry';
+import { area2, distanceToSegmentSqr, isFiniteVec3 } from '../shared/geometry';
 import type { int } from '../shared/integers';
-import { isFiniteVec3 } from '../shared/lists';
 import { MAIN_SEARCH, openMemory } from './memory';
 import { addVisit, CLOSED, OPEN, popOpen, pushOpen, resetSearch } from './search';
 

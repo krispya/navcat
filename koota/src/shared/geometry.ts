@@ -148,3 +148,8 @@ function hasSeparatingEdge(
     }
     return false;
 }
+
+export function isFiniteVec3(v: Vec3): boolean {
+    // Anything that isn't finite makes the sum of the products NaN.
+    return v[0] * 0 + v[1] * 0 + v[2] * 0 === 0;
+}

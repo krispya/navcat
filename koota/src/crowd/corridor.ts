@@ -2,6 +2,7 @@
 
 import type { Entity, World } from 'koota';
 import { type Vec3, vec3 } from 'math';
+import { Motion, Walking } from '../agents/traits';
 import type { QueryFilter } from '../nav-mesh/filter';
 import { NO_REF, nodeRow } from '../nav-mesh/nodes';
 import type { NavMesh } from '../nav-mesh/traits';
@@ -12,7 +13,8 @@ import { raycast } from '../query/raycast';
 import { POINT_END, POINT_OFF_MESH, pullString, readCrossing } from '../query/straight-path';
 import { moveAlongSurface } from '../query/surface';
 import { growRefs, pushRef, type RefList } from '../shared/lists';
-import { Corners, Corridor, type CrowdScratch, Following, Motion, Walking } from './traits';
+import { takeQuickSearch } from './scratch';
+import { Corners, Corridor, type CrowdScratch, Following } from './traits';
 
 /** Corners closer than this are skipped. */
 const MIN_CORNER_DISTANCE = 0.01;
@@ -118,7 +120,7 @@ export function moveOverOffMeshConnection(end: Vec3, navMesh: NavMesh, path: Ref
 /** Looks for a shorter path nearby. Agents that are pushed off their path can end up with a detour. */
 export function optimizePath(
     world: World,
-    { search, path: found }: CrowdScratch,
+    { path: found }: CrowdScratch,
     path: RefList,
     position: Vec3,
     target: Vec3,
@@ -126,6 +128,7 @@ export function optimizePath(
 ) {
     if (path.length < 3) return;
     const { startSlicedSearch, updateSlicedSearch, finishPartialSearch } = queryActions(world);
+    const search = takeQuickSearch(world);
     startSlicedSearch(search, firstOf(path), lastOf(path), position, target, filter);
     updateSlicedSearch(search, MAX_TOPOLOGY_ITERATIONS);
     if (finishPartialSearch(found, search, path)) mergeShortcut(path, found.nodes);

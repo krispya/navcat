@@ -1,5 +1,5 @@
 // The same system in different shapes, to see which one V8 turns into the best machine code: speed agents up and move them, like
-// `integrate` in src/crowd/movement.ts.
+// `integrate` in src/agents/systems.ts.
 //
 // Runs with `node koota/bench/walk.mjs [agents]`.
 

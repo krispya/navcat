@@ -5,7 +5,7 @@ import { type Vec3, vec3 } from 'math';
 import type { int } from '../shared/integers';
 import { reserve } from '../shared/tables';
 import { releaseRow, takeRow } from './rows';
-import { Areas, Details, Links, type NavMesh, Node, NodeLinks, Nodes, PartOf, Polygons } from './traits';
+import { Areas, Details, Links, NavMesh, Node, NodeLinks, Nodes, PartOf, Polygons } from './traits';
 
 /** Stands for no node. An entity is never -1. */
 export const NO_REF = -1 as Entity;
@@ -148,7 +148,7 @@ function copyLinks({ links }: NavMesh, to: number, first: number, count: number)
     }
 }
 
-export function setLinkCapacity(navMesh: NavMesh, node: number, capacity: number) {
+function setLinkCapacity(navMesh: NavMesh, node: number, capacity: number) {
     reserveLinks(navMesh, capacity);
     const { rows, nodeLinks } = navMesh;
     copyLinks(navMesh, rows.links, nodeLinks.range[node * 2], nodeLinks.range[node * 2 + 1]);
@@ -190,4 +190,28 @@ export function removeLinks(navMesh: NavMesh, from: number, owner: Entity) {
 /** Whether a link to another tile only covers a part of the edge. */
 export function isPartial(packed: number): boolean {
     return ((packed >>> 8) & 0xff) !== INTERNAL_LINK && packed >>> 16 !== 0xff00;
+}
+
+/** Whether the reference is to a node that is still part of the nav mesh. */
+export function isValid(world: World, ref: number): boolean {
+    return nodeRow(world.get(NavMesh)!, ref) !== -1;
+}
+
+/** Whether a node is a polygon, and not an off-mesh connection. */
+export function isPoly(world: World, ref: number): boolean {
+    const navMesh = world.get(NavMesh)!;
+    const row = nodeRow(navMesh, ref);
+    return row !== -1 && navMesh.polygons.corners[row * 2 + 1] !== 0;
+}
+
+/** The flags of a node, for query filters. */
+export function getFlags(world: World, ref: number): number {
+    const navMesh = world.get(NavMesh)!;
+    return navMesh.areas.flags[nodeRow(navMesh, ref)] >>> 0;
+}
+
+/** The area of a node, for query filters. */
+export function getArea(world: World, ref: number): number {
+    const navMesh = world.get(NavMesh)!;
+    return navMesh.areas.area[nodeRow(navMesh, ref)];
 }

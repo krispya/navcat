@@ -1,4 +1,4 @@
-// The memory of searches. A world has it from when it gets a nav mesh, and it grows with the number of nodes.
+// The memory of searches, which grows with the number of nodes.
 
 import type { World } from 'koota';
 import { takeRow } from '../nav-mesh/rows';
@@ -7,40 +7,23 @@ import { createRefList } from '../shared/lists';
 import { reserve } from '../shared/tables';
 import { createRaycastResult } from './raycast';
 import { createStraightPath } from './straight-path';
-import {
-    createMemory,
-    Failed,
-    InProgress,
-    Openings,
-    OpenVisits,
-    QueryMemory,
-    Searches,
-    SearchPool,
-    SearchState,
-    VisitSlots,
-    Visits,
-} from './traits';
+import { createMemory, Openings, OpenVisits, QueryMemory, Searches, VisitSlots, Visits } from './traits';
 
 /** The search for queries that are done right away. Its visits are the first rows, so for this one an index is a row. */
 export const MAIN_SEARCH = 0;
 
-/** Prepares a world for queries on a new nav mesh. Path searches on the one before fail. */
-export function resetQueries(world: World) {
-    if (world.has(QueryMemory)) {
-        for (const search of world.query(InProgress).toArray()) SearchState.enter(search, Failed);
-        return;
-    }
-    world.add(SearchPool, Searches, Visits, OpenVisits, VisitSlots, Openings);
+/** The memory for queries on the nav mesh of a world. */
+export function createQueryMemory(world: World): QueryMemory {
     const memory = createMemory(world, world.get(NavMesh)!, {
         ray: createRaycastResult(),
         corners: createStraightPath(),
         visited: createRefList(),
         corridor: createRefList(),
     });
-    world.add(QueryMemory(memory));
     reserveSearches(memory, 1, 4);
     // The first search is `MAIN_SEARCH`.
     takeRow(memory.pool.searches, memory.searches.nextUnused);
+    return memory;
 }
 
 /**
