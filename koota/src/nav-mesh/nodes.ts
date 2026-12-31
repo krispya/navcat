@@ -5,7 +5,7 @@ import { type Vec3, vec3 } from 'math';
 import type { int } from '../shared/integers';
 import { type ColumnsOf, reserve } from '../shared/tables';
 import { releaseRow, takeRow } from './rows';
-import { Areas, Details, Links, Node, NodeLinks, Nodes, NodesInUse, PartOf, Polygons, RowsInUse } from './traits';
+import { Links, Node, Nodes, NodesInUse, PartOf, RowsInUse } from './traits';
 
 /** Stands for no node. An entity is never -1. */
 export const NO_REF = -1 as Entity;
@@ -30,15 +30,15 @@ function rowIn(world: World, ref: number): number {
 
 /** The row of a polygon that is still part of the nav mesh, or -1. */
 export function polyRow(world: World, ref: number): number {
-    const { corners } = world.get(Polygons)!.columns;
+    const { corners } = world.get(Nodes)!.columns;
     const row = nodeRow(world, ref);
     // An off-mesh connection has no corners.
     return row !== -1 && corners[row * 2 + 1] !== 0 ? row : -1;
 }
 
 /** The first link from one node to another, or -1. */
-export function findLink(nodeLinks: ColumnsOf<typeof NodeLinks>, links: ColumnsOf<typeof Links>, from: int, to: int): number {
-    const ranges = nodeLinks.range;
+export function findLink(nodes: ColumnsOf<typeof Nodes>, links: ColumnsOf<typeof Links>, from: int, to: int): number {
+    const ranges = nodes.links;
     const ends = links.to;
     const first = ranges[from * 2];
     const end = first + ranges[from * 2 + 1];
@@ -50,14 +50,8 @@ export function findLink(nodeLinks: ColumnsOf<typeof NodeLinks>, links: ColumnsO
  * The first link from a node to another one, which is given as an entity, or -1. Links only lead to nodes that are part of the nav mesh, so
  * this also says whether the other node still is, without looking up its row.
  */
-export function findLinkTo(
-    nodeLinks: ColumnsOf<typeof NodeLinks>,
-    links: ColumnsOf<typeof Links>,
-    nodes: ColumnsOf<typeof Nodes>,
-    from: int,
-    ref: number,
-): number {
-    const ranges = nodeLinks.range;
+export function findLinkTo(nodes: ColumnsOf<typeof Nodes>, links: ColumnsOf<typeof Links>, from: int, ref: number): number {
+    const ranges = nodes.links;
     const ends = links.to;
     const refs = nodes.entity;
     const first = ranges[from * 2];
@@ -68,26 +62,22 @@ export function findLinkTo(
 
 /** Makes space for `count` nodes. */
 export function reserveNodes(world: World, count: number) {
-    for (const trait of [Nodes, Areas, NodeLinks, Polygons, Details]) reserve(world.get(trait)!, count);
+    reserve(world.get(Nodes)!, count);
 }
 
 /** Adds the node of an off-mesh connection. Returns its row. There has to be space for it, see `reserveNodes`. */
 export function allocateConnectionNode(world: World, connection: Entity, area: number, flags: number): number {
     const nodes = world.get(Nodes)!.columns;
-    const areas = world.get(Areas)!.columns;
-    const nodeLinks = world.get(NodeLinks)!.columns;
-    const polygons = world.get(Polygons)!.columns;
-    const details = world.get(Details)!.columns;
     const index = takeRow(world, NodesInUse, nodes.nextUnused);
-    areas.area[index] = area;
-    areas.flags[index] = flags;
-    nodeLinks.capacity[index] = 0;
+    nodes.area[index] = area;
+    nodes.flags[index] = flags;
+    nodes.linkCapacity[index] = 0;
     for (let i = index * 2; i < index * 2 + 2; i++) {
-        nodeLinks.range[i] = 0;
+        nodes.links[i] = 0;
         // An off-mesh connection has no corners and no detail.
-        polygons.corners[i] = 0;
-        details.faces[i] = 0;
-        details.edges[i] = 0;
+        nodes.corners[i] = 0;
+        nodes.faces[i] = 0;
+        nodes.edges[i] = 0;
     }
     nodes.entity[index] = world.spawn(Node({ row: index }), PartOf(connection));
     return index;
@@ -97,16 +87,15 @@ export function allocateConnectionNode(world: World, connection: Entity, area: n
  * Adds a node for every polygon of a tile, and writes their rows to `rows`. There has to be space for them, see `reserveNodes`.
  */
 export function allocateNodes(world: World, tile: Entity, areas: Uint8Array, flags: Int32Array, rows: Int32Array) {
-    const nodeAreas = world.get(Areas)!.columns;
-    const nodeLinks = world.get(NodeLinks)!.columns;
-    const { entity: entities, nextUnused } = world.get(Nodes)!.columns;
+    const nodes = world.get(Nodes)!.columns;
+    const { entity: entities, nextUnused } = nodes;
     for (let poly = 0; poly < rows.length; poly++) {
         const index = takeRow(world, NodesInUse, nextUnused);
-        nodeAreas.area[index] = areas[poly];
-        nodeAreas.flags[index] = flags[poly];
-        nodeLinks.capacity[index] = 0;
-        nodeLinks.range[index * 2] = 0;
-        nodeLinks.range[index * 2 + 1] = 0;
+        nodes.area[index] = areas[poly];
+        nodes.flags[index] = flags[poly];
+        nodes.linkCapacity[index] = 0;
+        nodes.links[index * 2] = 0;
+        nodes.links[index * 2 + 1] = 0;
         entities[index] = world.spawn(Node({ row: index }), PartOf(tile));
         rows[poly] = index;
     }
@@ -115,11 +104,10 @@ export function allocateNodes(world: World, tile: Entity, areas: Uint8Array, fla
 /** Destroys the node of a row. */
 export function releaseNode(world: World, row: number) {
     const nodes = world.get(Nodes)!.columns;
-    const nodeLinks = world.get(NodeLinks)!.columns;
     (nodes.entity[row] as Entity).destroy();
     nodes.entity[row] = NO_REF;
-    nodeLinks.range[row * 2 + 1] = 0;
-    nodeLinks.capacity[row] = 0;
+    nodes.links[row * 2 + 1] = 0;
+    nodes.linkCapacity[row] = 0;
     releaseRow(world, NodesInUse, nodes.nextUnused, row);
 }
 
@@ -127,7 +115,7 @@ export function releaseNode(world: World, row: number) {
 export function reserveLinks(world: World, count: number) {
     const { links: end } = world.get(RowsInUse)!;
     if (end + count <= world.get(Links)!.count) return;
-    const { range, capacity } = world.get(NodeLinks)!.columns;
+    const { links: range, linkCapacity: capacity } = world.get(Nodes)!.columns;
     const { count: nodeCount } = world.get(NodesInUse)!;
     let taken = 0;
     for (let node = 0; node < nodeCount; node++) taken += capacity[node];
@@ -162,17 +150,17 @@ function copyLinks(links: ColumnsOf<typeof Links>, to: number, first: number, co
 
 function setLinkCapacity(world: World, node: number, capacity: number) {
     reserveLinks(world, capacity);
-    const nodeLinks = world.get(NodeLinks)!.columns;
+    const nodes = world.get(Nodes)!.columns;
     const { links } = world.get(RowsInUse)!;
-    copyLinks(world.get(Links)!.columns, links, nodeLinks.range[node * 2], nodeLinks.range[node * 2 + 1]);
-    nodeLinks.range[node * 2] = links;
-    nodeLinks.capacity[node] = capacity;
+    copyLinks(world.get(Links)!.columns, links, nodes.links[node * 2], nodes.links[node * 2 + 1]);
+    nodes.links[node * 2] = links;
+    nodes.linkCapacity[node] = capacity;
     world.set(RowsInUse, { links: links + capacity });
 }
 
 export function addLink(world: World, from: number, to: number, edge: number, middle: Vec3, left: Vec3, right: Vec3) {
     const links = world.get(Links)!.columns;
-    const { range, capacity } = world.get(NodeLinks)!.columns;
+    const { links: range, linkCapacity: capacity } = world.get(Nodes)!.columns;
     const count = range[from * 2 + 1];
     if (count === capacity[from]) setLinkCapacity(world, from, count * 2 + 2);
     const link = range[from * 2] + count;
@@ -188,7 +176,7 @@ export function addLink(world: World, from: number, to: number, edge: number, mi
 export function removeLinks(world: World, from: number, owner: Entity) {
     const links = world.get(Links)!.columns;
     const { entity: entities } = world.get(Nodes)!.columns;
-    const { range } = world.get(NodeLinks)!.columns;
+    const { links: range } = world.get(Nodes)!.columns;
     const first = range[from * 2];
     const end = first + range[from * 2 + 1];
     let kept = first;
@@ -212,19 +200,17 @@ export function isValid(world: World, ref: number): boolean {
 
 /** Whether a node is a polygon, and not an off-mesh connection. */
 export function isPoly(world: World, ref: number): boolean {
-    const polygons = world.get(Polygons)!.columns;
+    const nodes = world.get(Nodes)!.columns;
     const row = nodeRow(world, ref);
-    return row !== -1 && polygons.corners[row * 2 + 1] !== 0;
+    return row !== -1 && nodes.corners[row * 2 + 1] !== 0;
 }
 
 /** The flags of a node, for query filters. */
 export function getFlags(world: World, ref: number): number {
-    const areas = world.get(Areas)!.columns;
-    return areas.flags[nodeRow(world, ref)] >>> 0;
+    return world.get(Nodes)!.columns.flags[nodeRow(world, ref)] >>> 0;
 }
 
 /** The area of a node, for query filters. */
 export function getArea(world: World, ref: number): number {
-    const areas = world.get(Areas)!.columns;
-    return areas.area[nodeRow(world, ref)];
+    return world.get(Nodes)!.columns.area[nodeRow(world, ref)];
 }

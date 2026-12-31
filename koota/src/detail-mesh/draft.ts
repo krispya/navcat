@@ -70,8 +70,6 @@ export function reserveDraft(world: World, { sampleDistance, cellSize }: DetailS
     reserve(world.get(PatchCells)!, Math.max(1024, cells));
     reserve(world.get(HeightSeeds)!, Math.max(1024, cells));
     reserve(world.get(HeightSamples)!, Math.max(1024, samples));
-    world.get(HeightPatch)!.resize(1);
-    world.get(DetailDraft)!.resize(1);
     world.get(DetailPoints)!.resize(MAX_POINTS);
     world.get(OutlinePoints)!.resize(MAX_POINTS);
     world.get(DraftEdges)!.resize(MAX_EDGES);
@@ -85,14 +83,10 @@ export function buildDraft(world: World, start: int, count: int, settings: Detai
     const { position: points, after } = world.get(DetailPoints)!.columns;
     const { point: outline } = world.get(OutlinePoints)!.columns;
     const { corners: triangles, corner: faceCorners, toThird, toSecond, dots } = world.get(DraftTriangles)!.columns;
-    const {
-        pointCount: pointCounts,
-        outlineCount: outlineCounts,
-        triangleCount: triangleCounts,
-    } = world.get(DetailDraft)!.columns;
+    const draft = world.get(DetailDraft)!;
     const { position: samples } = world.get(HeightSamples)!.columns;
     const { position: edge, kept } = world.get(EdgeSamples)!.columns;
-    const patch = world.get(HeightPatch)!.columns;
+    const patch = world.get(HeightPatch)!;
     const { height: heights } = world.get(PatchCells)!.columns;
 
     const { sampleDistance, cellSize, cellHeight } = settings;
@@ -102,27 +96,28 @@ export function buildDraft(world: World, start: int, count: int, settings: Detai
         points[i * 3 + 1] = vertices[v + 1] * cellHeight;
         points[i * 3 + 2] = vertices[v + 2] * cellSize;
     }
-    pointCounts[0] = count;
-    outlineCounts[0] = 0;
+    draft.pointCount = count;
+    draft.outlineCount = 0;
     for (let i = 0; i < count; i++) {
         const j = previous(i, count);
-        outline[outlineCounts[0]++] = j;
+        outline[draft.outlineCount++] = j;
         if (sampleDistance > 0) sampleEdge(j, i, settings);
     }
 
-    triangleCounts[0] = 0;
+    draft.triangleCount = 0;
     triangulateOutline(count);
     // Don't add samples inside of slivers and small polygons.
     if (sampleDistance > 0 && getMinExtent(points, count) >= sampleDistance * 2) {
         addSamples(sampleInside(count, settings), settings.sampleMaxError);
-        if (triangleCounts[0] > MAX_TRIANGLES) {
+        if (draft.triangleCount > MAX_TRIANGLES) {
             buildLogActions(world).warn(
-                `buildPolyMeshDetail: a polygon has ${triangleCounts[0]} of at most ${MAX_TRIANGLES} triangles`,
+                `buildPolyMeshDetail: a polygon has ${draft.triangleCount} of at most ${MAX_TRIANGLES} triangles`,
             );
-            triangleCounts[0] = MAX_TRIANGLES;
+            draft.triangleCount = MAX_TRIANGLES;
         }
     }
     markOutline();
+    world.set(DetailDraft, draft);
 
     /** Adds points to an edge where it is too far from the height samples. */
     function sampleEdge(from: int, to: int, settings: DetailSettings) {
@@ -136,7 +131,7 @@ export function buildDraft(world: World, start: int, count: int, settings: Detai
         const dy = points[b + 1] - points[a + 1];
         const dz = points[b + 2] - points[a + 2];
         let count = Math.min(1 + Math.floor(Math.sqrt(dx * dx + dz * dz) / sampleDistance), MAX_VERTICES_PER_EDGE - 1);
-        if (pointCounts[0] + count >= MAX_VERTICES) count = MAX_VERTICES - 1 - pointCounts[0];
+        if (draft.pointCount + count >= MAX_VERTICES) count = MAX_VERTICES - 1 - draft.pointCount;
         if (count < 2) return;
         for (let k = 0; k <= count; k++) {
             const u = k / count;
@@ -174,13 +169,13 @@ export function buildDraft(world: World, start: int, count: int, settings: Detai
         }
 
         for (let k = 1; k < keptCount - 1; k++) {
-            outline[outlineCounts[0]++] = pointCounts[0];
+            outline[draft.outlineCount++] = draft.pointCount;
             addPoint(edge, kept[isSwapped ? keptCount - 1 - k : k]);
         }
     }
 
     function addPoint(source: Float64Array, index: int) {
-        const point = pointCounts[0]++;
+        const point = draft.pointCount++;
         points[point * 3] = source[index * 3];
         points[point * 3 + 1] = source[index * 3 + 1];
         points[point * 3 + 2] = source[index * 3 + 2];
@@ -195,7 +190,7 @@ export function buildDraft(world: World, start: int, count: int, settings: Detai
 
     /** Triangulates the outline. Points from `cornerCount` on were added along the edges. */
     function triangulateOutline(cornerCount: int) {
-        const length = outlineCounts[0];
+        const length = draft.outlineCount;
         // Start with the corner of the polygon that makes the smallest triangle.
         let start = 0;
         let left = 1;
@@ -232,7 +227,7 @@ export function buildDraft(world: World, start: int, count: int, settings: Detai
     }
 
     function addTriangle(a: int, b: int, c: int) {
-        const at = triangleCounts[0]++ * 4;
+        const at = draft.triangleCount++ * 4;
         triangles[at] = a;
         triangles[at + 1] = b;
         triangles[at + 2] = c;
@@ -281,20 +276,20 @@ export function buildDraft(world: World, start: int, count: int, settings: Detai
 
     /** Adds the sample with the largest error, until all of them are close enough. */
     function addSamples(count: int, sampleMaxError: number) {
-        while (pointCounts[0] < MAX_VERTICES) {
+        while (draft.pointCount < MAX_VERTICES) {
             updateFaces();
             const worst = findWorstSample(count, sampleMaxError);
             if (worst === -1) return;
             addPoint(samples, worst);
             // A sample without a position isn't inside of any triangle.
             samples[worst * 3] = Number.NaN;
-            triangulatePoints(world);
+            triangulatePoints(world, draft);
         }
     }
 
     /** The sample that is the furthest above or below the mesh, or -1 when all of them are close enough. */
     function findWorstSample(count: int, sampleMaxError: number): number {
-        const triangleCount = triangleCounts[0];
+        const triangleCount = draft.triangleCount;
         let worst = -1;
         let max = sampleMaxError;
         for (let i = 0; i < count; i++) {
@@ -326,7 +321,7 @@ export function buildDraft(world: World, start: int, count: int, settings: Detai
 
     /** Computes the parts of the height interpolation that don't depend on the sample. */
     function updateFaces() {
-        for (let t = 0; t < triangleCounts[0]; t++) {
+        for (let t = 0; t < draft.triangleCount; t++) {
             const a = triangles[t * 4] * 3;
             const b = triangles[t * 4 + 1] * 3;
             const c = triangles[t * 4 + 2] * 3;
@@ -357,12 +352,12 @@ export function buildDraft(world: World, start: int, count: int, settings: Detai
 
     /** Sets the flags of the triangle edges that lie on the outline. */
     function markOutline() {
-        const length = outlineCounts[0];
+        const length = draft.outlineCount;
         // Only the points of this polygon are looked up, and a loop over those few is faster than a call of `fill`.
-        const pointCount = pointCounts[0];
+        const pointCount = draft.pointCount;
         for (let i = 0; i < pointCount; i++) after[i] = -1;
         for (let i = 0; i < length; i++) after[outline[i]] = outline[next(i, length)];
-        for (let t = 0; t < triangleCounts[0] * 4; t += 4) {
+        for (let t = 0; t < draft.triangleCount * 4; t += 4) {
             const a = triangles[t];
             const b = triangles[t + 1];
             const c = triangles[t + 2];

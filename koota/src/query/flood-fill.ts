@@ -1,8 +1,8 @@
 import type { Entity, World } from 'koota';
 import { vec3 } from 'math';
 import { nodeRow } from '../nav-mesh/nodes';
-import { nodesOf } from '../nav-mesh/tiles';
-import { Links, NodeLinks, Nodes, Tiles, TilesInUse } from '../nav-mesh/traits';
+import { allTiles, nodesOf } from '../nav-mesh/tiles';
+import { Links, Nodes } from '../nav-mesh/traits';
 import { MAIN_SEARCH, reserveMemory } from './memory';
 import { addVisit, CLOSED, resetSearch, wasVisited } from './search';
 import { Searches, VisitSlots, Visits } from './traits';
@@ -24,14 +24,13 @@ export type FloodFill = {
 export function floodFill(world: World, starts: number[]): FloodFill {
     reserveMemory(world);
     const { entity: refs } = world.get(Nodes)!.columns;
-    const { range: ranges } = world.get(NodeLinks)!.columns;
+    const { links: ranges } = world.get(Nodes)!.columns;
     const { to: ends } = world.get(Links)!.columns;
     const searches = world.get(Searches)!.columns;
     const visits = world.get(Visits)!.columns;
     const visitSlots = world.get(VisitSlots)!.columns;
     const { count: counts } = searches;
     const { node: visited } = visits;
-    const { entity: tiles } = world.get(Tiles)!.columns;
     // The visits double as the queue of a breadth-first search.
     resetSearch(world, MAIN_SEARCH);
     for (const ref of starts) {
@@ -51,9 +50,7 @@ export function floodFill(world: World, starts: number[]): FloodFill {
     const reachable = Array.from(visited.subarray(0, counts[MAIN_SEARCH]), (row) => refs[row] as Entity);
 
     const unreachable: Entity[] = [];
-    const { count: tileCount } = world.get(TilesInUse)!;
-    for (let tile = 0; tile < tileCount; tile++) {
-        if (tiles[tile] === -1) continue;
+    for (const tile of allTiles(world)) {
         for (const node of nodesOf(world, tile))
             if (!wasVisited(searches, visitSlots, MAIN_SEARCH, node)) unreachable.push(refs[node] as Entity);
     }

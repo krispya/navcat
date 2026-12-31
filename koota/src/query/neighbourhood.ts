@@ -2,7 +2,7 @@ import type { World } from 'koota';
 import type { Vec3 } from 'math';
 import type { QueryFilter } from '../nav-mesh/filter';
 import { NEI_EXTERNAL, NO_REF, nodeRow, polyRow } from '../nav-mesh/nodes';
-import { Areas, Links, Neighbours, NodeLinks, Nodes, Points, Polygons } from '../nav-mesh/traits';
+import { Links, Neighbours, Nodes, Points } from '../nav-mesh/traits';
 import { canEnter } from '../nav-mesh/traversal';
 import { distanceToSegmentSqr, isFiniteVec3, polysOverlap } from '../shared/geometry';
 import type { int } from '../shared/integers';
@@ -57,11 +57,10 @@ function addPart(out: WallSegments, points: Float64Array, a: number, b: number, 
 /** Adds the walls around a polygon, see `getWallSegments`. */
 export function addWallSegments(world: World, out: WallSegments, index: int, filter: QueryFilter, includePortals: boolean) {
     const openings = world.get(Openings)!.columns;
-    const areas = world.get(Areas)!.columns;
     const nodes = world.get(Nodes)!.columns;
     const { entity: refs } = nodes;
-    const { corners: polys, neighbours: starts } = world.get(Polygons)!.columns;
-    const { range: ranges } = world.get(NodeLinks)!.columns;
+    const { corners: polys, neighbours: starts } = nodes;
+    const { links: ranges } = nodes;
     const { to: ends, edge: edges } = world.get(Links)!.columns;
     const { position: points } = world.get(Points)!.columns;
     const { node: neis } = world.get(Neighbours)!.columns;
@@ -76,7 +75,7 @@ export function addWallSegments(world: World, out: WallSegments, index: int, fil
         const b = first + i * 3;
         const nei = neis[firstNei + edge];
         if (nei !== NEI_EXTERNAL) {
-            const ref = nei >= 0 && canEnter(world, areas, nodes, nei, includeFlags, excludeFlags, passes) ? refs[nei] : NO_REF;
+            const ref = nei >= 0 && canEnter(world, nodes, nei, includeFlags, excludeFlags, passes) ? refs[nei] : NO_REF;
             if (ref === NO_REF || includePortals) {
                 pushSegment(out, ref, points[a], points[a + 1], points[a + 2], points[b], points[b + 1], points[b + 2]);
             }
@@ -90,7 +89,7 @@ export function addWallSegments(world: World, out: WallSegments, index: int, fil
             const packed = edges[link];
             const to = ends[link];
             if ((packed & 0xff) !== edge || polys[to * 2 + 1] === 0) continue;
-            if (!canEnter(world, areas, nodes, to, includeFlags, excludeFlags, passes)) continue;
+            if (!canEnter(world, nodes, to, includeFlags, excludeFlags, passes)) continue;
             insertOpening(openings, count++, (packed >>> 16) & 0xff, packed >>> 24, to);
         }
         insertOpening(openings, count++, -1, 0, -1);
@@ -134,14 +133,13 @@ export function findLocalNeighbourhood(
     filter: QueryFilter,
 ): boolean {
     reserveMemory(world);
-    const areas = world.get(Areas)!.columns;
     const nodes = world.get(Nodes)!.columns;
     const searches = world.get(Searches)!.columns;
     const visits = world.get(Visits)!.columns;
     const visitSlots = world.get(VisitSlots)!.columns;
     const { entity: refs } = nodes;
-    const { corners: polys } = world.get(Polygons)!.columns;
-    const { range: ranges } = world.get(NodeLinks)!.columns;
+    const { corners: polys } = nodes;
+    const { links: ranges } = nodes;
     const { to: ends, left: lefts, right: rights } = world.get(Links)!.columns;
     const { position: points } = world.get(Points)!.columns;
     const { includeFlags, excludeFlags, passes } = filter;
@@ -164,7 +162,7 @@ export function findLocalNeighbourhood(
             const to = ends[link];
             const corners = polys[to * 2 + 1];
             if (wasVisited(searches, visitSlots, MAIN_SEARCH, to) || corners === 0) continue;
-            if (!canEnter(world, areas, nodes, to, includeFlags, excludeFlags, passes)) continue;
+            if (!canEnter(world, nodes, to, includeFlags, excludeFlags, passes)) continue;
             let firstLink = linksStart;
             while (ends[firstLink] !== to) firstLink++;
             const p = firstLink * 3;

@@ -2,7 +2,7 @@ import type { World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import type { QueryFilter } from '../nav-mesh/filter';
 import { isPartial, nodeRow, polyRow } from '../nav-mesh/nodes';
-import { Areas, Links, NodeLinks, Nodes, Points, Polygons } from '../nav-mesh/traits';
+import { Links, Nodes, Points } from '../nav-mesh/traits';
 import { canEnter, moveCost } from '../nav-mesh/traversal';
 import { isFiniteVec3 } from '../shared/geometry';
 import type { int } from '../shared/integers';
@@ -54,11 +54,10 @@ export function castRay(
     withCosts: boolean,
     previous: number,
 ) {
-    const areas = world.get(Areas)!.columns;
     const nodes = world.get(Nodes)!.columns;
     const { entity: refs } = nodes;
-    const { corners } = world.get(Polygons)!.columns;
-    const { range: ranges } = world.get(NodeLinks)!.columns;
+    const { corners } = nodes;
+    const { links: ranges } = nodes;
     const { position: points } = world.get(Points)!.columns;
     const { to: ends, edge: edges, left: lefts, right: rights } = world.get(Links)!.columns;
     const { includeFlags, excludeFlags, passes, cost } = filter;
@@ -132,7 +131,7 @@ export function castRay(
             if (link >= linksEnd) break;
             const packed = edges[link];
             const neighbour = ends[link];
-            if (corners[neighbour * 2 + 1] === 0 || !canEnter(world, areas, nodes, neighbour, includeFlags, excludeFlags, passes))
+            if (corners[neighbour * 2 + 1] === 0 || !canEnter(world, nodes, neighbour, includeFlags, excludeFlags, passes))
                 continue;
             if (isPartial(packed)) {
                 // The link covers a part of the edge: check that the ray goes through it.

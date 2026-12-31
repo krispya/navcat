@@ -1,8 +1,8 @@
-import type { World } from 'koota';
+import type { TraitRecord, World } from 'koota';
 import { buildLogActions } from '../build-log/actions';
 import type { int } from '../shared/integers';
 import { previous } from '../shared/planar';
-import { DetailDraft, DetailPoints, DraftEdges, DraftTriangles, OutlinePoints } from './traits';
+import { type DetailDraft, DetailPoints, DraftEdges, DraftTriangles, OutlinePoints } from './traits';
 
 /** No triangle was found on this side of the edge yet. */
 const UNDEFINED = -1;
@@ -16,44 +16,38 @@ const NO_POINT = 0xff;
 export const EDGES_PER_POINT = 10;
 
 /** Delaunay triangulation on the xz plane that keeps the edges of the outline. */
-export function triangulatePoints(world: World) {
+export function triangulatePoints(world: World, draft: TraitRecord<typeof DetailDraft>) {
     const { position: points } = world.get(DetailPoints)!.columns;
     const { point: outline } = world.get(OutlinePoints)!.columns;
     const { a: starts, b: ends, left, right } = world.get(DraftEdges)!.columns;
     const { corners: triangles } = world.get(DraftTriangles)!.columns;
-    const {
-        pointCount: pointCounts,
-        outlineCount: outlineCounts,
-        triangleCount: triangleCounts,
-        edgeCount: edgeCounts,
-    } = world.get(DetailDraft)!.columns;
 
-    const outlineCount = outlineCounts[0];
-    edgeCounts[0] = 0;
-    triangleCounts[0] = 0;
+    const outlineCount = draft.outlineCount;
+    draft.edgeCount = 0;
+    draft.triangleCount = 0;
     for (let i = 0; i < outlineCount; i++) {
         addEdge(outline[previous(i, outlineCount)], outline[i], OUTLINE, UNDEFINED);
     }
-    for (let edge = 0; edge < edgeCounts[0]; edge++) {
+    for (let edge = 0; edge < draft.edgeCount; edge++) {
         if (left[edge] === UNDEFINED) completeTriangle(edge);
         if (right[edge] === UNDEFINED) completeTriangle(edge);
     }
 
     // Collect the triangles from the edges of each one.
     // A loop, because a call of `fill` takes longer than it takes to write these few values.
-    const cornersEnd = triangleCounts[0] * 4;
+    const cornersEnd = draft.triangleCount * 4;
     for (let i = 0; i < cornersEnd; i++) triangles[i] = NO_POINT;
-    for (let edge = 0; edge < edgeCounts[0]; edge++) {
+    for (let edge = 0; edge < draft.edgeCount; edge++) {
         addCorners(right[edge], starts[edge], ends[edge]);
         addCorners(left[edge], ends[edge], starts[edge]);
     }
-    for (let i = 0; i < triangleCounts[0]; ) {
+    for (let i = 0; i < draft.triangleCount; ) {
         if (triangles[i * 4] !== NO_POINT && triangles[i * 4 + 1] !== NO_POINT && triangles[i * 4 + 2] !== NO_POINT) {
             i++;
             continue;
         }
         buildLogActions(world).warn(`Delaunay: triangle ${i} is incomplete`);
-        const last = --triangleCounts[0];
+        const last = --draft.triangleCount;
         triangles.copyWithin(i * 4, last * 4, last * 4 + 4);
     }
 
@@ -72,7 +66,7 @@ export function triangulatePoints(world: World) {
 
     /** The edge between two points, or -1. */
     function findEdge(a: int, b: int): number {
-        const count = edgeCounts[0];
+        const count = draft.edgeCount;
         for (let edge = 0; edge < count; edge++) {
             if ((starts[edge] === a && ends[edge] === b) || (starts[edge] === b && ends[edge] === a)) return edge;
         }
@@ -80,12 +74,12 @@ export function triangulatePoints(world: World) {
     }
 
     function addEdge(a: int, b: int, leftTriangle: int, rightTriangle: int) {
-        if (edgeCounts[0] >= pointCounts[0] * EDGES_PER_POINT) {
+        if (draft.edgeCount >= draft.pointCount * EDGES_PER_POINT) {
             buildLogActions(world).logError('Delaunay: too many edges');
             return;
         }
         if (findEdge(a, b) !== -1) return;
-        const edge = edgeCounts[0]++;
+        const edge = draft.edgeCount++;
         starts[edge] = a;
         ends[edge] = b;
         left[edge] = leftTriangle;
@@ -109,7 +103,7 @@ export function triangulatePoints(world: World) {
 
     /** Finds the triangle on an open side of an edge. */
     function completeTriangle(edge: int) {
-        const pointCount = pointCounts[0];
+        const pointCount = draft.pointCount;
         const isLeft = left[edge] === UNDEFINED;
         const a = isLeft ? starts[edge] : ends[edge];
         const b = isLeft ? ends[edge] : starts[edge];
@@ -151,7 +145,7 @@ export function triangulatePoints(world: World) {
             setLeft(edge, a, b, OUTLINE);
             return;
         }
-        const triangle = triangleCounts[0]++;
+        const triangle = draft.triangleCount++;
         setLeft(edge, a, b, triangle);
         addLeft(best, a, triangle);
         addLeft(b, best, triangle);
@@ -163,7 +157,7 @@ export function triangulatePoints(world: World) {
         const cz = points[c * 3 + 2];
         const dx = points[d * 3];
         const dz = points[d * 3 + 2];
-        const count = edgeCounts[0];
+        const count = draft.edgeCount;
         for (let edge = 0; edge < count; edge++) {
             const a = starts[edge];
             const b = ends[edge];

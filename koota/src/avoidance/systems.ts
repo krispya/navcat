@@ -59,7 +59,7 @@ export const avoidObstacles = system((world) => {
     const all = world.get(Bodies)!.columns;
     const { nearby: ranges } = all;
     const { body: neighbours, distanceSqr: distancesSqr } = world.get(NearbyBodies)!.columns;
-    const avoider = world.get(Avoider)!.columns;
+    const avoider = world.get(Avoider)!;
     const bodies = world.get(AvoidedBodies)!.columns;
     const avoidedWalls = world.get(AvoidedWalls)!.columns;
     const samples = world.get(VelocitySamples)!.columns;
@@ -97,6 +97,8 @@ export const avoidObstacles = system((world) => {
             );
             newVelocity.write(velocity);
         });
+    // Keeps the turns between samples for the next update.
+    world.set(Avoider, avoider);
 });
 
 /** Sorts the neighbours of an agent, nearest first. */

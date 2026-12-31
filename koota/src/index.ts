@@ -69,24 +69,18 @@ export {
 } from './nav-mesh/tile-data';
 export { type Polygon, polygonsToTilePolys, polysToTileDetail } from './nav-mesh/tile-polys';
 export {
-    Areas,
     Attached,
     Attachment,
     Detached,
-    Details,
     Links,
     Node,
-    NodeLinks,
     Nodes,
     OffMeshConnection,
     PartOf,
-    Polygons,
     Tile,
-    TileBounds,
     TileGrid,
     TileNodes,
-    TilePositions,
-    TileSources,
+    TileRows,
     Tiles,
 } from './nav-mesh/traits';
 export * from './poly-mesh/systems';

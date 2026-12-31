@@ -23,28 +23,20 @@ import { TiledBuild, TiledBuildOptions } from './generate/traits';
 import { Cells, Heightfield, SlotPool, SolidSlots, SolidSpans } from './heightfield/traits';
 import { Chunks, ChunkTriangles, InputTriangles } from './input-mesh/traits';
 import {
-    Areas,
     BvItems,
     BvNodes,
-    Details,
     Faces,
     FoundTiles,
     Links,
     Neighbours,
-    NodeLinks,
     Nodes,
     NodesInUse,
     OutlineEdges,
     Points,
     PolyEdges,
-    Polygons,
     RowsInUse,
-    TileBounds,
     TileGrid,
     TileNodes,
-    TilePositions,
-    TileRows,
-    TileSources,
     Tiles,
     TilesInUse,
     VertexEdges,
@@ -89,10 +81,10 @@ export function prepareWorld(world: World): World {
 
     // The nav mesh
     world.add(TileGrid, NodesInUse, TilesInUse, RowsInUse);
-    world.add(Nodes, Areas, NodeLinks, Polygons, Details, Links);
+    world.add(Nodes, Links);
     world.add(Points, Faces, OutlineEdges, Neighbours, BvNodes);
     world.add(BvItems, VertexEdges, PolyEdges);
-    world.add(Tiles, TilePositions, TileBounds, TileRows, TileNodes, TileSources, FoundTiles);
+    world.add(Tiles, TileNodes, FoundTiles);
 
     // Queries on it
     world.add(SearchPool, SearchesInUse, Searches, Visits, OpenVisits, VisitSlots, Openings);

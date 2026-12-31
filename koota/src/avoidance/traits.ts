@@ -28,22 +28,20 @@ export const ObstacleAvoidance = trait({
     depth: i32(5),
 });
 
-/** The agent that looks for a velocity. There is one of these. */
-export const Avoider = trait([
-    {
-        position: f64([0, 0, 0]),
-        velocity: f64([0, 0, 0]),
-        desiredVelocity: f64([0, 0, 0]),
-        radius: f64(0),
-        /** how many `AvoidedBodies` and `AvoidedWalls` there are */
-        bodyCount: i32(0),
-        wallCount: i32(0),
-        /** The turns between two samples on a ring, which are the same for most agents: the cosine and sine, and those of half of it. */
-        divisions: i32(0),
-        turn: f64([0, 0]),
-        halfTurn: f64([0, 0]),
-    },
-]);
+/** The agent that looks for a velocity. */
+export const Avoider = trait({
+    position: f64([0, 0, 0]),
+    velocity: f64([0, 0, 0]),
+    desiredVelocity: f64([0, 0, 0]),
+    radius: f64(0),
+    /** how many `AvoidedBodies` and `AvoidedWalls` there are */
+    bodyCount: i32(0),
+    wallCount: i32(0),
+    /** The turns between two samples on a ring, which are the same for most agents: the cosine and sine, and those of half of it. */
+    divisions: i32(0),
+    turn: f64([0, 0]),
+    halfTurn: f64([0, 0]),
+});
 
 /** A body that the `Avoider` steers around. All of this is on the xz plane. */
 export const AvoidedBodies = trait([

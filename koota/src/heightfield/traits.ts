@@ -39,15 +39,13 @@ export const SolidSlots = trait([
     },
 ]);
 
-/** Which slots are taken. There is one of these. */
-export const SlotPool = trait([
-    {
-        /** the end of the slots that were ever used, as an index into `SolidSlots.span` */
-        end: i32(0),
-        /** the first of a linked list of slots that aren't used any more, or 0 */
-        unused: i32(0),
-    },
-]);
+/** Which slots are taken. */
+export const SlotPool = trait({
+    /** the end of the slots that were ever used, as an index into `SolidSlots.span` */
+    end: i32(0),
+    /** the first of a linked list of slots that aren't used any more, or 0 */
+    unused: i32(0),
+});
 
 /** A solid span, sorted by cell and from bottom to top. */
 export const SolidSpans = trait([

@@ -1,4 +1,4 @@
-import type { World } from 'koota';
+import type { TraitRecord, World } from 'koota';
 import { buildLogActions } from '../build-log/actions';
 import { OpenCells, OpenSpans } from '../compact-heightfield/traits';
 import { MeshPolyVertices, MeshVertices } from '../poly-mesh/traits';
@@ -39,7 +39,7 @@ export function fillPatch(world: World, start: int, count: int, region: int, { g
     const { region: regions } = world.get(SpanRegions)!.columns;
     const { position: vertices } = world.get(MeshVertices)!.columns;
     const { vertex: polys } = world.get(MeshPolyVertices)!.columns;
-    const patch = world.get(HeightPatch)!.columns;
+    const patch = world.get(HeightPatch)!;
     const { height: heights } = world.get(PatchCells)!.columns;
     const { cell: seedCells, span: seedSpans } = world.get(HeightSeeds)!.columns;
 
@@ -54,11 +54,12 @@ export function fillPatch(world: World, start: int, count: int, region: int, { g
         minZ = Math.min(minZ, vertices[v + 2]);
         maxZ = Math.max(maxZ, vertices[v + 2]);
     }
-    patch.x[0] = Math.max(0, minX - 1);
-    patch.z[0] = Math.max(0, minZ - 1);
-    patch.width[0] = Math.min(gridWidth, maxX + 1) - patch.x[0];
-    patch.height[0] = Math.min(gridHeight, maxZ + 1) - patch.z[0];
-    OFFSETS[1] = patch.width[0] + 2;
+    patch.x = Math.max(0, minX - 1);
+    patch.z = Math.max(0, minZ - 1);
+    patch.width = Math.min(gridWidth, maxX + 1) - patch.x;
+    patch.height = Math.min(gridHeight, maxZ + 1) - patch.z;
+    world.set(HeightPatch, patch);
+    OFFSETS[1] = patch.width + 2;
     OFFSETS[3] = -OFFSETS[1];
     reset();
     // Polygons made from several regions can't be filled by region.
@@ -67,8 +68,8 @@ export function fillPatch(world: World, start: int, count: int, region: int, { g
     extend(seeds);
 
     function reset() {
-        const stride = patch.width[0] + 2;
-        const size = stride * (patch.height[0] + 2);
+        const stride = patch.width + 2;
+        const size = stride * (patch.height + 2);
         heights.fill(UNSET_HEIGHT, 0, size);
         // The cells around the patch. A loop over the few cells of a row is faster than another call of `fill`.
         const last = size - stride;
@@ -84,12 +85,12 @@ export function fillPatch(world: World, start: int, count: int, region: int, { g
 
     /** Fills in the heights of a region. Returns the number of seeds, or -1 when the region has no spans here. */
     function fillRegion(region: int, gridWidth: int, borderSize: int): number {
-        const width = patch.width[0];
-        const height = patch.height[0];
+        const width = patch.width;
+        const height = patch.height;
         const stride = width + 2;
         // Where the row starts in `OpenCells` and in `PatchCells`. These, and where the cell is in both, count up with the
         // loops: that is less to do per cell than to work them out from x and z.
-        let rowStart = patch.x[0] + borderSize + (patch.z[0] + borderSize) * gridWidth;
+        let rowStart = patch.x + borderSize + (patch.z + borderSize) * gridWidth;
         let rowIndex = indexOf(patch, 0, 0);
         let hasHeights = false;
         let count = 0;
@@ -136,7 +137,7 @@ export function fillPatch(world: World, start: int, count: int, region: int, { g
      * in that array, and a function per direction was slower.
      */
     function extend(count: int) {
-        const stride = patch.width[0] + 2;
+        const stride = patch.width + 2;
         for (let head = 0; head < count; head++) {
             const cell = seedCells[head];
             const i = seedSpans[head] * 4;
@@ -199,12 +200,12 @@ export function fillPatch(world: World, start: int, count: int, region: int, { g
             centerX += vertices[polys[i] * 3];
             centerZ += vertices[polys[i] * 3 + 2];
         }
-        centerX = Math.floor(centerX / count) - patch.x[0];
-        centerZ = Math.floor(centerZ / count) - patch.z[0];
+        centerX = Math.floor(centerX / count) - patch.x;
+        centerZ = Math.floor(centerZ / count) - patch.z;
 
         // Depth first, because simplified outlines can block the direct way. Heights that are still unset mark the cells
         // that weren't visited.
-        const stride = patch.width[0] + 2;
+        const stride = patch.width + 2;
         const center = contains(patch, centerX, centerZ) ? indexOf(patch, centerX, centerZ) : -1;
         let cell = 0;
         let i = 0;
@@ -249,13 +250,13 @@ export function fillPatch(world: World, start: int, count: int, region: int, { g
             for (const [dx, dz] of NEARBY) {
                 const x = vertices[v] + dx;
                 const z = vertices[v + 2] + dz;
-                if (!contains(patch, x - patch.x[0], z - patch.z[0])) continue;
+                if (!contains(patch, x - patch.x, z - patch.z)) continue;
                 const cell = x + borderSize + (z + borderSize) * gridWidth;
                 for (let span = cells[cell]; span < cells[cell + 1]; span++) {
                     const distance = Math.abs(vertices[v + 1] - y[span]);
                     if (distance >= best) continue;
                     best = distance;
-                    seedCells[0] = indexOf(patch, x - patch.x[0], z - patch.z[0]);
+                    seedCells[0] = indexOf(patch, x - patch.x, z - patch.z);
                     seedSpans[0] = span;
                     seeds = 1;
                     if (distance === 0) return seeds;
@@ -267,12 +268,12 @@ export function fillPatch(world: World, start: int, count: int, region: int, { g
 }
 
 /** The index of a cell in `PatchCells`. */
-function indexOf(patch: ColumnsOf<typeof HeightPatch>, x: int, z: int): number {
-    return x + 1 + (z + 1) * (patch.width[0] + 2);
+function indexOf(patch: TraitRecord<typeof HeightPatch>, x: int, z: int): number {
+    return x + 1 + (z + 1) * (patch.width + 2);
 }
 
-function contains(patch: ColumnsOf<typeof HeightPatch>, x: int, z: int): boolean {
-    return x >= 0 && z >= 0 && x < patch.width[0] && z < patch.height[0];
+function contains(patch: TraitRecord<typeof HeightPatch>, x: int, z: int): boolean {
+    return x >= 0 && z >= 0 && x < patch.width && z < patch.height;
 }
 
 /**
@@ -280,7 +281,7 @@ function contains(patch: ColumnsOf<typeof HeightPatch>, x: int, z: int): boolean
  * preferred.
  */
 export function heightAt(
-    patch: ColumnsOf<typeof HeightPatch>,
+    patch: TraitRecord<typeof HeightPatch>,
     heights: ColumnsOf<typeof PatchCells>['height'],
     x: number,
     y: number,
@@ -289,15 +290,15 @@ export function heightAt(
     cellHeight: number,
     radius: int,
 ): number {
-    const cx = Math.max(0, Math.min(patch.width[0] - 1, Math.floor(x * inverseCellSize + 0.01) - patch.x[0]));
-    const cz = Math.max(0, Math.min(patch.height[0] - 1, Math.floor(z * inverseCellSize + 0.01) - patch.z[0]));
+    const cx = Math.max(0, Math.min(patch.width - 1, Math.floor(x * inverseCellSize + 0.01) - patch.x));
+    const cz = Math.max(0, Math.min(patch.height - 1, Math.floor(z * inverseCellSize + 0.01) - patch.z));
     const direct = heights[indexOf(patch, cx, cz)];
     return direct !== UNSET_HEIGHT ? direct : heightNearby(patch, heights, cx, cz, y, cellHeight, radius);
 }
 
 /** The height that is closest to `y` in the nearest ring of cells around a cell that has any. */
 function heightNearby(
-    patch: ColumnsOf<typeof HeightPatch>,
+    patch: TraitRecord<typeof HeightPatch>,
     heights: ColumnsOf<typeof PatchCells>['height'],
     cx: int,
     cz: int,

@@ -1,8 +1,8 @@
 // The spans of a heightfield while shapes are added, as a linked list for each cell.
 
-import type { World } from 'koota';
+import type { TraitRecord, World } from 'koota';
 import type { int } from '../shared/integers';
-import { type ColumnsOf, reserve } from '../shared/tables';
+import { reserve } from '../shared/tables';
 import { Cells, SlotPool, SolidSlots } from './traits';
 
 /** Integers per span in `SolidSlots.span`. */
@@ -19,23 +19,23 @@ export const NO_SPAN = 0;
  */
 export function addSpan(world: World, cell: number, min: number, max: number, area: number, mergeThreshold: number) {
     const slots = world.get(SolidSlots)!;
-    const pool = world.get(SlotPool)!.columns;
-    reserve(slots, pool.end[0] / SPAN + 1);
+    const pool = world.get(SlotPool)!;
+    reserve(slots, pool.end / SPAN + 1);
     insertSpan(world.get(Cells)!.columns.slot, slots.columns.span, pool, cell, min, max, area, mergeThreshold);
+    world.set(SlotPool, pool);
 }
 
-/** Insert a span after reserving space for it in the slot pool. */
+/** Insert a span after reserving space for it. Changes `pool`, which the caller writes back to the world. */
 export function insertSpan(
     cells: Int32Array,
     spans: Int32Array,
-    pool: ColumnsOf<typeof SlotPool>,
+    pool: TraitRecord<typeof SlotPool>,
     cell: int,
     min: int,
     max: int,
     area: int,
     mergeThreshold: int,
 ) {
-    const { unused } = pool;
     let previous = NO_SPAN;
     let current = cells[cell];
 
@@ -56,19 +56,19 @@ export function insertSpan(
         if (slot === NO_SPAN) {
             slot = current;
         } else {
-            spans[current] = unused[0];
-            unused[0] = current;
+            spans[current] = pool.unused;
+            pool.unused = current;
         }
         current = next;
     }
 
     if (slot === NO_SPAN) {
-        slot = unused[0];
+        slot = pool.unused;
         if (slot === NO_SPAN) {
-            slot = pool.end[0];
-            pool.end[0] = slot + SPAN;
+            slot = pool.end;
+            pool.end = slot + SPAN;
         } else {
-            unused[0] = spans[slot];
+            pool.unused = spans[slot];
         }
     }
     spans[slot] = current;

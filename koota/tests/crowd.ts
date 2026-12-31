@@ -198,7 +198,7 @@ export function runObstacleAvoidance(out: Sections, seed: number, count: number)
     reserveAvoidance(world, 24);
     world.get(Bodies)!.resize(13);
     const all = world.get(Bodies)!.columns;
-    const avoider = world.get(Avoider)!.columns;
+    const avoider = world.get(Avoider)!;
     const bodies = world.get(AvoidedBodies)!.columns;
     const avoidedWalls = world.get(AvoidedWalls)!.columns;
     const samples = world.get(VelocitySamples)!.columns;

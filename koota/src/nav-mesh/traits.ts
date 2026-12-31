@@ -1,9 +1,9 @@
 // The data of a nav mesh. A world has one nav mesh.
 //
 // What others refer to is an entity: a node, a tile or an off-mesh connection. It lives as long as the thing itself, so a reference to
-// one that is gone isn't valid for what replaces it. What there is a lot of about them is in tables of the world, and the entity knows
-// its row there, see `rows.ts`. Rows are for the data of a nav mesh that is only used together. Nothing keeps one for longer than the
-// entity it belongs to.
+// one that is gone isn't valid for what replaces it. An entity holds its own data, except for what queries read at every step,
+// which is much faster by row: all of a node, and the bounds of a tile. Those are in tables of the world, and the entity knows its
+// row there, see `rows.ts`. Nothing keeps a row for longer than the entity it belongs to.
 //
 // The Koota optimizer reads traits from files that import only packages, types, and files that import only packages themselves.
 
@@ -15,62 +15,45 @@ import type { TileData } from './tile-data';
 
 /** A node, which queries call by its entity. */
 export const Node = trait({
-    /** its row in `Nodes`, `Areas`, `NodeLinks`, `Polygons` and `Details` */
+    /** its row in `Nodes` */
     row: i32(-1),
 });
 
-/** The entity of each row of a node. */
+/**
+ * What there is to know about each node. A search goes from node to node through all of the nav mesh, and it reads this by
+ * row because that is much faster than by entity.
+ */
 export const Nodes = trait([
     {
         /** -1 when the row isn't in use */
         entity: i32(-1),
         /** see `takeRow` */
         nextUnused: i32(0),
-    },
-]);
-
-/** From a node to its `Tile`, or to its `OffMeshConnection`. */
-export const PartOf = relation({ exclusive: true });
-
-/** What it is like to walk on a node, for query filters. */
-export const Areas = trait([
-    {
+        /** what it is like to walk on the node, for query filters */
         area: i32(0),
         flags: i32(0),
-    },
-]);
-
-/** The ways out of a node. */
-export const NodeLinks = trait([
-    {
-        /** the first `Links`, and how many there are */
-        range: i32([0, 0]),
-        /** how many there is space for */
-        capacity: i32(0),
-    },
-]);
-
-/** The outline of a node. An off-mesh connection has no corners. */
-export const Polygons = trait([
-    {
-        /** Its first row of `Points`, and how many corners there are. The extra points for height detail come after the corners. */
+        /** the first of its `Links`, which are the ways out of it, and how many there are */
+        links: i32([0, 0]),
+        /** how many links there is space for */
+        linkCapacity: i32(0),
+        /**
+         * Its first row of `Points`, and how many corners there are. The extra points for height detail come after the corners.
+         * An off-mesh connection has no corners.
+         */
         corners: i32([0, 0]),
         /** the row of `Neighbours` for the first edge */
         neighbours: i32(0),
-        /** twice the area */
+        /** twice the area of the polygon */
         surface: f64(0),
-    },
-]);
-
-/** The height detail of a polygon. */
-export const Details = trait([
-    {
-        /** its first row of `Faces`, and the end */
+        /** its first row of `Faces`, which are its height detail, and the end */
         faces: i32([0, 0]),
         /** its first row of `OutlineEdges`, and the end */
         edges: i32([0, 0]),
     },
 ]);
+
+/** From a node to its `Tile`, or to its `OffMeshConnection`. */
+export const PartOf = relation({ exclusive: true });
 
 /** A way from one node into another. */
 export const Links = trait([
@@ -147,57 +130,49 @@ export const BvNodes = trait([
 
 // --- tiles: the parts of a nav mesh that can be added and removed on their own ---
 
-/** A tile. */
+/** A tile, which holds what it was made from. */
 export const Tile = trait({
-    /** its row in `Tiles`, `TilePositions`, `TileBounds`, `TileRows` and `TileSources` */
+    /** its row in `Tiles` */
     row: i32(-1),
+    x: i32(0),
+    y: i32(0),
+    /** there can be several tiles at a position, on different layers */
+    layer: i32(0),
+    data: (): TileData | null => null,
 });
 
-/** The entity of each row of a tile. */
+/**
+ * What a query reads about every tile that it touches, which is faster by row than by entity. Tiles are visited in the order of
+ * their rows, and a row is used again after its tile was removed.
+ */
 export const Tiles = trait([
     {
         /** -1 when the row isn't in use */
         entity: i32(-1),
         /** see `takeRow` */
         nextUnused: i32(0),
-    },
-]);
-
-export const TilePositions = trait([
-    {
-        x: i32(0),
-        y: i32(0),
-        /** there can be several tiles at a position, on different layers */
-        layer: i32(0),
         /** increases with every tile that is added */
         order: f64(0),
-    },
-]);
-
-/** For finding the polygons of a tile that touch a box. */
-export const TileBounds = trait([
-    {
         bounds: f64([0, 0, 0, 0, 0, 0]),
         /** the units of the bounding volume tree per world unit */
         quantFactor: f64(0),
+        walkableClimb: f64(0),
         /** its first row of `BvNodes`, and the end */
         bvNodes: i32([0, 0]),
-        walkableClimb: f64(0),
     },
 ]);
 
 /** Which rows a tile has. Those of `Points`, `Faces`, `OutlineEdges` and `Neighbours` are for all of its polygons together. */
-export const TileRows = trait([
-    {
-        /** the first `TileNodes`, and how many there are */
-        polys: i32([0, 0]),
-        /** where the other rows start */
-        points: i32(0),
-        faces: i32(0),
-        edges: i32(0),
-        neighbours: i32(0),
-    },
-]);
+export const TileRows = trait({
+    /** the first `TileNodes`, and how many there are */
+    firstPoly: i32(0),
+    polyCount: i32(0),
+    /** where the other rows start */
+    points: i32(0),
+    faces: i32(0),
+    edges: i32(0),
+    neighbours: i32(0),
+});
 
 /** The row of the node of each polygon of a tile. `PartOf` leads the other way. */
 export const TileNodes = trait([
@@ -206,15 +181,7 @@ export const TileNodes = trait([
     },
 ]);
 
-/** What a tile was made from. */
-export const TileSources = trait([
-    {
-        /** `null` when the tile isn't in use */
-        data: (): TileData | null => null,
-    },
-]);
-
-/** A tile that `collectTiles` found. */
+/** A tile that `collectTiles` found, by its row. */
 export const FoundTiles = trait([
     {
         tile: i32(0),

@@ -4,21 +4,7 @@ import { attach, attachConnections, detach } from './connections';
 import { NO_REF, nodeRow } from './nodes';
 import type { TileData } from './tile-data';
 import { deleteTile, insertTile } from './tiles';
-import {
-    Areas,
-    Attachment,
-    Node,
-    Nodes,
-    NodesInUse,
-    OffMeshConnection,
-    RowsInUse,
-    Tile,
-    TileGrid,
-    TileRows,
-    TileSources,
-    Tiles,
-    TilesInUse,
-} from './traits';
+import { Attachment, Node, Nodes, NodesInUse, OffMeshConnection, RowsInUse, Tile, TileGrid, Tiles, TilesInUse } from './traits';
 
 export type OffMeshConnectionParams = {
     start: Vec3;
@@ -64,19 +50,18 @@ export const navMeshActions = createActions((world) => {
 
         /** Changes the flags of a node. Returns whether the node exists. */
         setFlags(ref: number, flags: number): boolean {
-            const areas = world.get(Areas)!.columns;
+            const nodes = world.get(Nodes)!.columns;
             const row = nodeRow(world, ref);
             if (row === -1) return false;
-            areas.flags[row] = flags;
+            nodes.flags[row] = flags;
             return true;
         },
 
         /** Changes the area of a node. Returns whether the node exists. */
         setArea(ref: number, area: number): boolean {
-            const areas = world.get(Areas)!.columns;
             const row = nodeRow(world, ref);
             if (row === -1) return false;
-            areas.area[row] = area;
+            world.get(Nodes)!.columns.area[row] = area;
             return true;
         },
 
@@ -118,15 +103,11 @@ export const navMeshActions = createActions((world) => {
 function clearNavMesh(world: World) {
     const nodes = world.get(Nodes)!.columns;
     const tiles = world.get(Tiles)!.columns;
-    const tileSources = world.get(TileSources)!.columns;
-    const tileRows = world.get(TileRows)!.columns;
     world.query(Node).destroyAll();
     world.query(Tile).destroyAll();
     world.query(Attachment).destroyAll();
     nodes.entity.fill(NO_REF);
     tiles.entity.fill(NO_REF);
-    tileSources.data.fill(null);
-    tileRows.polys.fill(0);
     world.set(NodesInUse, record(NodesInUse));
     world.set(TilesInUse, record(TilesInUse));
     world.set(RowsInUse, record(RowsInUse));

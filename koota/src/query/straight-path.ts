@@ -2,7 +2,7 @@ import type { Entity, World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import { closestOnBoundary } from '../nav-mesh/closest';
 import { findLink, findLinkTo, NO_REF, nodeRow, polyRow } from '../nav-mesh/nodes';
-import { Areas, Attached, Links, NodeLinks, Nodes, OffMeshConnection, PartOf, Polygons } from '../nav-mesh/traits';
+import { Attached, Links, Nodes, OffMeshConnection, PartOf } from '../nav-mesh/traits';
 import { area2, distanceToSegmentSqr, isFiniteVec3, isSamePoint, isSamePosition } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { type RefList, resized } from '../shared/lists';
@@ -130,11 +130,10 @@ function addCrossings(
     crossings: Crossings,
 ): boolean {
     const links = world.get(Links)!.columns;
-    const nodeLinks = world.get(NodeLinks)!.columns;
     const nodes = world.get(Nodes)!.columns;
     const { to: ends, left: lefts, right: rights } = links;
-    const { area: areas } = world.get(Areas)!.columns;
-    const { corners } = world.get(Polygons)!.columns;
+    const { area: areas } = nodes;
+    const { corners } = nodes;
     const { points } = out;
     if (points.length === 0) return false;
     const startX = points.positions[points.length * 3 - 3];
@@ -143,7 +142,7 @@ function addCrossings(
     if (to === -1) return false;
     for (let i = first; i < last; i++) {
         const from = to;
-        const link = findLinkTo(nodeLinks, links, nodes, from, refs[i + 1]);
+        const link = findLinkTo(nodes, links, from, refs[i + 1]);
         if (link === -1) break;
         to = ends[link];
         if (crossings === 'areas' && areas[from] === areas[to]) continue;
@@ -186,7 +185,7 @@ export function readCrossing(world: World, start: Vec3, end: Vec3, from: int, no
     const attached = connection?.get(Attached);
     if (connection === undefined || attached?.node !== nodeRefs[node]) return NO_REF;
     const ends = connection.get(OffMeshConnection)!;
-    const link = from === -1 ? -1 : findLink(world.get(NodeLinks)!.columns, links, from, node);
+    const link = from === -1 ? -1 : findLink(world.get(Nodes)!.columns, links, from, node);
     const isFromStart = link === -1 || (edges[link] & 0xff) === 0;
     vec3.copy(start, isFromStart ? ends.start : ends.end);
     vec3.copy(end, isFromStart ? ends.end : ends.start);
@@ -206,10 +205,9 @@ export function pullString(
     crossings: Crossings,
 ): boolean {
     const links = world.get(Links)!.columns;
-    const nodeLinks = world.get(NodeLinks)!.columns;
     const nodes = world.get(Nodes)!.columns;
     const { to: ends, left: lefts, right: rights } = links;
-    const { corners } = world.get(Polygons)!.columns;
+    const { corners } = nodes;
     const { points } = out;
     points.length = 0;
     out.partial = false;
@@ -263,7 +261,7 @@ export function pullString(
         if (i !== last) {
             toRef = refs[i + 1];
             const from = to;
-            const link = findLinkTo(nodeLinks, links, nodes, from, toRef);
+            const link = findLinkTo(nodes, links, from, toRef);
             if (link === -1) {
                 // The path is broken here: go as far as possible.
                 if (corners[from * 2 + 1] === 0) return false;

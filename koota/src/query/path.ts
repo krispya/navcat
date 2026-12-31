@@ -3,7 +3,7 @@ import { type Vec3, vec3 } from 'math';
 import { createNearestPoly, findNearestPoly, type NearestPoly } from '../nav-mesh/closest';
 import type { QueryFilter } from '../nav-mesh/filter';
 import { NO_REF, nodeRow, polyRow } from '../nav-mesh/nodes';
-import { Links, NodeLinks, Nodes } from '../nav-mesh/traits';
+import { Links, Nodes } from '../nav-mesh/traits';
 import { copyRefs, createRefList, growRefs, type RefList } from '../shared/lists';
 import { reserveMemory } from './memory';
 import { createNodePath, findNodePath, type NodePath } from './node-path';
@@ -129,7 +129,7 @@ function findNodes(
  */
 function cutDetour(world: World, path: RefList) {
     const { entity: nodeRefs } = world.get(Nodes)!.columns;
-    const { range } = world.get(NodeLinks)!.columns;
+    const { links: range } = world.get(Nodes)!.columns;
     const { to: ends } = world.get(Links)!.columns;
     if (path.length < 3) return;
     const first = nodeRow(world, path.refs[0]);

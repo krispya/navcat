@@ -10,20 +10,7 @@ import type { QueryFilter } from './filter';
 import { findLink, NO_REF, nodeRow, polyRow } from './nodes';
 import { DETAIL_EDGE_BOUNDARY } from './tile-data';
 import { collectTiles } from './tiles';
-import {
-    Areas,
-    BvNodes,
-    Details,
-    Faces,
-    FoundTiles,
-    Links,
-    NodeLinks,
-    Nodes,
-    OutlineEdges,
-    Points,
-    Polygons,
-    TileBounds,
-} from './traits';
+import { BvNodes, Faces, FoundTiles, Links, Nodes, OutlineEdges, Points, Tiles } from './traits';
 import { canEnter } from './traversal';
 
 /** Slack on the distance to the bounds of a polygon, so that a rounding error can't wrongly skip it. */
@@ -69,12 +56,12 @@ const box = box3.create();
  * Which edges are next to the position is hard to predict, so this combines comparisons as numbers instead of branching.
  */
 export function isOverPoly(
-    polygons: ColumnsOf<typeof Polygons>,
+    nodes: ColumnsOf<typeof Nodes>,
     polyPoints: ColumnsOf<typeof Points>,
     index: int,
     position: Vec3,
 ): boolean {
-    const corners = polygons.corners;
+    const corners = nodes.corners;
     const points = polyPoints.position;
     const x = position[0];
     const z = position[2];
@@ -115,13 +102,13 @@ export function isOverPoly(
  */
 export function surfacePoint(
     world: World,
-    details: ColumnsOf<typeof Details>,
+    nodes: ColumnsOf<typeof Nodes>,
     polyFaces: ColumnsOf<typeof Faces>,
     out: Vec3,
     index: int,
     position: Vec3,
 ) {
-    const faces = details.faces;
+    const faces = nodes.faces;
     const { corner: faceCorners, toSecond, toThird, area: areas } = polyFaces;
     const x = position[0];
     const z = position[2];
@@ -146,9 +133,9 @@ export function surfacePoint(
 
 /** The height for a position on an edge that is just outside of every triangle because of rounding, which is rare. */
 function heightOnEdges(world: World, index: int, x: number, z: number): number {
-    const { corners } = world.get(Polygons)!.columns;
+    const { corners } = world.get(Nodes)!.columns;
     const { position: points } = world.get(Points)!.columns;
-    const { faces } = world.get(Details)!.columns;
+    const { faces } = world.get(Nodes)!.columns;
     const { points: triangles } = world.get(Faces)!.columns;
     const first = corners[index * 2] * 3;
     const end = faces[index * 2 + 1] * 4;
@@ -179,13 +166,13 @@ function heightOnEdges(world: World, index: int, x: number, z: number): number {
 
 /** Finds the point on the outline of a polygon closest to a position in the xz plane. */
 function closestOnOutline(
-    details: ColumnsOf<typeof Details>,
+    nodes: ColumnsOf<typeof Nodes>,
     outline: ColumnsOf<typeof OutlineEdges>,
     out: Vec3,
     index: int,
     position: Vec3,
 ) {
-    const edges = details.edges;
+    const edges = nodes.edges;
     const { start: starts, way: ways, lengthSqr: lengths } = outline;
     const x = position[0];
     const z = position[2];
@@ -221,25 +208,25 @@ function closestOnOutline(
 
 /** Finds the point on a polygon closest to a position. Returns whether the position is over the polygon. */
 export function closestOnPoly(world: World, out: Vec3, index: int, position: Vec3): boolean {
-    const details = world.get(Details)!.columns;
-    if (isOverPoly(world.get(Polygons)!.columns, world.get(Points)!.columns, index, position)) {
-        surfacePoint(world, details, world.get(Faces)!.columns, out, index, position);
+    const nodes = world.get(Nodes)!.columns;
+    if (isOverPoly(nodes, world.get(Points)!.columns, index, position)) {
+        surfacePoint(world, nodes, world.get(Faces)!.columns, out, index, position);
         return true;
     }
-    closestOnOutline(details, world.get(OutlineEdges)!.columns, out, index, position);
+    closestOnOutline(nodes, world.get(OutlineEdges)!.columns, out, index, position);
     return false;
 }
 
 /** Like `closestOnPoly`, without the height detail of the edges. */
 export function closestOnBoundary(world: World, out: Vec3, index: int, position: Vec3) {
-    const polygons = world.get(Polygons)!.columns;
+    const nodes = world.get(Nodes)!.columns;
     const polyPoints = world.get(Points)!.columns;
-    const { corners } = polygons;
+    const { corners } = nodes;
     const { position: points } = polyPoints;
     const x = position[0];
     const z = position[2];
-    if (isOverPoly(polygons, polyPoints, index, position)) {
-        surfacePoint(world, world.get(Details)!.columns, world.get(Faces)!.columns, out, index, position);
+    if (isOverPoly(nodes, polyPoints, index, position)) {
+        surfacePoint(world, nodes, world.get(Faces)!.columns, out, index, position);
         return;
     }
     const first = corners[index * 2] * 3;
@@ -277,14 +264,11 @@ export function closestOnBoundary(world: World, out: Vec3, index: int, position:
  * Polygons straight above or below that are within the walkable climb count as having no distance.
  */
 export function nearestPoly(world: World, out: Vec3, center: Vec3, halfExtents: Vec3, filter: QueryFilter): number {
-    const { bounds: tileBounds, quantFactor, walkableClimb, bvNodes } = world.get(TileBounds)!.columns;
+    const { bounds: tileBounds, quantFactor, walkableClimb, bvNodes } = world.get(Tiles)!.columns;
     const { packed: tree } = world.get(BvNodes)!.columns;
     const { tile: found } = world.get(FoundTiles)!.columns;
-    const areas = world.get(Areas)!.columns;
     const nodes = world.get(Nodes)!.columns;
-    const polygons = world.get(Polygons)!.columns;
     const polyPoints = world.get(Points)!.columns;
-    const details = world.get(Details)!.columns;
     const polyFaces = world.get(Faces)!.columns;
     const outline = world.get(OutlineEdges)!.columns;
     const { includeFlags, excludeFlags, passes } = filter;
@@ -356,17 +340,17 @@ export function nearestPoly(world: World, out: Vec3, center: Vec3, halfExtents: 
                 node += next < 0 ? -next : 1;
             }
             if (index === -1) break;
-            if (!canEnter(world, areas, nodes, index, includeFlags, excludeFlags, passes)) continue;
+            if (!canEnter(world, nodes, index, includeFlags, excludeFlags, passes)) continue;
 
             // A polygon only replaces the nearest one when it is strictly nearer, so skipping nodes doesn't change the
             // result.
             let distance: number;
-            if (isInBounds && isOverPoly(polygons, polyPoints, index, center)) {
-                surfacePoint(world, details, polyFaces, candidate, index, center);
+            if (isInBounds && isOverPoly(nodes, polyPoints, index, center)) {
+                surfacePoint(world, nodes, polyFaces, candidate, index, center);
                 const aboveClimb = Math.max(0, Math.abs(y - candidate[1]) - climb);
                 distance = aboveClimb * aboveClimb;
             } else {
-                closestOnOutline(details, outline, candidate, index, center);
+                closestOnOutline(nodes, outline, candidate, index, center);
                 distance = vec3.squaredDistance(candidate, center);
             }
             if (distance < min) {
@@ -394,10 +378,9 @@ export function findNearestPoly(out: NearestPoly, world: World, center: Vec3, ha
 
 /** Finds the polygons whose bounds overlap a box. Returns how many. */
 export function queryPolygons(out: RefList, world: World, bounds: Box3, filter: QueryFilter): number {
-    const { bounds: tileBounds, quantFactor, bvNodes } = world.get(TileBounds)!.columns;
+    const { bounds: tileBounds, quantFactor, bvNodes } = world.get(Tiles)!.columns;
     const { packed: tree } = world.get(BvNodes)!.columns;
     const { tile: found } = world.get(FoundTiles)!.columns;
-    const areas = world.get(Areas)!.columns;
     const nodes = world.get(Nodes)!.columns;
     const { entity: refs } = nodes;
     const { includeFlags, excludeFlags, passes } = filter;
@@ -433,7 +416,7 @@ export function queryPolygons(out: RefList, world: World, bounds: Box3, filter: 
                     node -= index;
                     continue;
                 }
-            } else if (index >= 0 && canEnter(world, areas, nodes, index, includeFlags, excludeFlags, passes)) {
+            } else if (index >= 0 && canEnter(world, nodes, index, includeFlags, excludeFlags, passes)) {
                 pushRef(out, refs[index]);
             }
             node++;
@@ -465,8 +448,8 @@ export function getClosestPointOnPolyBoundary(out: Vec3, world: World, ref: numb
 /** The height of a polygon at a position, or `null` when the position isn't over the polygon. */
 export function getPolyHeight(world: World, ref: number, position: Vec3): number | null {
     const index = polyRow(world, ref);
-    if (index === -1 || !isOverPoly(world.get(Polygons)!.columns, world.get(Points)!.columns, index, position)) return null;
-    surfacePoint(world, world.get(Details)!.columns, world.get(Faces)!.columns, candidate, index, position);
+    if (index === -1 || !isOverPoly(world.get(Nodes)!.columns, world.get(Points)!.columns, index, position)) return null;
+    surfacePoint(world, world.get(Nodes)!.columns, world.get(Faces)!.columns, candidate, index, position);
     return candidate[1];
 }
 
@@ -480,7 +463,7 @@ export function getPortalPoints(left: Vec3, right: Vec3, world: World, from: num
     const a = nodeRow(world, from);
     const b = nodeRow(world, to);
     if (a === -1 || b === -1) return false;
-    const link = findLink(world.get(NodeLinks)!.columns, links, a, b);
+    const link = findLink(world.get(Nodes)!.columns, links, a, b);
     if (link === -1) return false;
     vec3.fromBuffer(left, lefts, link * 3);
     vec3.fromBuffer(right, rights, link * 3);

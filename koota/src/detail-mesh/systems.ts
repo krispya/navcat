@@ -39,7 +39,6 @@ export const buildPolyMeshDetail = system((world, sampleDistance: number, sample
     const { range } = world.get(DetailMeshes)!.columns;
     const { position: points } = world.get(DetailPoints)!.columns;
     const { corners: source } = world.get(DraftTriangles)!.columns;
-    const draft = world.get(DetailDraft)!.columns;
     const offsetY = bounds[1] + grid.cellHeight;
     for (let poly = 0; poly < polyCount; poly++) {
         const start = poly * maxVerticesPerPoly;
@@ -47,8 +46,7 @@ export const buildPolyMeshDetail = system((world, sampleDistance: number, sample
         fillPatch(world, start, corners, regions[poly], settings);
         buildDraft(world, start, corners, settings);
 
-        const pointCount = draft.pointCount[0];
-        const triangleCount = draft.triangleCount[0];
+        const { pointCount, triangleCount } = world.get(DetailDraft)!;
         const firstVertex = detailVertices.count;
         const firstTriangle = detailTriangles.count;
         range[poly * 4] = firstVertex;

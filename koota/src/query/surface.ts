@@ -3,7 +3,7 @@ import { type Vec3, vec3 } from 'math';
 import { isOverPoly, surfacePoint } from '../nav-mesh/closest';
 import type { QueryFilter } from '../nav-mesh/filter';
 import { NO_REF, polyRow } from '../nav-mesh/nodes';
-import { Areas, Details, Faces, Links, NodeLinks, Nodes, Points, Polygons } from '../nav-mesh/traits';
+import { Faces, Links, Nodes, Points } from '../nav-mesh/traits';
 import { canEnter } from '../nav-mesh/traversal';
 import { closestT, distanceToSegmentSqr, isFiniteVec3, lerpPoints } from '../shared/geometry';
 import type { int } from '../shared/integers';
@@ -26,17 +26,14 @@ export function createSurfaceMove(): SurfaceMove {
 
 /** `moveAlongSurface` for a polygon that is known to exist. Returns the polygon the position is on. */
 export function slide(world: World, out: Vec3, start: int, from: Vec3, to: Vec3, filter: QueryFilter, visited: RefList): number {
-    const polygons = world.get(Polygons)!.columns;
-    const polyPoints = world.get(Points)!.columns;
-    const details = world.get(Details)!.columns;
-    const polyFaces = world.get(Faces)!.columns;
-    const areas = world.get(Areas)!.columns;
     const nodes = world.get(Nodes)!.columns;
+    const polyPoints = world.get(Points)!.columns;
+    const polyFaces = world.get(Faces)!.columns;
     const searches = world.get(Searches)!.columns;
     const visits = world.get(Visits)!.columns;
     const visitSlots = world.get(VisitSlots)!.columns;
-    const { corners: polys } = polygons;
-    const { range: ranges } = world.get(NodeLinks)!.columns;
+    const { corners: polys } = nodes;
+    const { links: ranges } = nodes;
     const { position: points } = polyPoints;
     const { to: ends, edge: edges } = world.get(Links)!.columns;
     const { node: visitNodes } = visits;
@@ -45,10 +42,10 @@ export function slide(world: World, out: Vec3, start: int, from: Vec3, to: Vec3,
     const { entity: refs } = nodes;
     const { includeFlags, excludeFlags, passes } = filter;
     // Most steps are small, and stay inside the polygon.
-    if (isOverPoly(polygons, polyPoints, start, to)) {
+    if (isOverPoly(nodes, polyPoints, start, to)) {
         visited.length = 1;
         visited.refs[0] = refs[start];
-        surfacePoint(world, details, polyFaces, out, start, to);
+        surfacePoint(world, nodes, polyFaces, out, start, to);
         return start;
     }
 
@@ -74,7 +71,7 @@ export function slide(world: World, out: Vec3, start: int, from: Vec3, to: Vec3,
         const node = visitNodes[current];
         const first = polys[node * 2] * 3;
         const corners = polys[node * 2 + 1];
-        if (current > 0 && isOverPoly(polygons, polyPoints, node, to)) {
+        if (current > 0 && isOverPoly(nodes, polyPoints, node, to)) {
             best = current;
             isInside = true;
             break;
@@ -94,10 +91,7 @@ export function slide(world: World, out: Vec3, start: int, from: Vec3, to: Vec3,
                 while (link < linksEnd && (edges[link] & 0xff) !== edge) link++;
                 if (link >= linksEnd) break;
                 const neighbour = ends[link];
-                if (
-                    polys[neighbour * 2 + 1] === 0 ||
-                    !canEnter(world, areas, nodes, neighbour, includeFlags, excludeFlags, passes)
-                )
+                if (polys[neighbour * 2 + 1] === 0 || !canEnter(world, nodes, neighbour, includeFlags, excludeFlags, passes))
                     continue;
                 isWall = false;
                 if (slots[neighbour * 4] >= base) continue;
@@ -134,12 +128,12 @@ export function slide(world: World, out: Vec3, start: int, from: Vec3, to: Vec3,
     const node = visitNodes[best];
     traceSearch(world, visited, MAIN_SEARCH, best);
     if (isInside) {
-        surfacePoint(world, details, polyFaces, out, node, to);
+        surfacePoint(world, nodes, polyFaces, out, node, to);
         return node;
     }
     if (wallA === -1) vec3.copy(out, from);
     else lerpPoints(out, points, wallA, wallB, wallT);
-    if (isOverPoly(polygons, polyPoints, node, out)) surfacePoint(world, details, polyFaces, out, node, out);
+    if (isOverPoly(nodes, polyPoints, node, out)) surfacePoint(world, nodes, polyFaces, out, node, out);
     return node;
 }
 

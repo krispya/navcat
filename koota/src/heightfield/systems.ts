@@ -10,7 +10,7 @@ export const sortSpans = system((world) => {
     const { width, height } = world.get(Heightfield)!;
     const spans = world.get(SolidSpans)!;
     // Merged spans leave some slots unused, so there can be fewer in the end.
-    spans.resize(world.get(SlotPool)!.columns.end[0] / SPAN);
+    spans.resize(world.get(SlotPool)!.end / SPAN);
     const cells = width * height;
     const { slot, solid } = world.get(Cells)!.columns;
     const { span: slots } = world.get(SolidSlots)!.columns;

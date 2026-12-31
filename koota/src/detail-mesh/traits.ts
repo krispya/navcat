@@ -23,16 +23,14 @@ export const DetailTriangles = trait([
     },
 ]);
 
-/** The cells around the polygon that gets its detail. There is one of these. */
-export const HeightPatch = trait([
-    {
-        /** the first cell in the grid */
-        x: i32(0),
-        z: i32(0),
-        width: i32(0),
-        height: i32(0),
-    },
-]);
+/** The cells around the polygon that gets its detail. */
+export const HeightPatch = trait({
+    /** the first cell in the grid */
+    x: i32(0),
+    z: i32(0),
+    width: i32(0),
+    height: i32(0),
+});
 
 /**
  * A cell of the patch. There is one more on every side of it, and those are never `UNSET_HEIGHT`, so that spreading the heights
@@ -54,15 +52,13 @@ export const HeightSeeds = trait([
     },
 ]);
 
-/** The mesh of the polygon that gets its detail. There is one of these. */
-export const DetailDraft = trait([
-    {
-        pointCount: i32(0),
-        outlineCount: i32(0),
-        triangleCount: i32(0),
-        edgeCount: i32(0),
-    },
-]);
+/** The mesh of the polygon that gets its detail: how many rows of `DetailPoints`, `OutlinePoints`, `DraftTriangles` and `DraftEdges` it has. */
+export const DetailDraft = trait({
+    pointCount: i32(0),
+    outlineCount: i32(0),
+    triangleCount: i32(0),
+    edgeCount: i32(0),
+});
 
 /** A vertex of the mesh, starting with the corners of the polygon. */
 export const DetailPoints = trait([

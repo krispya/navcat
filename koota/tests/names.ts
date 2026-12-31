@@ -1,5 +1,5 @@
 import type { Entity, World } from 'koota';
-import { Node, OffMeshConnection, PartOf, Tile, TilePositions } from '../src/nav-mesh/traits';
+import { Node, OffMeshConnection, PartOf, Tile, Tiles } from '../src/nav-mesh/traits';
 import type { RefList } from '../src/shared/lists';
 
 /** The names of the nodes of each world, by entity. The names of removed nodes stay, because paths can still have them. */
@@ -14,11 +14,10 @@ export function nameNodes(world: World): World {
     const sequences = new Map<string, number>();
     worlds.set(world, names);
     world.onAdd(Tile, (tile) => {
-        const { x, y, layer, order } = world.get(TilePositions)!.columns;
-        const { row } = tile.get(Tile)!;
+        const { x, y, layer, row } = tile.get(Tile)!;
         // The first tile of a new nav mesh.
-        if (order[row] === 0) sequences.clear();
-        const key = `${x[row]},${y[row]},${layer[row]}`;
+        if (world.get(Tiles)!.columns.order[row] === 0) sequences.clear();
+        const key = `${x},${y},${layer}`;
         sequences.set(key, (sequences.get(key) ?? -1) + 1);
     });
     world.onAdd(PartOf, (node, owner) => {
@@ -28,9 +27,8 @@ export function nameNodes(world: World): World {
             names.set(node, connection.sequence * 2 ** 32 + row * 2 + 1);
             return;
         }
-        const { x, y, layer } = world.get(TilePositions)!.columns;
-        const tile = owner.get(Tile)!.row;
-        names.set(node, sequences.get(`${x[tile]},${y[tile]},${layer[tile]}`)! * 2 ** 32 + row * 2);
+        const { x, y, layer } = owner.get(Tile)!;
+        names.set(node, sequences.get(`${x},${y},${layer}`)! * 2 ** 32 + row * 2);
     });
     return world;
 }

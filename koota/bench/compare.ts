@@ -39,7 +39,7 @@ import {
 } from '../src/nav-mesh/closest';
 import { DEFAULT_FILTER } from '../src/nav-mesh/filter';
 import { createTile } from '../src/nav-mesh/tile-data';
-import { NodeLinks, NodesInUse } from '../src/nav-mesh/traits';
+import { Nodes, NodesInUse } from '../src/nav-mesh/traits';
 import { buildPolyMesh } from '../src/poly-mesh/systems';
 import { PolyMesh } from '../src/poly-mesh/traits';
 import { queryActions } from '../src/query/actions';
@@ -160,7 +160,7 @@ const benchSteps = (scene: string, { positions, indices }: Scene) => {
 };
 
 const countLinks = (world: World) => {
-    const { range } = world.get(NodeLinks)!.columns;
+    const { links: range } = world.get(Nodes)!.columns;
     const nodes = world.get(NodesInUse)!.count;
     let count = 0;
     for (let i = 0; i < nodes; i++) count += range[i * 2 + 1];

@@ -14,7 +14,8 @@ import {
 import { ANY_FILTER, createFilter } from '../src/nav-mesh/filter';
 import { getFlags } from '../src/nav-mesh/nodes';
 import type { TileData } from '../src/nav-mesh/tile-data';
-import { Areas, Attached, Links, NodeLinks, Nodes, NodesInUse, TileSources, TilesInUse } from '../src/nav-mesh/traits';
+import { allTiles } from '../src/nav-mesh/tiles';
+import { Attached, Links, Nodes, NodesInUse, Tile } from '../src/nav-mesh/traits';
 import { queryActions } from '../src/query/actions';
 import { floodFill } from '../src/query/flood-fill';
 import { MAIN_SEARCH } from '../src/query/memory';
@@ -42,16 +43,11 @@ const bool = (v: unknown) => (v ? 1 : 0);
 
 /** What the tiles of a nav mesh were made from. */
 export function getTileData(world: World): TileData[] {
-    return world
-        .get(TileSources)!
-        .columns.data.slice(0, world.get(TilesInUse)!.count)
-        .filter((data) => data !== null);
+    return allTiles(world).map((tile) => tile.get(Tile)!.data!);
 }
 
 export function recordNavMesh(out: Sections, section: string, world: World) {
     const nodes = world.get(Nodes)!.columns;
-    const areas = world.get(Areas)!.columns;
-    const nodeLinks = world.get(NodeLinks)!.columns;
     const links = world.get(Links)!.columns;
     const { entity: refs } = nodes;
     for (let index = 0; index < world.get(NodesInUse)!.count; index++) {
@@ -59,9 +55,9 @@ export function recordNavMesh(out: Sections, section: string, world: World) {
             out.add(section, -1);
             continue;
         }
-        const first = nodeLinks.range[index * 2];
-        const count = nodeLinks.range[index * 2 + 1];
-        out.add(section, nameOf(world, refs[index]), areas.area[index], areas.flags[index] >>> 0, count);
+        const first = nodes.links[index * 2];
+        const count = nodes.links[index * 2 + 1];
+        out.add(section, nameOf(world, refs[index]), nodes.area[index], nodes.flags[index] >>> 0, count);
         for (let link = first; link < first + count; link++) {
             const packed = links.edge[link];
             const to = nameOf(world, refs[links.to[link]]);

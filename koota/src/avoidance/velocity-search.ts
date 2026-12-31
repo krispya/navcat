@@ -1,9 +1,9 @@
-import type { World } from 'koota';
+import type { TraitRecord, World } from 'koota';
 import type { Vec3 } from 'math';
 import { type Bodies, MAX_WALLS } from '../crowd/traits';
 import { distanceToSegmentSqr } from '../shared/geometry';
 import { type ColumnsOf, reserve } from '../shared/tables';
-import { AvoidedBodies, AvoidedWalls, Avoider, VelocitySamples } from './traits';
+import { AvoidedBodies, AvoidedWalls, type Avoider, VelocitySamples } from './traits';
 
 export type AvoidanceWeights = {
     velocityBias: number;
@@ -22,32 +22,31 @@ export const MAX_AVOIDED = 32;
 
 /** Makes space to look for velocities, with up to `size` samples per axis for `sampleGrid`. */
 export function reserveAvoidance(world: World, size = 0) {
-    world.get(Avoider)!.resize(1);
     world.get(AvoidedBodies)!.resize(MAX_AVOIDED);
     world.get(AvoidedWalls)!.resize(MAX_WALLS);
     reserve(world.get(VelocitySamples)!, Math.max(MAX_DIVISIONS * MAX_RINGS + 1, size * size));
 }
 
 /** Starts to look for a velocity for the agent with the body in row `self` of `Bodies`, without anything to avoid. */
-export function startAvoidance(all: ColumnsOf<typeof Bodies>, avoider: ColumnsOf<typeof Avoider>, self: number) {
+export function startAvoidance(all: ColumnsOf<typeof Bodies>, avoider: TraitRecord<typeof Avoider>, self: number) {
     for (let i = 0; i < 3; i++) {
         avoider.position[i] = all.position[self * 3 + i];
         avoider.velocity[i] = all.velocity[self * 3 + i];
         avoider.desiredVelocity[i] = all.desiredVelocity[self * 3 + i];
     }
-    avoider.radius[0] = all.radius[self];
-    avoider.bodyCount[0] = 0;
-    avoider.wallCount[0] = 0;
+    avoider.radius = all.radius[self];
+    avoider.bodyCount = 0;
+    avoider.wallCount = 0;
 }
 
 /** Avoids the body in row `other` of `Bodies`. At most `MAX_AVOIDED` per agent. */
 export function avoidBody(
     all: ColumnsOf<typeof Bodies>,
-    avoider: ColumnsOf<typeof Avoider>,
+    avoider: TraitRecord<typeof Avoider>,
     bodies: ColumnsOf<typeof AvoidedBodies>,
     other: number,
 ) {
-    const body = avoider.bodyCount[0]++;
+    const body = avoider.bodyCount++;
     const dx = all.position[other * 3] - avoider.position[0];
     const dy = all.position[other * 3 + 1] - avoider.position[1];
     const dz = all.position[other * 3 + 2] - avoider.position[2];
@@ -59,7 +58,7 @@ export function avoidBody(
         (all.desiredVelocity[other * 3] - avoider.desiredVelocity[0]) * directionZ -
         directionX * (all.desiredVelocity[other * 3 + 2] - avoider.desiredVelocity[2]);
     const side = turn < 0.01 ? 1 : -1;
-    const radius = avoider.radius[0] + all.radius[other];
+    const radius = avoider.radius + all.radius[other];
     bodies.velocity[body * 2] = all.velocity[other * 3];
     bodies.velocity[body * 2 + 1] = all.velocity[other * 3 + 2];
     bodies.offset[body * 2] = dx;
@@ -73,14 +72,14 @@ export function avoidBody(
 
 /** Avoids the wall from (`ax`, `az`) to (`bx`, `bz`). At most `MAX_WALLS` per agent. */
 export function avoidWall(
-    avoider: ColumnsOf<typeof Avoider>,
+    avoider: TraitRecord<typeof Avoider>,
     walls: ColumnsOf<typeof AvoidedWalls>,
     ax: number,
     az: number,
     bx: number,
     bz: number,
 ) {
-    const wall = avoider.wallCount[0]++;
+    const wall = avoider.wallCount++;
     const directionX = bx - ax;
     const directionZ = bz - az;
     const offsetX = avoider.position[0] - ax;
@@ -96,7 +95,7 @@ export function avoidWall(
 
 /** Tries velocities on a regular grid with `size` samples per axis. */
 export function sampleGrid(
-    avoider: ColumnsOf<typeof Avoider>,
+    avoider: TraitRecord<typeof Avoider>,
     bodies: ColumnsOf<typeof AvoidedBodies>,
     walls: ColumnsOf<typeof AvoidedWalls>,
     samples: ColumnsOf<typeof VelocitySamples>,
@@ -130,7 +129,7 @@ export function sampleGrid(
  * Tries velocities on rings, and then looks closer around the best one, `depth` times. Needs fewer samples than a grid.
  */
 export function sampleAdaptive(
-    avoider: ColumnsOf<typeof Avoider>,
+    avoider: TraitRecord<typeof Avoider>,
     bodies: ColumnsOf<typeof AvoidedBodies>,
     walls: ColumnsOf<typeof AvoidedWalls>,
     samples: ColumnsOf<typeof VelocitySamples>,
@@ -165,7 +164,7 @@ export function sampleAdaptive(
 
 /** The first `count` samples: the one with the lowest penalty, or -1 when none of them is slower than `limit`. */
 function pickBest(
-    avoider: ColumnsOf<typeof Avoider>,
+    avoider: TraitRecord<typeof Avoider>,
     bodies: ColumnsOf<typeof AvoidedBodies>,
     walls: ColumnsOf<typeof AvoidedWalls>,
     velocities: Float64Array,
@@ -174,8 +173,8 @@ function pickBest(
     limit: number,
     weights: AvoidanceWeights,
 ): number {
-    const bodyCount = avoider.bodyCount[0];
-    const wallCount = avoider.wallCount[0];
+    const bodyCount = avoider.bodyCount;
+    const wallCount = avoider.wallCount;
     const { desiredVelocityWeight, currentVelocityWeight, sideWeight, impactTimeWeight, horizonTime } = weights;
     const velocityX = avoider.velocity[0];
     const velocityZ = avoider.velocity[2];
@@ -277,7 +276,7 @@ function pickBest(
 
 /** Places samples on rings around the origin, lined up with a direction. Returns how many. */
 function placeSamples(
-    avoider: ColumnsOf<typeof Avoider>,
+    avoider: TraitRecord<typeof Avoider>,
     offsets: Float64Array,
     x: number,
     z: number,
@@ -286,9 +285,9 @@ function placeSamples(
 ): number {
     const divisions = Math.min(Math.max(divisionCount, 1), MAX_DIVISIONS);
     const rings = Math.min(Math.max(ringCount, 1), MAX_RINGS);
-    if (divisions !== avoider.divisions[0]) {
+    if (divisions !== avoider.divisions) {
         const angle = (1 / divisions) * Math.PI * 2;
-        avoider.divisions[0] = divisions;
+        avoider.divisions = divisions;
         avoider.turn[0] = Math.cos(angle);
         avoider.turn[1] = Math.sin(angle);
         avoider.halfTurn[0] = Math.cos(angle * 0.5);

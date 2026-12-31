@@ -27,10 +27,7 @@ export const heightfieldActions = createActions((world) => {
             cells.resize(count + 1);
             cells.columns.slot.fill(NO_SPAN, 0, count);
             reserve(world.get(SolidSlots)!, Math.ceil(count * SPANS_PER_CELL) + 1);
-            const pool = world.get(SlotPool)!;
-            pool.resize(1);
-            pool.columns.end[0] = SPAN;
-            pool.columns.unused[0] = NO_SPAN;
+            world.set(SlotPool, { end: SPAN, unused: NO_SPAN });
         },
 
         /**

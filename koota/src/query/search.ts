@@ -8,7 +8,7 @@ import type { World } from 'koota';
 import { type Vec3, vec3 } from 'math';
 import type { QueryFilter } from '../nav-mesh/filter';
 import { INTERNAL_LINK, NO_REF } from '../nav-mesh/nodes';
-import { Areas, Links, NodeLinks, Nodes, Polygons } from '../nav-mesh/traits';
+import { Links, Nodes } from '../nav-mesh/traits';
 import { canEnter, moveCost } from '../nav-mesh/traversal';
 import type { int } from '../shared/integers';
 import { growRefs, pushRef, type RefList } from '../shared/lists';
@@ -168,10 +168,9 @@ export function runSearch(
     const open = world.get(OpenVisits)!.columns;
     const { visit: openVisits } = open;
     const { visit: slots } = world.get(VisitSlots)!.columns;
-    const areas = world.get(Areas)!.columns;
     const nodes = world.get(Nodes)!.columns;
     const { entity: refs } = nodes;
-    const { range: ranges } = world.get(NodeLinks)!.columns;
+    const { links: ranges } = nodes;
     const links = world.get(Links)!.columns;
     const { to: ends, edge: edges, position: middles } = links;
     const { includeFlags, excludeFlags, passes, cost } = filter;
@@ -218,7 +217,7 @@ export function runSearch(
         for (let link = firstLink; link < linksEnd; link++) {
             const to = ends[link];
             // Don't go back to where we came from.
-            if (to === parentNode || !canEnter(world, areas, nodes, to, includeFlags, excludeFlags, passes)) continue;
+            if (to === parentNode || !canEnter(world, nodes, to, includeFlags, excludeFlags, passes)) continue;
 
             const side = (edges[link] >>> 8) & 0xff;
             const state = side === INTERNAL_LINK ? 0 : side >> 1;
@@ -343,11 +342,10 @@ export function runAnyAngle(
     const open = world.get(OpenVisits)!.columns;
     const { visit: openVisits } = open;
     const { visit: slots } = world.get(VisitSlots)!.columns;
-    const areas = world.get(Areas)!.columns;
     const nodes = world.get(Nodes)!.columns;
     const { entity: refs } = nodes;
-    const { corners } = world.get(Polygons)!.columns;
-    const { range: ranges } = world.get(NodeLinks)!.columns;
+    const { corners } = nodes;
+    const { links: ranges } = nodes;
     const links = world.get(Links)!.columns;
     const { to: ends, edge: edges, position: middles } = links;
     const { includeFlags, excludeFlags, passes, cost } = filter;
@@ -384,7 +382,7 @@ export function runAnyAngle(
         const linksEnd = firstLink + ranges[node * 2 + 1];
         for (let link = firstLink; link < linksEnd; link++) {
             const to = ends[link];
-            if (to === parentNode || !canEnter(world, areas, nodes, to, includeFlags, excludeFlags, passes)) continue;
+            if (to === parentNode || !canEnter(world, nodes, to, includeFlags, excludeFlags, passes)) continue;
 
             const side = (edges[link] >>> 8) & 0xff;
             const state = side === INTERNAL_LINK ? 0 : side >> 1;

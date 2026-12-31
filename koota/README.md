@@ -90,19 +90,20 @@ There are no classes. Everything that outlives a call is in a trait, and a world
 
 | what | how it is stored |
 | --- | --- |
-| a polygon or off-mesh connection that paths go through | an entity with `Node`, which has its row in the tables `Areas`, `NodeLinks`, `Polygons` and `Details` |
+| a polygon or off-mesh connection that paths go through | an entity with `Node`, which has its row in the table `Nodes` |
 | the tile or off-mesh connection a node belongs to | the relation `PartOf`, from the node to the entity of its tile or connection |
 | links, points, triangles, edges, bounding volumes | a table each, which a trait of the world owns, see [`nav-mesh/traits.ts`](src/nav-mesh/traits.ts) |
-| a tile | an entity with `Tile`, which has its row in the tables `TilePositions`, `TileBounds`, `TileRows` and `TileSources` |
+| a tile | an entity with `Tile` and `TileRows`, which hold its position, what it was made from and where its rows are. Its bounds are in the table `Tiles` |
 | the tiles at a position | the identifier `TileAt` |
 | an off-mesh connection | an entity with the machine `Attachment`: `Detached` or `Attached` |
 | a search that is spread out over time | an entity with `PathSearch`, which has its rows in the tables of [`query/traits.ts`](src/query/traits.ts), and the machine `SearchState`: `Ready`, `InProgress`, `Complete`, `Unreachable`, `Failed` |
 | an agent | an entity with the machines `Locomotion` (`Walking`, `Crossing`, `OffNavMesh`) and `Navigation` (`Idle`, `Steered`, `Requested`, `Waiting`, `Following`, `Lost`) |
 | the steps of a build: spans, regions, contours, meshes | a table per kind of element too, in the `traits.ts` of each step, like [`regions/traits.ts`](src/regions/traits.ts) |
-| the grid, counts, scratch lists | small traits of the world |
+| the grid, counts, and the one of something that a step works on | small traits of the world, which a function reads once, changes and writes back |
 
 - **What has an identity is an entity, and everything else is a row.** Others refer to a polygon, a tile, a search or an agent, and it can have states and relations. A span or a corner is only ever reached by its index, so it is a row of a table that the world has as a trait: `trait([{ x: u16(0), y: u16(0) }])`. A step of a build sets the size of the tables it fills with `resize`, and `count` is how many there are.
-- **An entity is the identity, and a row is only where its data is.** What a query returns for a polygon is its entity, and that is what an agent keeps in its path. The entity is spawned and destroyed with its tile, so it isn't valid for what replaces it. Its data is in tables of the world, because a query jumps from one polygon to the next and reads only some of it. Rows stay where they are and are used again ([`nav-mesh/rows.ts`](src/nav-mesh/rows.ts)), so a link can have the row of the polygon it leads to. Only the tables of the nav mesh and a query that is running have rows.
+- **An entity holds its own data, except for what queries read at every step.** What a query returns for a polygon is its entity, and that is what an agent keeps in its path. The entity is spawned and destroyed with its tile, so it isn't valid for what replaces it. A tile holds its position, its source and where its rows are, and an off-mesh connection holds all of its data. A search jumps from one polygon to the next, and reading a value by entity there takes about 1.5 ns where a column takes 0.3 ns. With only the flags and the links of a node read from its entity, path searches took 1.2 to 1.55 times as long. So all of a node is in the table `Nodes`, and the bounds of a tile are in `Tiles`, where a box query took 3 to 12% longer with them on the entity. Rows stay where they are and are used again ([`nav-mesh/rows.ts`](src/nav-mesh/rows.ts)), so a link can have the row of the polygon it leads to.
+- **Columns that are used together are one table.** A node has one row with its area, flags, links, corners and height detail, where it had a row in each of five tables. Two tables stay apart when their rows mean different things, like `Links` and `Points`, or when different domains write them.
 - **A query looks up a row once, where it starts.** `world.has(ref) ? ref.get(Node)?.row : -1` takes about 20 ns. After that it follows links from row to row. The string pull has a list of entities, and finds the link that leads to the next one instead of looking up each of them.
 - **The state holds its data.** Only `Crossing` has a start, an end and a time. Only `Waiting` has a search, and leaving that state gives the search back, also when the agent is destroyed.
 - **Tables are read from the world, once per call.** A query, an action or a system takes the `World` and reads the columns it uses with `world.get(Nodes)!.columns`. A helper that runs for every row takes the columns as parameters, typed `ColumnsOf<typeof Nodes>`. No object holds the tables, and no trait holds the world. A column object stays live as its table grows. See [World trait lookups](#world-trait-lookups) for what this costs.
@@ -368,6 +369,7 @@ Two changes closed most of that gap. Both were measured against the version with
 | With compiled reads of held records ([koota#570](https://github.com/pmndrs/koota/pull/570)) | 1.30 | 1.11 |
 | Helpers for each row take their tables, Koota as installed | 1.34 | 1.07 |
 | Both | 1.07 | 0.99 |
+| Both, with one table for the nodes and tile data on the tile | 1.06 | 1.01 |
 
 The first change is in Koota. A read of a record that a world holds by reference became a check at the call site, 0.9 ns where it was 6.3 ns. The second is in this port. A compiled read is about 50 bytes of bytecode, and V8 builds a function into its caller only below 460 bytes. With a few reads each, small helpers such as `canEnter`, `addVisit` and `trickleDown` grew past that limit and became calls. So a function that runs once per query reads its tables from the world, and a function that runs for every row takes them as parameters.
 

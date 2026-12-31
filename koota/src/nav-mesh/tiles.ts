@@ -32,25 +32,20 @@ import {
 } from './tile-data';
 import {
     BvNodes,
-    Details,
     Faces,
     FoundTiles,
     Links,
     Neighbours,
-    NodeLinks,
+    Nodes,
     NodesInUse,
     OutlineEdges,
     Points,
-    Polygons,
     RowsInUse,
     Tile,
     TileAt,
-    TileBounds,
     TileGrid,
     TileNodes,
-    TilePositions,
     TileRows,
-    TileSources,
     Tiles,
     TilesInUse,
 } from './traits';
@@ -77,7 +72,7 @@ function positionKey(x: number, y: number): number {
 /**
  * Puts the tiles at a position in `found`, after the `count` that are there, in the order they were added.
  *
- * The build writes this into both of its callers, which have the tables in different places.
+ * The build writes this into both of its callers.
  */
 /* @inline */ function findTiles(
     world: World,
@@ -99,10 +94,10 @@ function positionKey(x: number, y: number): number {
 }
 
 /** For adding and removing tiles. Queries use `collectTiles`. */
-function tilesAt(world: World, x: number, y: number): Int32Array {
-    const tilePositions = world.get(TilePositions)!.columns;
+function tilesAt(world: World, x: number, y: number): Entity[] {
     const { tile: found } = world.get(FoundTiles)!.columns;
-    return found.slice(0, findTiles(world, found, tilePositions.order, x, y, 0));
+    const { entity, order } = world.get(Tiles)!.columns;
+    return Array.from(found.subarray(0, findTiles(world, found, order, x, y, 0)), (row) => entity[row] as Entity);
 }
 
 /**
@@ -112,7 +107,7 @@ function tilesAt(world: World, x: number, y: number): Int32Array {
  */
 export function collectTiles(world: World, bounds: Box3): number {
     const { tile: found } = world.get(FoundTiles)!.columns;
-    const { order } = world.get(TilePositions)!.columns;
+    const { order } = world.get(Tiles)!.columns;
     const { origin, tileWidth, tileHeight, min, max } = world.get(TileGrid)!;
     const left = Math.max(Math.floor((bounds[0] - origin[0]) / tileWidth), min[0]);
     const right = Math.min(Math.floor((bounds[3] - origin[0]) / tileWidth), max[0]);
@@ -127,43 +122,42 @@ export function collectTiles(world: World, bounds: Box3): number {
     return count;
 }
 
-/** The row of a tile, or -1. */
-function tileAt(world: World, x: number, y: number, layer: number): number {
-    const { layer: layers } = world.get(TilePositions)!.columns;
-    return tilesAt(world, x, y).find((tile) => layers[tile] === layer) ?? -1;
+/** The tile at a position and layer, or `undefined`. */
+function tileAt(world: World, x: number, y: number, layer: number): Entity | undefined {
+    return tilesAt(world, x, y).find((tile) => tile.get(Tile)!.layer === layer);
+}
+
+/** All tiles, in the order of their rows in `Tiles`. */
+export function allTiles(world: World): Entity[] {
+    const { entity } = world.get(Tiles)!.columns;
+    return Array.from(entity.subarray(0, world.get(TilesInUse)!.count)).filter((tile) => tile !== NO_REF) as Entity[];
 }
 
 /** The rows of the nodes of the polygons of a tile. */
-export function nodesOf(world: World, tile: number): Int32Array {
-    const tileNodes = world.get(TileNodes)!.columns;
-    const { polys } = world.get(TileRows)!.columns;
-    const first = polys[tile * 2];
-    return tileNodes.node.subarray(first, first + polys[tile * 2 + 1]);
+export function nodesOf(world: World, tile: Entity): Int32Array {
+    const { firstPoly, polyCount } = tile.get(TileRows)!;
+    return world.get(TileNodes)!.columns.node.subarray(firstPoly, firstPoly + polyCount);
 }
 
 // --- adding and removing tiles ---
 
 /** Adds a tile, and connects it to its neighbours. There can't be one at the same position and layer. */
 export function insertTile(world: World, data: TileData) {
-    const tiles = world.get(Tiles)!.columns;
-    const tilePositions = world.get(TilePositions)!.columns;
     const { x, y, layer, polyCount } = data;
     const tilesInUse = world.get(TilesInUse)!;
     if (tilesInUse.unused === 0) reserveTiles(world, tilesInUse.count + 1);
-    const tile = takeRow(world, TilesInUse, tiles.nextUnused);
-    tilePositions.x[tile] = x;
-    tilePositions.y[tile] = y;
-    tilePositions.layer[tile] = layer;
+    const tiles = world.get(Tiles)!.columns;
+    const row = takeRow(world, TilesInUse, tiles.nextUnused);
     const { tileOrder } = world.get(RowsInUse)!;
-    tilePositions.order[tile] = tileOrder;
     world.set(RowsInUse, { tileOrder: tileOrder + 1 });
-    const entity = world.spawn(Tile({ row: tile }));
-    tiles.entity[tile] = entity;
+    tiles.order[row] = tileOrder;
+    const tile = world.spawn(Tile({ row, x, y, layer, data }), TileRows);
+    tiles.entity[row] = tile;
     storeTile(world, tile, data);
     reserveNodes(world, world.get(NodesInUse)!.count + polyCount);
     reserveLinks(world, data.neis.length + polyCount * 2);
     const nodes = nodesOf(world, tile);
-    allocateNodes(world, entity, data.areas, data.flags, nodes);
+    allocateNodes(world, tile, data.areas, data.flags, nodes);
     fillNodes(world, tile);
     connectInside(world, tile, nodes);
 
@@ -173,7 +167,7 @@ export function insertTile(world: World, data: TileData) {
         connectTiles(world, other, others, tile, nodes, -1);
         connectTiles(world, tile, nodes, other, others, -1);
     }
-    entity.add(TileAt(positionKey(x, y)));
+    tile.add(TileAt(positionKey(x, y)));
     const { min, max } = world.get(TileGrid)!;
     world.set(TileGrid, { min: vec2.min(min, min, [x, y]), max: vec2.max(max, max, [x, y]) });
     for (let side = 0; side < 8; side += 2) {
@@ -188,37 +182,30 @@ export function insertTile(world: World, data: TileData) {
 /** Removes a tile. Returns what it was made from, or `null` when there is no tile. */
 export function deleteTile(world: World, x: number, y: number, layer: number): TileData | null {
     const tile = tileAt(world, x, y, layer);
-    if (tile === -1) return null;
+    if (tile === undefined) return null;
     const tiles = world.get(Tiles)!.columns;
-    const tileRows = world.get(TileRows)!.columns;
-    const tileSources = world.get(TileSources)!.columns;
-    const entity = tiles.entity[tile] as Entity;
-    entity.remove(TileAt);
+    const { row, data } = tile.get(Tile)!;
+    tile.remove(TileAt);
     for (const other of tilesAt(world, x, y)) disconnectTile(world, other, tile);
     for (let side = 0; side < 4; side++) {
         for (const other of tilesAt(world, x + SIDE_X[side], y + SIDE_Y[side])) disconnectTile(world, other, tile);
     }
 
-    const data = tileSources.data[tile];
-    tileSources.data[tile] = null;
     for (const node of nodesOf(world, tile)) releaseNode(world, node);
-    tileRows.polys[tile * 2 + 1] = 0;
-    entity.destroy();
-    tiles.entity[tile] = NO_REF;
-    releaseRow(world, TilesInUse, tiles.nextUnused, tile);
+    tile.destroy();
+    tiles.entity[row] = NO_REF;
+    releaseRow(world, TilesInUse, tiles.nextUnused, row);
     return data;
 }
 
 /** Makes space for `count` tiles, and for queries that touch all of them. */
 function reserveTiles(world: World, count: number) {
-    for (const trait of [Tiles, TilePositions, TileBounds, TileRows, TileSources, FoundTiles]) reserve(world.get(trait)!, count);
+    for (const trait of [Tiles, FoundTiles]) reserve(world.get(trait)!, count);
 }
 
 /** Copies the geometry of a tile into the tables of the nav mesh. */
-function storeTile(world: World, tile: number, data: TileData) {
-    const tileSources = world.get(TileSources)!.columns;
+function storeTile(world: World, tile: Entity, data: TileData) {
     const rows = world.get(RowsInUse)!;
-    tileSources.data[tile] = data;
     const isFull =
         rows.polys + data.polyCount > world.get(TileNodes)!.count ||
         rows.points + data.points.length / 3 > world.get(Points)!.count ||
@@ -232,15 +219,15 @@ function storeTile(world: World, tile: number, data: TileData) {
 
 /** Copies the geometry of all tiles again, to larger tables and leaving out removed tiles. */
 function repack(world: World) {
-    const sources = world.get(TileSources)!.columns.data.slice(0, world.get(TilesInUse)!.count);
+    const tiles = allTiles(world);
     let polys = 0;
     let points = 0;
     let faces = 0;
     let edges = 0;
     let neighbours = 0;
     let bvNodes = 0;
-    for (const data of sources) {
-        if (!data) continue;
+    for (const tile of tiles) {
+        const data = tile.get(Tile)!.data!;
         polys += data.polyCount;
         points += data.points.length / 3;
         faces += data.triangles.length / 4;
@@ -258,33 +245,30 @@ function repack(world: World) {
     reserve(world.get(Neighbours)!, neighbours * slack);
     reserve(world.get(BvNodes)!, bvNodes * slack);
     world.set(RowsInUse, { polys: 0, points: 0, faces: 0, edges: 0, neighbours: 0, bvNodes: 0 });
-    const { polys: ranges } = world.get(TileRows)!.columns;
-    for (let tile = 0; tile < sources.length; tile++) {
-        const data = sources[tile];
-        if (!data) continue;
-        const [first, count] = [ranges[tile * 2], ranges[tile * 2 + 1]];
-        appendTile(world, tile, data);
+    for (const tile of tiles) {
+        const { firstPoly, polyCount } = tile.get(TileRows)!;
+        appendTile(world, tile, tile.get(Tile)!.data!);
         // The tile that is being added doesn't have nodes yet.
-        if (count === 0) continue;
-        nodesOf(world, tile).set(nodes.subarray(first, first + count));
+        if (polyCount === 0) continue;
+        nodesOf(world, tile).set(nodes.subarray(firstPoly, firstPoly + polyCount));
         fillNodes(world, tile);
     }
 }
 
-function appendTile(world: World, tile: number, data: TileData) {
+function appendTile(world: World, tile: Entity, data: TileData) {
     const points = world.get(Points)!.columns;
     const faces = world.get(Faces)!.columns;
     const edges = world.get(OutlineEdges)!.columns;
     const bvNodes = world.get(BvNodes)!.columns;
-    const tileBounds = world.get(TileBounds)!.columns;
-    const tileRows = world.get(TileRows)!.columns;
     const rows = world.get(RowsInUse)!;
-    tileRows.polys[tile * 2] = rows.polys;
-    tileRows.polys[tile * 2 + 1] = data.polyCount;
-    tileRows.points[tile] = rows.points;
-    tileRows.faces[tile] = rows.faces;
-    tileRows.edges[tile] = rows.edges;
-    tileRows.neighbours[tile] = rows.neighbours;
+    tile.set(TileRows, {
+        firstPoly: rows.polys,
+        polyCount: data.polyCount,
+        points: rows.points,
+        faces: rows.faces,
+        edges: rows.edges,
+        neighbours: rows.neighbours,
+    });
     points.position.set(data.points, rows.points * 3);
     faces.points.set(data.triangles, rows.faces * 4);
     faces.corner.set(data.faces.corner, rows.faces * 3);
@@ -297,12 +281,14 @@ function appendTile(world: World, tile: number, data: TileData) {
     edges.way.set(data.edges.way, rows.edges * 3);
     edges.lengthSqr.set(data.edges.lengthSqr, rows.edges);
 
-    for (let i = 0; i < 6; i++) tileBounds.bounds[tile * 6 + i] = data.bounds[i];
-    tileBounds.quantFactor[tile] = data.quantFactor;
-    tileBounds.walkableClimb[tile] = data.walkableClimb;
+    const tiles = world.get(Tiles)!.columns;
+    const row = tile.get(Tile)!.row;
+    for (let i = 0; i < 6; i++) tiles.bounds[row * 6 + i] = data.bounds[i];
+    tiles.quantFactor[row] = data.quantFactor;
+    tiles.walkableClimb[row] = data.walkableClimb;
     const bvCount = data.bvTree.length / BV;
-    tileBounds.bvNodes[tile * 2] = rows.bvNodes;
-    tileBounds.bvNodes[tile * 2 + 1] = rows.bvNodes + bvCount;
+    tiles.bvNodes[row * 2] = rows.bvNodes;
+    tiles.bvNodes[row * 2 + 1] = rows.bvNodes + bvCount;
     bvNodes.packed.set(data.bvTree, rows.bvNodes * BV);
 
     world.set(RowsInUse, {
@@ -316,66 +302,61 @@ function appendTile(world: World, tile: number, data: TileData) {
 }
 
 /** Points the nodes of a tile to its geometry, and its neighbours and bounding volumes to its nodes. */
-function fillNodes(world: World, tile: number) {
-    const nodes = nodesOf(world, tile);
-    const polygons = world.get(Polygons)!.columns;
-    const details = world.get(Details)!.columns;
+function fillNodes(world: World, tile: Entity) {
+    const rows = nodesOf(world, tile);
+    const nodes = world.get(Nodes)!.columns;
     const neighbours = world.get(Neighbours)!.columns;
     const bvNodes = world.get(BvNodes)!.columns;
-    const tileRows = world.get(TileRows)!.columns;
-    const data = world.get(TileSources)!.columns.data[tile]!;
-    const firstPoint = tileRows.points[tile];
-    const firstFace = tileRows.faces[tile];
-    const firstEdge = tileRows.edges[tile];
-    const firstNeighbour = tileRows.neighbours[tile];
+    const data = tile.get(Tile)!.data!;
+    const { points: firstPoint, faces: firstFace, edges: firstEdge, neighbours: firstNeighbour } = tile.get(TileRows)!;
     for (let poly = 0; poly < data.polyCount; poly++) {
-        const node = nodes[poly];
+        const node = rows[poly];
         const at = poly * POLY;
-        polygons.corners[node * 2] = firstPoint + data.polys[at + POLY_POINTS] / 3;
-        polygons.corners[node * 2 + 1] = data.polys[at + POLY_CORNERS];
-        polygons.neighbours[node] = firstNeighbour + data.starts[poly];
-        polygons.surface[node] = data.surfaces[poly];
+        nodes.corners[node * 2] = firstPoint + data.polys[at + POLY_POINTS] / 3;
+        nodes.corners[node * 2 + 1] = data.polys[at + POLY_CORNERS];
+        nodes.neighbours[node] = firstNeighbour + data.starts[poly];
+        nodes.surface[node] = data.surfaces[poly];
         const face = firstFace + data.polys[at + POLY_TRIANGLES];
-        details.faces[node * 2] = face;
-        details.faces[node * 2 + 1] = face + data.polys[at + POLY_TRIANGLE_COUNT];
+        nodes.faces[node * 2] = face;
+        nodes.faces[node * 2 + 1] = face + data.polys[at + POLY_TRIANGLE_COUNT];
         const edge = firstEdge + data.polys[at + POLY_EDGES];
-        details.edges[node * 2] = edge;
-        details.edges[node * 2 + 1] = edge + data.polys[at + POLY_EDGE_COUNT];
+        nodes.edges[node * 2] = edge;
+        nodes.edges[node * 2 + 1] = edge + data.polys[at + POLY_EDGE_COUNT];
     }
     for (let i = 0; i < data.neis.length; i++) {
         const nei = data.neis[i];
         const isInternal = nei !== 0 && nei <= data.polyCount;
         const across = nei & EXTERNAL_EDGE ? NEI_EXTERNAL : NEI_WALL;
-        neighbours.node[firstNeighbour + i] = isInternal ? nodes[nei - 1] : across;
+        neighbours.node[firstNeighbour + i] = isInternal ? rows[nei - 1] : across;
     }
-    const { bvNodes: ranges } = world.get(TileBounds)!.columns;
-    for (let i = ranges[tile * 2], j = BV_INDEX; i < ranges[tile * 2 + 1]; i++, j += BV) {
+    const { bvNodes: ranges } = world.get(Tiles)!.columns;
+    const row = tile.get(Tile)!.row;
+    for (let i = ranges[row * 2], j = BV_INDEX; i < ranges[row * 2 + 1]; i++, j += BV) {
         const index = data.bvTree[j];
-        bvNodes.packed[i * BV + BV_INDEX] = index < 0 ? index : nodes[index];
+        bvNodes.packed[i * BV + BV_INDEX] = index < 0 ? index : rows[index];
     }
 }
 
 // --- connecting tiles ---
 
 /** Only polygons on the side of a tile have links to other tiles. */
-function disconnectTile(world: World, from: number, to: number) {
-    const { portals } = world.get(TileSources)!.columns.data[from]!;
+function disconnectTile(world: World, from: Entity, to: Entity) {
+    const { portals } = from.get(Tile)!.data!;
     const nodes = nodesOf(world, from);
-    const entity = world.get(Tiles)!.columns.entity[to] as Entity;
-    for (let i = 0; i < portals.length; i += 3) removeLinks(world, nodes[portals[i]], entity);
+    for (let i = 0; i < portals.length; i += 3) removeLinks(world, nodes[portals[i]], to);
 }
 
 /** Connects the polygons inside a tile. */
-function connectInside(world: World, tile: number, nodes: Int32Array) {
+function connectInside(world: World, tile: Entity, nodes: Int32Array) {
     const { node: neighbours } = world.get(Neighbours)!.columns;
-    const { points, starts, polys, portals, polyCount } = world.get(TileSources)!.columns.data[tile]!;
-    const firstNeighbour = world.get(TileRows)!.columns.neighbours[tile];
+    const { points, starts, polys, portals, polyCount } = tile.get(Tile)!.data!;
+    const firstNeighbour = tile.get(TileRows)!.neighbours;
     // Every polygon gets space for a link across each edge inside the tile, and for two across each edge on its side.
     let total = (portals.length / 3) * 2;
     for (let nei = firstNeighbour; nei < firstNeighbour + starts[polyCount]; nei++) total += +(neighbours[nei] >= 0);
     reserveLinks(world, total);
 
-    const { range, capacity: capacities } = world.get(NodeLinks)!.columns;
+    const { links: range, linkCapacity: capacities } = world.get(Nodes)!.columns;
     const { to: ends, edge: edges, position, left, right } = world.get(Links)!.columns;
     let link = world.get(RowsInUse)!.links;
     for (let poly = 0, portal = 0; poly < polyCount; poly++) {
@@ -408,10 +389,9 @@ function connectInside(world: World, tile: number, nodes: Int32Array) {
 }
 
 /** Adds links from one tile to another, across edges on `side`, or on any side for -1. */
-function connectTiles(world: World, from: number, fromNodes: Int32Array, to: number, toNodes: Int32Array, side: number) {
-    const { data: sources } = world.get(TileSources)!.columns;
-    const { slabs: aSlabs, portals: aPortals } = sources[from]!;
-    const { slabs: bSlabs, portals: bPortals, walkableClimb: climb } = sources[to]!;
+function connectTiles(world: World, from: Entity, fromNodes: Int32Array, to: Entity, toNodes: Int32Array, side: number) {
+    const { slabs: aSlabs, portals: aPortals } = from.get(Tile)!.data!;
+    const { slabs: bSlabs, portals: bPortals, walkableClimb: climb } = to.get(Tile)!.data!;
     for (let i = 0; i * 3 < aPortals.length; i++) {
         const portalSide = aPortals[i * 3 + 2];
         if (side !== -1 && side !== portalSide) continue;

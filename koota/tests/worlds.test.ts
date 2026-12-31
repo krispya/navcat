@@ -42,7 +42,7 @@ import { OpenSpans, SpanScratch } from '../src/compact-heightfield/traits';
 import { sortSpans } from '../src/heightfield/systems';
 import { Cells, SolidSpans } from '../src/heightfield/traits';
 import { ANY_FILTER } from '../src/nav-mesh/filter';
-import { Links, Node, Nodes, Points, TileBounds } from '../src/nav-mesh/traits';
+import { Links, Node, Nodes, Points, Tiles } from '../src/nav-mesh/traits';
 import { Visits } from '../src/query/traits';
 import { nameNodes } from './names';
 import { Sections } from './parity';
@@ -310,7 +310,7 @@ test('queries see the tiles that are added after the tables have grown', () => {
     // This can only be attached when the first and the last tile are there. Until then every new tile looks for its ends.
     const connection = { start: first, end: last, radius: 0.3, bidirectional: true, flags: 1, area: 0 };
     const attached = addOffMeshConnection(connection);
-    const tables = [Nodes, Points, Links, Visits, TileBounds] as const;
+    const tables = [Nodes, Points, Links, Visits, Tiles] as const;
     const arrays = () => tables.map((trait) => Object.values(world.get(trait)!.columns)[0]);
     const growths = tables.map(() => 0);
     let before = arrays();

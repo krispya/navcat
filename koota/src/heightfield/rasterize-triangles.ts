@@ -46,21 +46,24 @@ export function addMesh(
         }
         rasterize(target, heightfield, areas[i], mergeThreshold);
     }
+    world.set(SlotPool, target.pool);
 }
 
 export function addTriangle(world: World, a: Vec3, b: Vec3, c: Vec3, area: number, mergeThreshold: number) {
     POLYGON.set(a, 0);
     POLYGON.set(b, 3);
     POLYGON.set(c, 6);
-    rasterize(getTarget(world), world.get(Heightfield)!, area, mergeThreshold);
+    const target = getTarget(world);
+    rasterize(target, world.get(Heightfield)!, area, mergeThreshold);
+    world.set(SlotPool, target.pool);
 }
 
-/** The slot table can grow while rasterizing. Read its span array after reserving each row. */
+/** The slot table can grow while rasterizing. Read its span array after reserving each row. The pool is written back after it. */
 function getTarget(world: World) {
     return {
         cells: world.get(Cells)!.columns.slot,
         slots: world.get(SolidSlots)!,
-        pool: world.get(SlotPool)!.columns,
+        pool: world.get(SlotPool)!,
     };
 }
 
@@ -100,7 +103,7 @@ function rasterize(
 
     // A row adds at most one span to each of its cells, and the loops add them without checking that there is space.
     const { slots, pool } = target;
-    let space = slots.count - pool.end[0] / SPAN;
+    let space = slots.count - pool.end / SPAN;
     GRID[ORIGIN_X] = bounds[0];
     GRID[ORIGIN_Y] = bounds[1];
     GRID[SIZE_Y] = bounds[4] - bounds[1];
@@ -113,7 +116,7 @@ function rasterize(
         const polygon = isOdd ? POLYGON_REST : POLYGON;
         const offset = originZ + z * cellSize + cellSize;
         if (space < width) {
-            const used = pool.end[0] / SPAN;
+            const used = pool.end / SPAN;
             reserve(slots, used + width);
             space = slots.count - used;
         }
