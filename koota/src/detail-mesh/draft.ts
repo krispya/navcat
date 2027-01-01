@@ -1,26 +1,14 @@
-import type { World } from 'koota';
-import { buildLogActions } from '../build-log/actions';
+import type { BuildLogger } from '../build-log/actions';
 import { DETAIL_EDGE_BOUNDARY } from '../nav-mesh/tile-data';
-import { MeshPolys, MeshPolyVertices, MeshVertices, PolyMesh } from '../poly-mesh/traits';
+import type { PolyMesh } from '../poly-mesh/data';
 import { countVertices } from '../poly-mesh/vertices';
 import { distanceToSegmentSqr } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { next, previous } from '../shared/planar';
-import { reserve } from '../shared/tables';
+import { reserve, resize } from '../shared/rows';
+import type { DetailMesh } from './data';
 import { EDGES_PER_POINT, triangulatePoints } from './delaunay';
 import { heightAt, type PatchSource } from './height-patch';
-import {
-    DetailDraft,
-    DetailPoints,
-    DraftEdges,
-    DraftTriangles,
-    EdgeSamples,
-    HeightPatch,
-    HeightSamples,
-    HeightSeeds,
-    OutlinePoints,
-    PatchCells,
-} from './traits';
 
 const MAX_VERTICES = 127;
 const MAX_TRIANGLES = 255;
@@ -40,11 +28,11 @@ export type DetailSettings = PatchSource & {
 };
 
 /** Makes space for what it takes to build the mesh of one polygon, for the largest one. */
-export function reserveDraft(world: World, { sampleDistance, cellSize }: DetailSettings) {
-    const { maxVerticesPerPoly } = world.get(PolyMesh)!;
-    const { count: polyCount } = world.get(MeshPolys)!;
-    const { vertex: polys } = world.get(MeshPolyVertices)!.columns;
-    const { position: vertices } = world.get(MeshVertices)!.columns;
+export function reserveDraft(polyMesh: PolyMesh, detail: DetailMesh, { sampleDistance, cellSize }: DetailSettings) {
+    const { maxVerticesPerPoly } = polyMesh;
+    const { count: polyCount } = polyMesh.meshPolys;
+    const { vertex: polys } = polyMesh.meshPolyVertices.columns;
+    const { position: vertices } = polyMesh.meshVertices.columns;
     let cells = 0;
     let samples = 0;
     for (let poly = 0; poly < polyCount; poly++) {
@@ -67,27 +55,34 @@ export function reserveDraft(world: World, { sampleDistance, cellSize }: DetailS
         const scale = cellSize / sampleDistance;
         samples = Math.max(samples, (Math.ceil((maxX - minX) * scale) + 2) * (Math.ceil((maxZ - minZ) * scale) + 2));
     }
-    reserve(world.get(PatchCells)!, Math.max(1024, cells));
-    reserve(world.get(HeightSeeds)!, Math.max(1024, cells));
-    reserve(world.get(HeightSamples)!, Math.max(1024, samples));
-    world.get(DetailPoints)!.resize(MAX_POINTS);
-    world.get(OutlinePoints)!.resize(MAX_POINTS);
-    world.get(DraftEdges)!.resize(MAX_EDGES);
-    world.get(DraftTriangles)!.resize(MAX_EDGES * 2);
-    world.get(EdgeSamples)!.resize(MAX_VERTICES_PER_EDGE + 1);
+    reserve(detail.patchCells, Math.max(1024, cells));
+    reserve(detail.heightSeeds, Math.max(1024, cells));
+    reserve(detail.heightSamples, Math.max(1024, samples));
+    resize(detail.detailPoints, MAX_POINTS);
+    resize(detail.outlinePoints, MAX_POINTS);
+    resize(detail.draftEdges, MAX_EDGES);
+    resize(detail.draftTriangles, MAX_EDGES * 2);
+    resize(detail.edgeSamples, MAX_VERTICES_PER_EDGE + 1);
 }
 
-export function buildDraft(world: World, start: int, count: int, settings: DetailSettings) {
-    const { position: vertices } = world.get(MeshVertices)!.columns;
-    const { vertex: polys } = world.get(MeshPolyVertices)!.columns;
-    const { position: points, after } = world.get(DetailPoints)!.columns;
-    const { point: outline } = world.get(OutlinePoints)!.columns;
-    const { corners: triangles, corner: faceCorners, toThird, toSecond, dots } = world.get(DraftTriangles)!.columns;
-    const draft = world.get(DetailDraft)!;
-    const { position: samples } = world.get(HeightSamples)!.columns;
-    const { position: edge, kept } = world.get(EdgeSamples)!.columns;
-    const patch = world.get(HeightPatch)!;
-    const { height: heights } = world.get(PatchCells)!.columns;
+export function buildDraft(
+    log: BuildLogger,
+    polyMesh: PolyMesh,
+    detail: DetailMesh,
+    start: int,
+    count: int,
+    settings: DetailSettings,
+) {
+    const { position: vertices } = polyMesh.meshVertices.columns;
+    const { vertex: polys } = polyMesh.meshPolyVertices.columns;
+    const { position: points, after } = detail.detailPoints.columns;
+    const { point: outline } = detail.outlinePoints.columns;
+    const { corners: triangles, corner: faceCorners, toThird, toSecond, dots } = detail.draftTriangles.columns;
+    const draft = detail.detailDraft;
+    const { position: samples } = detail.heightSamples.columns;
+    const { position: edge, kept } = detail.edgeSamples.columns;
+    const patch = detail.heightPatch;
+    const { height: heights } = detail.patchCells.columns;
 
     const { sampleDistance, cellSize, cellHeight } = settings;
     for (let i = 0; i < count; i++) {
@@ -110,14 +105,11 @@ export function buildDraft(world: World, start: int, count: int, settings: Detai
     if (sampleDistance > 0 && getMinExtent(points, count) >= sampleDistance * 2) {
         addSamples(sampleInside(count, settings), settings.sampleMaxError);
         if (draft.triangleCount > MAX_TRIANGLES) {
-            buildLogActions(world).warn(
-                `buildPolyMeshDetail: a polygon has ${draft.triangleCount} of at most ${MAX_TRIANGLES} triangles`,
-            );
+            log.warn(`buildPolyMeshDetail: a polygon has ${draft.triangleCount} of at most ${MAX_TRIANGLES} triangles`);
             draft.triangleCount = MAX_TRIANGLES;
         }
     }
     markOutline();
-    world.set(DetailDraft, draft);
 
     /** Adds points to an edge where it is too far from the height samples. */
     function sampleEdge(from: int, to: int, settings: DetailSettings) {
@@ -283,7 +275,7 @@ export function buildDraft(world: World, start: int, count: int, settings: Detai
             addPoint(samples, worst);
             // A sample without a position isn't inside of any triangle.
             samples[worst * 3] = Number.NaN;
-            triangulatePoints(world, draft);
+            triangulatePoints(log, detail, draft);
         }
     }
 

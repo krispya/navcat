@@ -1,11 +1,11 @@
 export { ObstacleAvoidance, Separation } from './avoidance/traits';
-export { buildLogActions } from './build-log/actions';
+export { type BuildLogger, buildLogActions } from './build-log/actions';
 export * from './build-log/traits';
-export { compactHeightfieldActions } from './compact-heightfield/actions';
-export * from './compact-heightfield/systems';
-export * from './compact-heightfield/traits';
-export * from './contours/systems';
-export * from './contours/traits';
+export * from './compact-heightfield/areas';
+export * from './compact-heightfield/data';
+export * from './compact-heightfield/steps';
+export * from './contours/data';
+export * from './contours/steps';
 export { type AgentParams, crowdActions } from './crowd/actions';
 export { isAgentAtTarget } from './crowd/corridor';
 export {
@@ -29,20 +29,21 @@ export {
     Waiting,
     Walking,
 } from './crowd/traits';
-export * from './detail-mesh/systems';
-export * from './detail-mesh/traits';
+export * from './detail-mesh/data';
+export * from './detail-mesh/steps';
 export { generateActions } from './generate/actions';
+export { type Build, createBuild } from './generate/build';
+export { buildTile } from './generate/build-tile';
 export { polyMeshDetailToTileDetail, polyMeshToTilePolys } from './generate/mesh-to-tile';
 export type { NavMeshOptions, TiledNavMeshOptions } from './generate/traits';
-export { heightfieldActions } from './heightfield/actions';
+export * from './heightfield/data';
 export { calculateGridSize } from './heightfield/grid';
-export * from './heightfield/systems';
-export * from './heightfield/traits';
-export { inputMeshActions } from './input-mesh/actions';
-export { forEachChunkInRect, forEachChunkOnSegment } from './input-mesh/chunks';
+export * from './heightfield/rasterize';
+export * from './heightfield/steps';
+export { buildChunks, forEachChunkInRect, forEachChunkOnSegment } from './input-mesh/chunks';
+export * from './input-mesh/data';
 export { mergePositionsAndIndices } from './input-mesh/merge-positions';
-export * from './input-mesh/traits';
-export { calculateMeshBounds, clearUnwalkableTriangles, markWalkableTriangles } from './input-mesh/triangles';
+export { calculateMeshBounds, clearUnwalkableTriangles, markTriangles, markWalkableTriangles } from './input-mesh/triangles';
 export { navMeshActions, type OffMeshConnectionParams } from './nav-mesh/actions';
 export {
     type ClosestPoint,
@@ -83,8 +84,8 @@ export {
     TileRows,
     Tiles,
 } from './nav-mesh/traits';
-export * from './poly-mesh/systems';
-export * from './poly-mesh/traits';
+export * from './poly-mesh/data';
+export * from './poly-mesh/steps';
 export { NO_VERTEX } from './poly-mesh/vertices';
 export { queryActions } from './query/actions';
 export { type FloodFill, floodFill } from './query/flood-fill';
@@ -106,8 +107,8 @@ export {
 } from './query/straight-path';
 export { createSurfaceMove, moveAlongSurface, type SurfaceMove } from './query/surface';
 export { Complete, Failed, InProgress, PathFilter, PathSearch, Ready, SearchState, Unreachable } from './query/traits';
-export * from './regions/systems';
-export * from './regions/traits';
+export * from './regions/data';
+export * from './regions/steps';
 export { updateCrowd } from './schedule';
 export { createRefList, type RefList, refsToArray, setRefs } from './shared/lists';
 export { createWorld, prepareWorld } from './world';

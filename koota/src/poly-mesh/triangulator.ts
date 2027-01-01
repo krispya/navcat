@@ -1,19 +1,18 @@
-import type { World } from 'koota';
 import type { int } from '../shared/integers';
 import { crosses, next, previous, turn } from '../shared/planar';
-import { type ColumnsOf, reserve } from '../shared/tables';
-import { PolygonCorners, PolygonTriangles } from './traits';
+import { reserve } from '../shared/rows';
+import type { PolyMesh } from './data';
 
 /** Polygons with fewer corners don't need more space. */
 const MIN_CORNERS = 1024;
 
 /** Makes space for a polygon with `count` corners. */
-export function reserveCorners(world: World, count: number) {
-    reserve(world.get(PolygonCorners)!, Math.max(MIN_CORNERS, count));
-    reserve(world.get(PolygonTriangles)!, Math.max(MIN_CORNERS, count));
+export function reserveCorners(polyMesh: PolyMesh, count: number) {
+    reserve(polyMesh.polygonCorners, Math.max(MIN_CORNERS, count));
+    reserve(polyMesh.polygonTriangles, Math.max(MIN_CORNERS, count));
 }
 
-export function addCorner({ position, index, isEar }: ColumnsOf<typeof PolygonCorners>, corner: int, x: int, z: int) {
+export function addCorner({ position, index, isEar }: PolyMesh['polygonCorners']['columns'], corner: int, x: int, z: int) {
     position[corner * 2] = x;
     position[corner * 2 + 1] = z;
     index[corner] = corner;
@@ -23,11 +22,11 @@ export function addCorner({ position, index, isEar }: ColumnsOf<typeof PolygonCo
 /**
  * Triangulates polygons by clipping ears, the ones with the shortest cut first.
  *
- * Add the corners in order, and call `triangulate` with how many there are. It returns how many `PolygonTriangles` there are. That is
+ * Add the corners in order, and call `triangulate` with how many there are. It returns how many `polygonTriangles` there are. That is
  * 2 less than the number of corners, or fewer when the polygon overlaps itself, and then the triangles only cover part of it.
  */
 export function triangulate(
-    { position, index, isEar }: ColumnsOf<typeof PolygonCorners>,
+    { position, index, isEar }: PolyMesh['polygonCorners']['columns'],
     triangles: Int32Array,
     count: int,
 ): number {

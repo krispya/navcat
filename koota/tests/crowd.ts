@@ -3,7 +3,8 @@
 import type { Entity, World } from 'koota';
 import type { Vec3 } from 'math';
 import { createRandom } from '../../rust/tests/parity/scenes';
-import { AvoidedBodies, AvoidedWalls, Avoider, ObstacleAvoidance, Separation, VelocitySamples } from '../src/avoidance/traits';
+import { createAvoidance } from '../src/avoidance/data';
+import { ObstacleAvoidance, Separation } from '../src/avoidance/traits';
 import {
     avoidBody,
     avoidWall,
@@ -195,13 +196,14 @@ export function runObstacleAvoidance(out: Sections, seed: number, count: number)
     const point = (size: number): Vec3 => [(rand() - 0.5) * size, (rand() - 0.5) * 0.2, (rand() - 0.5) * size];
     const velocity: Vec3 = [0, 0, 0];
     const world: World = createWorld();
-    reserveAvoidance(world, 24);
+    const avoidance = createAvoidance();
+    reserveAvoidance(avoidance, 24);
     world.get(Bodies)!.resize(13);
     const all = world.get(Bodies)!.columns;
-    const avoider = world.get(Avoider)!;
-    const bodies = world.get(AvoidedBodies)!.columns;
-    const avoidedWalls = world.get(AvoidedWalls)!.columns;
-    const samples = world.get(VelocitySamples)!.columns;
+    const { avoider } = avoidance;
+    const bodies = avoidance.bodies.columns;
+    const avoidedWalls = avoidance.walls.columns;
+    const samples = avoidance.samples.columns;
     for (let i = 0; i < count; i++) {
         const position = point(1);
         const write = (row: number, position: Vec3, radius: number, velocity: Vec3, desired: Vec3) => {

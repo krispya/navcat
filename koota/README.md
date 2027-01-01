@@ -4,9 +4,11 @@ An experiment: [navcat](../README.md) rebuilt on [Koota](https://github.com/pmnd
 
 Results are **bit-identical** to navcat and the Rust port. The tests compare digests of every value in the same 17 scenarios.
 
-This port is unpublished. It uses `koota@0.7.0-canary.b8afb79`, which has [tables as records](https://github.com/pmndrs/koota/pull/548). See [what they bring](#tables-as-records-measured). The times below were measured on `0.7.0-canary.8c54bf1`. The newer one is level with it: its [faster walks over typed columns](https://github.com/pmndrs/koota/pull/560) apply to six walks of a crowd, which are too small a part of an update to show.
+This port is unpublished. It uses `koota@0.7.0-canary.cde2e8b`, which has [tables as records](https://github.com/pmndrs/koota/pull/548). See [what they bring](#tables-as-records-measured). The times below were measured on `0.7.0-canary.8c54bf1`. The newer one is level with it: its [faster walks over typed columns](https://github.com/pmndrs/koota/pull/560) apply to six walks of a crowd, which are too small a part of an update to show.
 
 The [benchmarks](#benchmarks) and the comparison with [WebAssembly](#rust-as-webassembly) were measured on 29 December 2026, just before the source was split into [domains](#the-domains). Next to that version, the current one takes about 1% longer for queries on average, and is level for crowds and builds. The largest difference is `getPolyWallSegments`, with 2% on `world` and 7% on `nav-test`, about 1.5 ns. Sections that compare two ways to do something are of the version they were tried in, so their times differ from those tables.
+
+Since then the build moved out of the world into [plain data](#the-data), on 1 January 2027. Next to the version before, measured in turns on the same machine: queries 0.94 to 1.04x with a median of 0.99x, builds and tile edits 0.98 to 1.02x, each step of a build 0.95 to 1.03x, and crowds 0.97 to 1.05x. The sections below on tables in a build describe the version where its data were Koota tables.
 
 ## Usage
 
@@ -61,7 +63,7 @@ The nav mesh and what runs on it:
 | [`crowd`](src/crowd) | agents that follow a path over the nav mesh, and push each other apart |
 | [`avoidance`](src/avoidance) | how agents steer around each other and around walls, for the agents that ask for it |
 
-Making one from a scene, a step per domain:
+Making one from a scene, a step per domain. None of these is in a world: a step is a function that takes plain data and fills the next.
 
 | domain | what it owns |
 | --- | --- |
@@ -77,37 +79,49 @@ Making one from a scene, a step per domain:
 
 A folder is a domain when it has state that only it writes, and commands or steps of its own. The files say which:
 
-- **`traits.ts` is its state.**
+- **`traits.ts` is its state in the world.**
 - **`actions.ts` has commands**, which change that state with data of the caller, like `addTile`.
-- **`systems.ts` has steps**, which work on what is in the world, and which something else puts in order.
+- **`systems.ts` has steps on the world**, which work on what is in it, and which something else puts in order.
+- **`data.ts` is what a step of a build works on**, as plain rows, and **`steps.ts` has the steps**, each in [`step()`](#how-the-source-becomes-fast): `buildContours(log, compact, partition, contourSet, ...)` reads what came before it and fills its own.
 - **Other files are named after what they do.** A function that only reads, like a query, is just a function.
 
-Two places put systems in order. [`schedule.ts`](src/schedule.ts) has the update of a crowd, with the systems of `crowd` and `avoidance`. [`generate/build-tile.ts`](src/generate/build-tile.ts) has the steps that make a tile. [`world.ts`](src/world.ts) has `createWorld`, which gives a world the traits of every domain, and `prepareWorld` for a world that comes from somewhere else or was reset. [`shared`](src/shared) has tools that are no concept of the app: geometry, lists, and a sort with the memory it needs.
+Two places put systems in order. [`schedule.ts`](src/schedule.ts) has the update of a crowd, with the systems of `crowd` and `avoidance`. [`generate/build-tile.ts`](src/generate/build-tile.ts) has the steps that make a tile. [`world.ts`](src/world.ts) has `createWorld`, which gives a world the traits of every domain, and `prepareWorld` for a world that comes from somewhere else or was reset. [`shared`](src/shared) has tools that are no concept of the app: geometry, lists, [plain rows](src/shared/rows.ts), and a sort with the memory it needs.
 
 ## The data
 
-There are no classes. Everything that outlives a call is in a trait, and a world has one nav mesh.
+There are no classes. **A world holds what lives**: the nav mesh, its searches and its agents. **A build is plain data** that one step hands to the next, and nothing of it is left when the tile is made.
 
 | what | how it is stored |
 | --- | --- |
 | a polygon or off-mesh connection that paths go through | an entity with `Node`, which has its row in the table `Nodes` |
 | the tile or off-mesh connection a node belongs to | the relation `PartOf`, from the node to the entity of its tile or connection |
-| links, points, triangles, edges, bounding volumes | a table each, which a trait of the world owns, see [`nav-mesh/traits.ts`](src/nav-mesh/traits.ts) |
-| a tile | an entity with `Tile` and `TileRows`, which hold its position, what it was made from and where its rows are. Its bounds are in the table `Tiles` |
+| a tile | an entity with `Tile` and `TileRows`, which hold its position, what it was made from and where its rows are |
 | the tiles at a position | the identifier `TileAt` |
 | an off-mesh connection | an entity with the machine `Attachment`: `Detached` or `Attached` |
-| a search that is spread out over time | an entity with `PathSearch`, which has its rows in the tables of [`query/traits.ts`](src/query/traits.ts), and the machine `SearchState`: `Ready`, `InProgress`, `Complete`, `Unreachable`, `Failed` |
+| a search that is spread out over time | an entity with `PathSearch` and the machine `SearchState`: `Ready`, `InProgress`, `Complete`, `Unreachable`, `Failed` |
 | an agent | an entity with the machines `Locomotion` (`Walking`, `Crossing`, `OffNavMesh`) and `Navigation` (`Idle`, `Steered`, `Requested`, `Waiting`, `Following`, `Lost`) |
-| the steps of a build: spans, regions, contours, meshes | a table per kind of element too, in the `traits.ts` of each step, like [`regions/traits.ts`](src/regions/traits.ts) |
-| the grid, counts, and the one of something that a step works on | small traits of the world, which a function reads once, changes and writes back |
+| the grid and counts of the nav mesh, the settings of a crowd and of a tiled build | small traits of the world |
+| the steps of a build: spans, regions, contours, meshes | [plain rows](src/shared/rows.ts) in the `data.ts` of each step, like [`regions/data.ts`](src/regions/data.ts). One [`Build`](src/generate/build.ts) has all of them, and every world uses the same one |
+| what a query or an update needs for a moment: tiles under a box, openings of an edge, velocities to try | plain rows next to the function that uses them |
 
-- **What has an identity is an entity, and everything else is a row.** Others refer to a polygon, a tile, a search or an agent, and it can have states and relations. A span or a corner is only ever reached by its index, so it is a row of a table that the world has as a trait: `trait([{ x: u16(0), y: u16(0) }])`. A step of a build sets the size of the tables it fills with `resize`, and `count` is how many there are.
+Fifteen tables are owned by the world and not spread over entities. Each is there for one of three reasons:
+
+| tables | why not entities |
+| --- | --- |
+| **The graph that searches walk**: `Nodes`, `Links`, `Points`, `Faces`, `OutlineEdges`, `Neighbours`, `BvNodes`, `Tiles`, `TileNodes` in [`nav-mesh/traits.ts`](src/nav-mesh/traits.ts) | A search jumps from one polygon to the next and reads a few fields of each. That is a walk and not a scan, and by entity it took [1.2 to 1.55 times as long](#entities-as-references-measured). A tile has its polygons as one range of rows, in an order that results depend on |
+| **The memory of searches**: `Searches`, `Visits`, `OpenVisits`, `VisitSlots` in [`query/traits.ts`](src/query/traits.ts) | A search has a fixed block of visits that it indexes by number, and a query can't spawn while it runs |
+| **The bodies of an update**: `Bodies`, `NearbyBodies` in [`crowd/traits.ts`](src/crowd/traits.ts) | Every agent reads the position and velocity of up to 32 others, as they were at the start of the update. Reading one field of a neighbour by entity made an update 3 to 7% slower |
+
+The test for a table: the hot loop jumps between rows instead of visiting all of them, rows don't come and go one by one, and something else keeps their index. Before, a build had 45 tables in the world and work memory another 6. They had no entities, no queries and no states, so the world did nothing for them but hold them.
+
+- **What has an identity is an entity, and what searches walk is a row.** Others refer to a polygon, a tile, a search or an agent, and it can have states and relations. A link or a corner is only ever reached by its index, so it is a row of a table that the world has as a trait: `trait([{ x: u16(0), y: u16(0) }])`.
 - **An entity holds its own data, except for what queries read at every step.** What a query returns for a polygon is its entity, and that is what an agent keeps in its path. The entity is spawned and destroyed with its tile, so it isn't valid for what replaces it. A tile holds its position, its source and where its rows are, and an off-mesh connection holds all of its data. A search jumps from one polygon to the next, and reading a value by entity there takes about 1.5 ns where a column takes 0.3 ns. With only the flags and the links of a node read from its entity, path searches took 1.2 to 1.55 times as long. So all of a node is in the table `Nodes`, and the bounds of a tile are in `Tiles`, where a box query took 3 to 12% longer with them on the entity. Rows stay where they are and are used again ([`nav-mesh/rows.ts`](src/nav-mesh/rows.ts)), so a link can have the row of the polygon it leads to.
 - **Columns that are used together are one table.** A node has one row with its area, flags, links, corners and height detail, where it had a row in each of five tables. Two tables stay apart when their rows mean different things, like `Links` and `Points`, or when different domains write them.
 - **A query looks up a row once, where it starts.** `world.has(ref) ? ref.get(Node)?.row : -1` takes about 20 ns. After that it follows links from row to row. The string pull has a list of entities, and finds the link that leads to the next one instead of looking up each of them.
 - **The state holds its data.** Only `Crossing` has a start, an end and a time. Only `Waiting` has a search, and leaving that state gives the search back, also when the agent is destroyed.
 - **Tables are read from the world, once per call.** A query, an action or a system takes the `World` and reads the columns it uses with `world.get(Nodes)!.columns`. A helper that runs for every row takes the columns as parameters, typed `ColumnsOf<typeof Nodes>`. No object holds the tables, and no trait holds the world. A column object stays live as its table grows. See [World trait lookups](#world-trait-lookups) for what this costs.
-- **Not in traits**: what a query returns, which is a plain object of the caller, also when the caller is the crowd; `TileData`, which is what a file with a tile would have; and a few vectors that a function needs for a moment.
+- **Not in traits**: all of a build; what a query returns, which is a plain object of the caller, also when the caller is the crowd; `TileData`, which is what a file with a tile would have; and the work memory of a function. That memory is shared by every world, which is safe because nothing reads it after the call that filled it.
+- **Plain rows are typed arrays by name.** `createRows({ min: u16, neighbours: [i32, 4] })` has `count` and `columns`, and `resize` sets how many there are. A step takes the data it reads and writes as parameters, so its signature says what it depends on.
 - **A query never spawns or adds a trait.** Inside a walk, Koota waits with both until the walk ends. So a world has the memory for queries from the start. Koota doesn't wait with making a table larger, so a query does that itself when there are more nodes or links than before, [before it reads any array](src/query/memory.ts). The path searches of a crowd change the state of their agent, so they run in loops over `query(...).toArray()`.
 
 ### Entities as references, measured
@@ -161,7 +175,9 @@ Fields of a trait are separate arrays, and a tuple is one array. That is a choic
 
 ## How the source becomes fast
 
-A [build](src/generate/build-tile.ts) calls Koota systems in order. Each system reads the tables it needs and sizes the ones it writes. For example, [`erodeWalkableArea`](src/compact-heightfield/systems.ts) reads the current span count and passes the arrays to a function that measures distance from obstacles.
+A [build](src/generate/build-tile.ts) calls steps in order. Each step takes the rows it reads and sizes the ones it writes. For example, [`erodeWalkableArea`](src/compact-heightfield/steps.ts) reads the current span count and passes the arrays to a function that measures distance from obstacles.
+
+**A step is wrapped in [`step()`](src/shared/step.ts), so that V8 compiles it by itself.** V8 copies a small function into its caller. The function that builds a tile runs once per tile, which is too rare for V8's optimizing compiler, so a loop that was copied into it stayed in the quick compiler's code: the filter for low ceilings took 4.5 ns per span instead of 0.7, and tiled builds 4 to 14% longer. Koota's `system()` had the same effect without anyone knowing, because every system is called from one place in Koota that V8 can't copy through. `step()` is that one place for plain functions.
 
 Queries and crowd systems pass the nav mesh to ordinary functions. A function can follow links or visit neighbouring cells by index. It reads the arrays it needs for that call.
 

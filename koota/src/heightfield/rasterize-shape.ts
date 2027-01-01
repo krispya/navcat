@@ -1,8 +1,7 @@
-import type { World } from 'koota';
 import { vec3 } from 'math';
+import { type Heightfield, SPAN_MAX_HEIGHT } from './data';
 import type { Column, Shape } from './shapes';
 import { addSpan } from './spans';
-import { Heightfield, SPAN_MAX_HEIGHT } from './traits';
 
 function createColumn(): Column {
     const corners = Array.from({ length: 4 }, vec3.create);
@@ -27,8 +26,8 @@ function moveColumn(column: Column, minX: number, minZ: number, size: number, ba
 }
 
 /** Adds a span to every column of the grid that has a part inside of a shape. */
-export function addShape(world: World, { bounds, intersect }: Shape, area: number, mergeThreshold: number) {
-    const { bounds: b, cellSize, cellHeight, width, height } = world.get(Heightfield)!;
+export function addShape(heightfield: Heightfield, { bounds, intersect }: Shape, area: number, mergeThreshold: number) {
+    const { bounds: b, cellSize, cellHeight, width, height } = heightfield;
     const minX = Math.max(bounds[0], b[0]);
     const minZ = Math.max(bounds[2], b[2]);
     const maxX = Math.min(bounds[3], b[3]);
@@ -53,7 +52,7 @@ export function addShape(world: World, { bounds, intersect }: Shape, area: numbe
             if (min === max) continue;
             min = Math.max(0, Math.min(SPAN_MAX_HEIGHT, min));
             max = Math.max(min + 1, Math.min(SPAN_MAX_HEIGHT, max));
-            addSpan(world, x + z * width, min, max, area, mergeThreshold);
+            addSpan(heightfield, x + z * width, min, max, area, mergeThreshold);
         }
     }
 }

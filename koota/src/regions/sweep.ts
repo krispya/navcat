@@ -1,9 +1,9 @@
-import type { World } from 'koota';
-import { CompactHeightfield, OpenCells, OpenSpans } from '../compact-heightfield/traits';
-import { NULL_AREA } from '../input-mesh/traits';
+import type { BuildLogger } from '../build-log/actions';
+import type { CompactHeightfield } from '../compact-heightfield/data';
+import { NULL_AREA } from '../input-mesh/data';
 import type { int } from '../shared/integers';
+import { BORDER_REGION, type Partition } from './data';
 import { overflow, paintBorders, TOO_MANY_REGIONS } from './partition';
-import { BORDER_REGION, Partition, RegionCounts, RegionScratch, SpanRegions } from './traits';
 
 /** Marks a run of spans that has several regions above it. */
 const SEVERAL = 0xffff;
@@ -12,26 +12,27 @@ const SEVERAL = 0xffff;
  * Assigns regions row by row: each run of connected spans continues the region above it when that is the only one, and the
  * region has no other run below it.
  */
-export function sweepRows(world: World, borderSize: number) {
-    const { width, height } = world.get(CompactHeightfield)!;
-    const { queue: regionAbove, stack: sampleCounts } = world.get(RegionScratch)!.columns;
-    const { spans: samplesBelow } = world.get(RegionCounts)!.columns;
-    const { first: cells } = world.get(OpenCells)!.columns;
-    const { area: areas, neighbours } = world.get(OpenSpans)!.columns;
+export function sweepRows(log: BuildLogger, compact: CompactHeightfield, partition: Partition, borderSize: int) {
+    const { width, height } = compact;
+    const { queue: regionAbove, stack: sampleCounts } = partition.regionScratch.columns;
+    const { spans: samplesBelow } = partition.regionCounts.columns;
+    const { first: cells } = compact.openCells.columns;
+    const { area: areas, neighbours } = compact.openSpans.columns;
     const {
         count: spanCount,
         columns: { region: regions },
-    } = world.get(SpanRegions)!;
+    } = partition.spanRegions;
     regions.fill(0, 0, spanCount);
-    let nextRegion = paintBorders(world, borderSize, regions);
+    let nextRegion = paintBorders(compact, borderSize, regions);
 
     if (width > borderSize * 2) {
         for (let z = borderSize; z < height - borderSize; z++) {
             nextRegion = sweepRow(cells[borderSize + z * width], cells[width - borderSize + z * width], nextRegion);
-            if (nextRegion === TOO_MANY_REGIONS) throw overflow(world);
+            if (nextRegion === TOO_MANY_REGIONS) throw overflow(log);
         }
     }
-    world.set(Partition, { borderSize, maxRegions: nextRegion });
+    partition.borderSize = borderSize;
+    partition.maxRegions = nextRegion;
 
     /**
      * Assigns regions to the spans of a row, from `start` to `end`. Returns the next region id.

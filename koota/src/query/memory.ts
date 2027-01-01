@@ -3,8 +3,9 @@
 import type { World } from 'koota';
 import { takeRow } from '../nav-mesh/rows';
 import { NodesInUse, RowsInUse } from '../nav-mesh/traits';
+import { createRows, i32, reserve as reserveRows } from '../shared/rows';
 import { reserve } from '../shared/tables';
-import { Openings, OpenVisits, Searches, SearchesInUse, SearchPool, VisitSlots, Visits } from './traits';
+import { OpenVisits, Searches, SearchesInUse, SearchPool, VisitSlots, Visits } from './traits';
 
 /** The search for queries that are done right away. Its visits are the first rows, so for this one an index is a row. */
 export const MAIN_SEARCH = 0;
@@ -14,6 +15,18 @@ export function prepareSearches(world: World) {
     reserveSearches(world, 1, 4);
     takeRow(world, SearchesInUse, world.get(Searches)!.columns.nextUnused);
 }
+
+/**
+ * A part of an edge that leads to another tile, ordered along the edge. A query fills and reads them in one go, so every world
+ * uses these.
+ */
+export const openings = createRows({
+    /** from 0 to 255 */
+    min: i32,
+    max: i32,
+    /** the node it leads to, or -1 */
+    to: i32,
+});
 
 /**
  * Makes space for searches that visit every node and link of the nav mesh, which can have more of them than the last time. That
@@ -26,8 +39,7 @@ export function reserveMemory(world: World) {
     if (size > pool.size) reserveSearches(world, pool.count, size);
     // An edge has no more openings than there are links, and a wall on both sides.
     const most = world.get(RowsInUse)!.links + 2;
-    const openings = world.get(Openings)!;
-    if (most > openings.columns.min.length) reserve(openings, most);
+    reserveRows(openings, most);
 }
 
 /** Makes space for `count` searches with at least `size` visits each. */

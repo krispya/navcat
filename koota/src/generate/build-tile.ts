@@ -1,20 +1,21 @@
-// The steps that make a tile, and their order. Each is a system of its own domain.
+// The steps that make a tile, and their order. Each is a function of its own domain.
 
-import type { World } from 'koota';
-import { buildCompactHeightfield, erodeWalkableArea } from '../compact-heightfield/systems';
-import { buildContours } from '../contours/systems';
-import { buildPolyMeshDetail } from '../detail-mesh/systems';
+import type { BuildLogger } from '../build-log/actions';
+import { buildCompactHeightfield, erodeWalkableArea } from '../compact-heightfield/steps';
+import { buildContours } from '../contours/steps';
+import { buildPolyMeshDetail } from '../detail-mesh/steps';
 import {
     filterLedgeSpans,
     filterLowHangingWalkableObstacles,
     filterWalkableLowHeightSpans,
     sortSpans,
-} from '../heightfield/systems';
-import { NULL_AREA, WALKABLE_AREA } from '../input-mesh/traits';
+} from '../heightfield/steps';
+import { NULL_AREA, WALKABLE_AREA } from '../input-mesh/data';
 import { createTile, type TileData } from '../nav-mesh/tile-data';
-import { buildPolyMesh } from '../poly-mesh/systems';
-import { MeshPolys, PolyMesh } from '../poly-mesh/traits';
-import { buildDistanceField, buildRegions } from '../regions/systems';
+import { buildPolyMesh } from '../poly-mesh/steps';
+import { buildDistanceField, buildRegions } from '../regions/steps';
+import type { int } from '../shared/integers';
+import type { Build } from './build';
 import { polyMeshDetailToTileDetail, polyMeshToTilePolys } from './mesh-to-tile';
 import type { NavMeshOptions } from './traits';
 
@@ -26,39 +27,46 @@ export function toVoxels({ walkableRadius, walkableClimb, walkableHeight, cellSi
     };
 }
 
-/** Turns the heightfield into a tile. Returns null when there is no space to walk. */
-export function buildTile(world: World, borderSize: number, x: number, y: number, options: NavMeshOptions): TileData | null {
+/** Turns the heightfield of a build into a tile. Returns null when there is no space to walk. */
+export function buildTile(
+    log: BuildLogger,
+    build: Build,
+    borderSize: int,
+    x: number,
+    y: number,
+    options: NavMeshOptions,
+): TileData | null {
+    const { heightfield, compact, partition, contourSet, polyMesh, detail } = build;
     const { radius, climb, height } = toVoxels(options);
-    sortSpans(world);
-    filterLowHangingWalkableObstacles(world, climb);
-    filterLedgeSpans(world, height, climb);
-    filterWalkableLowHeightSpans(world, height);
+    sortSpans(heightfield);
+    filterLowHangingWalkableObstacles(heightfield, climb);
+    filterLedgeSpans(heightfield, height, climb);
+    filterWalkableLowHeightSpans(heightfield, height);
 
-    buildCompactHeightfield(world, height, climb);
-    erodeWalkableArea(world, radius);
-    buildDistanceField(world);
-    buildRegions(world, borderSize, options.minRegionArea, options.mergeRegionArea);
+    buildCompactHeightfield(log, heightfield, compact, height, climb);
+    erodeWalkableArea(compact, radius);
+    buildDistanceField(compact, partition);
+    buildRegions(log, compact, partition, borderSize, options.minRegionArea, options.mergeRegionArea);
 
-    buildContours(world, options.maxSimplificationError, options.maxEdgeLength);
-    buildPolyMesh(world, options.maxVerticesPerPoly);
-    const { bounds } = world.get(PolyMesh)!;
-    const meshPolys = world.get(MeshPolys)!;
+    buildContours(log, compact, partition, contourSet, options.maxSimplificationError, options.maxEdgeLength);
+    buildPolyMesh(log, contourSet, polyMesh, options.maxVerticesPerPoly);
+    const { meshPolys } = polyMesh;
     if (meshPolys.count === 0) return null;
     const { area, flags } = meshPolys.columns;
     for (let poly = 0; poly < meshPolys.count; poly++) {
         if (area[poly] === WALKABLE_AREA) area[poly] = NULL_AREA;
         if (area[poly] === NULL_AREA) flags[poly] = 1;
     }
-    buildPolyMeshDetail(world, options.detailSampleDistance, options.detailSampleMaxError);
+    buildPolyMeshDetail(log, compact, partition, polyMesh, detail, options.detailSampleDistance, options.detailSampleMaxError);
 
-    const polys = polyMeshToTilePolys(world);
-    return createTile(world, {
+    const polys = polyMeshToTilePolys(polyMesh);
+    return createTile({
         x,
         y,
         layer: 0,
-        bounds,
+        bounds: polyMesh.bounds,
         polys,
-        detail: polyMeshDetailToTileDetail(world, polys),
+        detail: polyMeshDetailToTileDetail(detail, polys),
         cellSize: options.cellSize,
         cellHeight: options.cellHeight,
         walkableHeight: options.walkableHeight,

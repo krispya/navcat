@@ -3,6 +3,7 @@
 import type { Entity, World } from 'koota';
 import { vec2, vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
+import { createRows, i32, reserve as reserveRows } from '../shared/rows';
 import { reserve } from '../shared/tables';
 import { BV, BV_INDEX } from './bv-tree';
 import {
@@ -33,7 +34,6 @@ import {
 import {
     BvNodes,
     Faces,
-    FoundTiles,
     Links,
     Neighbours,
     Nodes,
@@ -93,20 +93,23 @@ function positionKey(x: number, y: number): number {
     return end;
 }
 
+/** The tiles that `collectTiles` found, by their row. A query reads them before it looks again, so every world uses these. */
+export const foundTiles = createRows({ tile: i32 });
+
 /** For adding and removing tiles. Queries use `collectTiles`. */
 function tilesAt(world: World, x: number, y: number): Entity[] {
-    const { tile: found } = world.get(FoundTiles)!.columns;
+    const { tile: found } = foundTiles.columns;
     const { entity, order } = world.get(Tiles)!.columns;
     return Array.from(found.subarray(0, findTiles(world, found, order, x, y, 0)), (row) => entity[row] as Entity);
 }
 
 /**
- * Finds the tiles at every position that a box touches in the xz plane, and puts them in `FoundTiles`. Returns how many.
+ * Finds the tiles at every position that a box touches in the xz plane, and puts them in `foundTiles`. Returns how many.
  *
  * Takes the box and not its four numbers: V8 makes an object of every number that it passes to a function.
  */
 export function collectTiles(world: World, bounds: Box3): number {
-    const { tile: found } = world.get(FoundTiles)!.columns;
+    const { tile: found } = foundTiles.columns;
     const { order } = world.get(Tiles)!.columns;
     const { origin, tileWidth, tileHeight, min, max } = world.get(TileGrid)!;
     const left = Math.max(Math.floor((bounds[0] - origin[0]) / tileWidth), min[0]);
@@ -200,7 +203,8 @@ export function deleteTile(world: World, x: number, y: number, layer: number): T
 
 /** Makes space for `count` tiles, and for queries that touch all of them. */
 function reserveTiles(world: World, count: number) {
-    for (const trait of [Tiles, FoundTiles]) reserve(world.get(trait)!, count);
+    reserve(world.get(Tiles)!, count);
+    reserveRows(foundTiles, count);
 }
 
 /** Copies the geometry of a tile into the tables of the nav mesh. */

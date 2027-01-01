@@ -1,17 +1,16 @@
-import type { World } from 'koota';
 import type { Box3 } from 'math/shapes';
-import { DetailMeshes, DetailTriangles, DetailVertices } from '../detail-mesh/traits';
+import type { DetailMesh } from '../detail-mesh/data';
 import type { TileDetail, TilePolys } from '../nav-mesh/tile-data';
 import { findPolyNeighbours } from '../nav-mesh/tile-polys';
-import { MeshPolys, MeshPolyVertices, MeshVertices, PolyMesh } from '../poly-mesh/traits';
+import type { PolyMesh } from '../poly-mesh/data';
 import { countVertices } from '../poly-mesh/vertices';
 
-/** Copies the polygons of the `PolyMesh`, and finds their neighbours. */
-export function polyMeshToTilePolys(world: World): TilePolys {
-    const { bounds, cellSize, cellHeight, maxVerticesPerPoly, borderSize, width, height } = world.get(PolyMesh)!;
-    const { vertex: polys } = world.get(MeshPolyVertices)!.columns;
-    const { count, columns } = world.get(MeshPolys)!;
-    const { count: vertexCount, columns: meshVertices } = world.get(MeshVertices)!;
+/** Copies the polygons of a poly mesh, and finds their neighbours. */
+export function polyMeshToTilePolys(polyMesh: PolyMesh): TilePolys {
+    const { bounds, cellSize, cellHeight, maxVerticesPerPoly, borderSize, width, height } = polyMesh;
+    const { vertex: polys } = polyMesh.meshPolyVertices.columns;
+    const { count, columns } = polyMesh.meshPolys;
+    const { count: vertexCount, columns: meshVertices } = polyMesh.meshVertices;
     const { position } = meshVertices;
     const starts = new Int32Array(count + 1);
     for (let poly = 0; poly < count; poly++) {
@@ -25,7 +24,7 @@ export function polyMeshToTilePolys(world: World): TilePolys {
 
     // Portals are found on the voxel grid, where the comparisons are exact.
     const portals: Box3 | null = borderSize > 0 ? [0, 0, 0, width, 0, height] : null;
-    const neis = findPolyNeighbours(world, position, vertexCount, starts, indices, portals);
+    const neis = findPolyNeighbours(position, vertexCount, starts, indices, portals);
 
     const vertices = new Float64Array(vertexCount * 3);
     for (let v = 0; v < vertices.length; v += 3) {
@@ -37,11 +36,11 @@ export function polyMeshToTilePolys(world: World): TilePolys {
 }
 
 /** Copies the height detail of the polygons, leaving out the vertices that are also polygon vertices. */
-export function polyMeshDetailToTileDetail(world: World, { starts, indices }: TilePolys): TileDetail {
-    const { count: vertexCount, columns: detailVertices } = world.get(DetailVertices)!;
-    const { count: triangleCount, columns: detailTriangles } = world.get(DetailTriangles)!;
+export function polyMeshDetailToTileDetail(detail: DetailMesh, { starts, indices }: TilePolys): TileDetail {
+    const { count: vertexCount, columns: detailVertices } = detail.detailVertices;
+    const { count: triangleCount, columns: detailTriangles } = detail.detailTriangles;
     const { position } = detailVertices;
-    const meshes = world.get(DetailMeshes)!.columns.range.slice(0, (starts.length - 1) * 4);
+    const meshes = detail.detailMeshes.columns.range.slice(0, (starts.length - 1) * 4);
     const vertices = new Float64Array(vertexCount * 3 - indices.length * 3);
     let end = 0;
     for (let poly = 0; poly < starts.length - 1; poly++) {

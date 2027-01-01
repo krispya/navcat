@@ -1,15 +1,14 @@
-import type { SolidSpans } from '../heightfield/traits';
-import { NULL_AREA } from '../input-mesh/traits';
+import type { Heightfield } from '../heightfield/data';
+import { NULL_AREA } from '../input-mesh/data';
 import { type int, maxInt, minInt } from '../shared/integers';
-import type { ColumnsOf } from '../shared/tables';
-import type { OpenSpans } from './traits';
+import type { CompactHeightfield } from './data';
 
 /** Copies the walkable spans of a row of solid ones, starting at index `span`. Returns the index after the last one. */
 export function copyRow(
     starts: Int32Array,
-    solid: ColumnsOf<typeof SolidSpans>,
+    solid: Heightfield['solidSpans']['columns'],
     cells: Int32Array,
-    open: ColumnsOf<typeof OpenSpans>,
+    open: CompactHeightfield['openSpans']['columns'],
     width: int,
     z: int,
     span: int,
@@ -39,7 +38,7 @@ export const MAX_LAYERS = 0x3f - 1;
 /** Connects the spans of a row with each other and with the next row. Returns the highest layer that was needed. */
 export function connectRow(
     cells: Int32Array,
-    open: ColumnsOf<typeof OpenSpans>,
+    open: CompactHeightfield['openSpans']['columns'],
     width: int,
     height: int,
     z: int,

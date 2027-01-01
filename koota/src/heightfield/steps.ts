@@ -1,19 +1,19 @@
-import { system } from 'koota';
-import { NULL_AREA } from '../input-mesh/traits';
+import { NULL_AREA } from '../input-mesh/data';
 import type { int } from '../shared/integers';
-import type { ColumnsOf } from '../shared/tables';
+import { resize } from '../shared/rows';
+import { step } from '../shared/step';
+import { type Heightfield, MAX_HEIGHT } from './data';
 import { NO_SPAN, SPAN, SPAN_AREA, SPAN_MAX, SPAN_MIN } from './spans';
-import { Cells, Heightfield, MAX_HEIGHT, SlotPool, SolidSlots, SolidSpans } from './traits';
 
 /** Sorts the spans of the heightfield by cell, for the filters. */
-export const sortSpans = system((world) => {
-    const { width, height } = world.get(Heightfield)!;
-    const spans = world.get(SolidSpans)!;
+export const sortSpans = step(function sortSpans(heightfield: Heightfield) {
+    const { width, height } = heightfield;
+    const spans = heightfield.solidSpans;
     // Merged spans leave some slots unused, so there can be fewer in the end.
-    spans.resize(world.get(SlotPool)!.end / SPAN);
+    resize(spans, heightfield.slotPool.end / SPAN);
     const cells = width * height;
-    const { slot, solid } = world.get(Cells)!.columns;
-    const { span: slots } = world.get(SolidSlots)!.columns;
+    const { slot, solid } = heightfield.cells.columns;
+    const { span: slots } = heightfield.solidSlots.columns;
     const { min, max, ceiling, area } = spans.columns;
     let count = 0;
     for (let cell = 0; cell < cells; cell++) {
@@ -30,18 +30,21 @@ export const sortSpans = system((world) => {
         }
     }
     solid[cells] = count;
-    spans.resize(count);
+    resize(spans, count);
 });
 
 /**
  * Makes spans walkable when there is a walkable span within `walkableClimb` just below, so that agents can step over curbs
  * and low obstacles.
  */
-export const filterLowHangingWalkableObstacles = system((world, walkableClimb: number) => {
+export const filterLowHangingWalkableObstacles = step(function filterLowHangingWalkableObstacles(
+    heightfield: Heightfield,
+    walkableClimb: int,
+) {
     const {
         count,
         columns: { max: maxs, ceiling: ceilings, area: areas },
-    } = world.get(SolidSpans)!;
+    } = heightfield.solidSpans;
     // The state of the span below before any change, so that marks don't move up a stack of obstacles. `NULL_AREA` for
     // the first span of a column.
     let areaBelow = NULL_AREA;
@@ -59,16 +62,20 @@ export const filterLowHangingWalkableObstacles = system((world, walkableClimb: n
 });
 
 /** Makes spans next to a drop higher than `walkableClimb` unwalkable. */
-export const filterLedgeSpans = system((world, walkableHeight: number, walkableClimb: number) => {
-    const { width, height } = world.get(Heightfield)!;
-    const { solid: starts } = world.get(Cells)!.columns;
-    const spans = world.get(SolidSpans)!.columns;
+export const filterLedgeSpans = step(function filterLedgeSpans(
+    heightfield: Heightfield,
+    walkableHeight: int,
+    walkableClimb: int,
+) {
+    const { width, height } = heightfield;
+    const { solid: starts } = heightfield.cells.columns;
+    const spans = heightfield.solidSpans.columns;
     for (let z = 0; z < height; z++) filterRow(starts, spans, width, height, z, walkableHeight, walkableClimb);
 });
 
 function filterRow(
     starts: Int32Array,
-    solid: ColumnsOf<typeof SolidSpans>,
+    solid: Heightfield['solidSpans']['columns'],
     width: int,
     height: int,
     z: int,
@@ -135,11 +142,14 @@ function filterRow(
 }
 
 /** Makes spans with less than `walkableHeight` of space above them unwalkable. */
-export const filterWalkableLowHeightSpans = system((world, walkableHeight: number) => {
+export const filterWalkableLowHeightSpans = step(function filterWalkableLowHeightSpans(
+    heightfield: Heightfield,
+    walkableHeight: int,
+) {
     const {
         count,
         columns: { max: maxs, ceiling: ceilings, area: areas },
-    } = world.get(SolidSpans)!;
+    } = heightfield.solidSpans;
     // Without a branch, because the heights are hard to predict.
     for (let i = 0; i < count; i++) areas[i] &= -+(ceilings[i] - maxs[i] >= walkableHeight);
 });

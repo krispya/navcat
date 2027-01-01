@@ -1,11 +1,10 @@
 // The spans of a heightfield while shapes are added, as a linked list for each cell.
 
-import type { TraitRecord, World } from 'koota';
 import type { int } from '../shared/integers';
-import { reserve } from '../shared/tables';
-import { Cells, SlotPool, SolidSlots } from './traits';
+import { reserve } from '../shared/rows';
+import type { Heightfield } from './data';
 
-/** Integers per span in `SolidSlots.span`. */
+/** Integers per span in `solidSlots.span`. */
 export const SPAN = 4;
 export const SPAN_MIN = 1;
 export const SPAN_MAX = 2;
@@ -17,19 +16,18 @@ export const NO_SPAN = 0;
  * Adds a span to the cell `x + z * width`, and merges it with every span it touches. The higher area wins when the tops are
  * within `mergeThreshold` of each other.
  */
-export function addSpan(world: World, cell: number, min: number, max: number, area: number, mergeThreshold: number) {
-    const slots = world.get(SolidSlots)!;
-    const pool = world.get(SlotPool)!;
+export function addSpan(heightfield: Heightfield, cell: number, min: number, max: number, area: number, mergeThreshold: number) {
+    const slots = heightfield.solidSlots;
+    const pool = heightfield.slotPool;
     reserve(slots, pool.end / SPAN + 1);
-    insertSpan(world.get(Cells)!.columns.slot, slots.columns.span, pool, cell, min, max, area, mergeThreshold);
-    world.set(SlotPool, pool);
+    insertSpan(heightfield.cells.columns.slot, slots.columns.span, pool, cell, min, max, area, mergeThreshold);
 }
 
-/** Insert a span after reserving space for it. Changes `pool`, which the caller writes back to the world. */
+/** Insert a span after reserving space for it. Changes `pool`. */
 export function insertSpan(
     cells: Int32Array,
     spans: Int32Array,
-    pool: TraitRecord<typeof SlotPool>,
+    pool: Heightfield['slotPool'],
     cell: int,
     min: int,
     max: int,

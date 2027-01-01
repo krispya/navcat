@@ -110,17 +110,6 @@ export const VisitSlots = trait([
     },
 ]);
 
-/** A part of an edge that leads to another tile. They are ordered along the edge. */
-export const Openings = trait([
-    {
-        /** from 0 to 255 */
-        min: i32(0),
-        max: i32(0),
-        /** the node it leads to, or -1 */
-        to: i32(0),
-    },
-]);
-
 // --- world traits ---
 
 /** How much space the searches have. */

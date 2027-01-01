@@ -21,7 +21,6 @@ import {
     findPath,
     generateActions,
     getFlags,
-    heightfieldActions,
     InProgress,
     isValid,
     Motion,
@@ -38,12 +37,15 @@ import {
     updateCrowd,
     Walking,
 } from '../src';
-import { OpenSpans, SpanScratch } from '../src/compact-heightfield/traits';
-import { sortSpans } from '../src/heightfield/systems';
-import { Cells, SolidSpans } from '../src/heightfield/traits';
+import { buildLogActions } from '../src/build-log/actions';
+import { createCompactHeightfield } from '../src/compact-heightfield/data';
+import { createHeightfield } from '../src/heightfield/data';
+import { addSpan, rasterizeTriangles, resetHeightfield } from '../src/heightfield/rasterize';
+import { sortSpans } from '../src/heightfield/steps';
 import { ANY_FILTER } from '../src/nav-mesh/filter';
 import { Links, Node, Nodes, Points, Tiles } from '../src/nav-mesh/traits';
 import { Visits } from '../src/query/traits';
+import { resize } from '../src/shared/rows';
 import { nameNodes } from './names';
 import { Sections } from './parity';
 import { getTileData, recordNavMesh } from './queries';
@@ -116,18 +118,17 @@ test('resetting a world drops its nav mesh and the next build uses the new table
     world.destroy();
 });
 
-test('a heightfield keeps its spans when its tables grow', () => {
-    const world = createWorld();
+test('a heightfield keeps its spans when its rows grow', () => {
+    const heightfield = createHeightfield();
     const size = 64;
     const layers = 70;
-    const { createHeightfield, addSpan } = heightfieldActions(world);
-    createHeightfield(size, size, [0, 0, 0, size, layers * 2, size], 1, 1);
+    resetHeightfield(heightfield, size, size, [0, 0, 0, size, layers * 2, size], 1, 1);
     for (let layer = 0; layer < layers; layer++) {
-        for (let cell = 0; cell < size * size; cell++) addSpan(cell, layer * 2, layer * 2 + 1, 1 + (layer & 1), 1);
+        for (let cell = 0; cell < size * size; cell++) addSpan(heightfield, cell, layer * 2, layer * 2 + 1, 1 + (layer & 1), 1);
     }
-    sortSpans(world);
-    const { solid: cells } = world.get(Cells)!.columns;
-    const { min, max, area } = world.get(SolidSpans)!.columns;
+    sortSpans(heightfield);
+    const { solid: cells } = heightfield.cells.columns;
+    const { min, max, area } = heightfield.solidSpans.columns;
     expect(cells[size * size]).toBe(size * size * layers);
     for (const cell of [0, 1, size * size - 1]) {
         expect(cells[cell]).toBe(cell * layers);
@@ -136,39 +137,37 @@ test('a heightfield keeps its spans when its tables grow', () => {
             expect([min[span], max[span], area[span]]).toEqual([layer * 2, layer * 2 + 1, 1 + (layer & 1)]);
         }
     }
-    world.destroy();
 });
 
-test('rasterization keeps every layer when the slot table grows mid-batch', () => {
+test('rasterization keeps every layer when the slots grow mid-batch', () => {
     const world = createWorld();
+    const heightfield = createHeightfield();
     const layers = 80;
-    const { createHeightfield, rasterizeTriangles } = heightfieldActions(world);
-    createHeightfield(1, 1, [0, 0, 0, 1, layers * 3, 1], 1, 1);
+    resetHeightfield(heightfield, 1, 1, [0, 0, 0, 1, layers * 3, 1], 1, 1);
     const positions: number[] = [];
     for (let layer = layers - 1; layer >= 0; layer--) {
         const y = layer * 3;
         positions.push(0, y, 0, 0, y, 1, 1, y, 0);
     }
     const indices = Array.from({ length: layers * 3 }, (_, i) => i);
-    rasterizeTriangles(positions, indices, new Uint8Array(layers).fill(1), 1);
-    sortSpans(world);
+    rasterizeTriangles(buildLogActions(world), heightfield, positions, indices, new Uint8Array(layers).fill(1), 1);
+    sortSpans(heightfield);
 
-    expect(world.get(Cells)!.columns.solid[1]).toBe(layers);
-    const { min, max } = world.get(SolidSpans)!.columns;
+    expect(heightfield.cells.columns.solid[1]).toBe(layers);
+    const { min, max } = heightfield.solidSpans.columns;
     for (let i = 0; i < layers; i++) expect([min[i], max[i]]).toEqual([i * 3, i * 3 + 1]);
     world.destroy();
 });
 
-test('erosion visits only the active spans when the world reuses a larger scratch table', () => {
-    const world = createWorld();
-    const spans = world.get(OpenSpans)!;
-    const scratch = world.get(SpanScratch)!;
-    scratch.resize(100);
+test('erosion visits only the active spans when a build reuses larger scratch rows', () => {
+    const compact = createCompactHeightfield();
+    const { openSpans: spans, spanScratch: scratch } = compact;
+    resize(scratch, 100);
     for (const count of [4, 100, 3]) {
-        spans.resize(count);
+        resize(spans, count);
         spans.columns.area.fill(1, 1, count);
         scratch.columns.value.fill(-1);
-        erodeWalkableArea(world, 1);
+        erodeWalkableArea(compact, 1);
 
         // These isolated spans all touch a boundary. Row zero represents a missing neighbour.
         expect(spans.columns.area.slice(0, count)).toEqual(new Uint8Array(count));
@@ -176,7 +175,6 @@ test('erosion visits only the active spans when the world reuses a larger scratc
         expect(scratch.columns.value.slice(1, count)).toEqual(new Float64Array(count - 1));
         if (count < scratch.count) expect(scratch.columns.value[count]).toBe(-1);
     }
-    world.destroy();
 });
 
 test('searches fail when their nav mesh is replaced', () => {

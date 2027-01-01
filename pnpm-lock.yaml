@@ -105,8 +105,8 @@ importers:
   koota:
     dependencies:
       koota:
-        specifier: 0.7.0-canary.b8afb79
-        version: 0.7.0-canary.b8afb79(vite@8.4.6)
+        specifier: 0.7.0-canary.cde2e8b
+        version: 0.7.0-canary.cde2e8b(vite@8.4.6)
       math:
         specifier: ^0.2.0
         version: 0.2.0
@@ -2693,8 +2693,8 @@ packages:
     engines: {'0': node >= 0.2.0}
     dev: true
 
-  /koota@0.7.0-canary.b8afb79(vite@8.4.6):
-    resolution: {integrity: sha512-X8DyOqCaVOZAFg1qIatM/Ksc9b0cLRKiPnvJyybcoKmaj/p5RZJq+dcLIaAcELowT0zoGp1FbUIsr7FGRChF/A==}
+  /koota@0.7.0-canary.cde2e8b(vite@8.4.6):
+    resolution: {integrity: sha512-VytxGHftn1+eZQLw6a+UjB+SSK3w6xpiLpY4iHc7D1Cy7KCX1avTvO1ubqLCjR0OfOyTWC+kc1uF4inIqFUfFQ==}
     peerDependencies:
       '@types/react': '>=18.0.0'
       react: '>=18.0.0'

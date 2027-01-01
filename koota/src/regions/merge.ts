@@ -1,19 +1,18 @@
 // Regions as a graph: what is next to, above and below each of them, to merge the small ones.
 
-import type { World } from 'koota';
-import { buildLogActions } from '../build-log/actions';
-import { CompactHeightfield, OpenCells, OpenSpans } from '../compact-heightfield/traits';
+import type { BuildLogger } from '../build-log/actions';
+import type { CompactHeightfield } from '../compact-heightfield/data';
 import type { int } from '../shared/integers';
-import type { ColumnsOf } from '../shared/tables';
-import { BORDER_REGION, Partition, RegionCounts, RegionScratch, Regions, SpanRegions } from './traits';
+import { resize } from '../shared/rows';
+import { BORDER_REGION, type Partition } from './data';
 
-export type RegionColumns = ColumnsOf<typeof Regions>;
+export type RegionColumns = Partition['regions']['columns'];
 
 /** Forgets the regions of the last build, and starts with `count` ones. */
-export function resetRegions(world: World, count: number): RegionColumns {
-    const regions = world.get(Regions)!;
-    regions.resize(0);
-    regions.resize(count);
+export function resetRegions(partition: Partition, count: number): RegionColumns {
+    const regions = partition.regions;
+    resize(regions, 0);
+    resize(regions, count);
     const { id } = regions.columns;
     for (let r = 0; r < count; r++) id[r] = r;
     return regions.columns;
@@ -88,26 +87,38 @@ function removeAdjacentDuplicates(list: number[], minLength: number) {
 }
 
 /** Removes the small regions, or merges them with others. */
-export function mergeAndFilterRegions(world: World, minRegionArea: number, mergeRegionArea: number) {
-    const count = world.get(Partition)!.maxRegions + 1;
-    const regions = resetRegions(world, count);
-    findConnections(world, regions, count);
+export function mergeAndFilterRegions(
+    log: BuildLogger,
+    compact: CompactHeightfield,
+    partition: Partition,
+    minRegionArea: int,
+    mergeRegionArea: int,
+) {
+    const count = partition.maxRegions + 1;
+    const regions = resetRegions(partition, count);
+    findConnections(log, compact, partition, regions, count);
     removeSmallRegions(regions, count, minRegionArea);
     mergeSmallRegions(regions, count, mergeRegionArea);
-    compressRegionIds(world, regions, count);
+    compressRegionIds(partition, regions, count);
 }
 
 /** Finds the size, the neighbours and the floors of each region. */
-function findConnections(world: World, regions: RegionColumns, count: number) {
-    const { width, height } = world.get(CompactHeightfield)!;
-    const { first: cells } = world.get(OpenCells)!.columns;
-    const { queue } = world.get(RegionScratch)!.columns;
+function findConnections(
+    log: BuildLogger,
+    compact: CompactHeightfield,
+    partition: Partition,
+    regions: RegionColumns,
+    count: number,
+) {
+    const { width, height } = compact;
+    const { first: cells } = compact.openCells.columns;
+    const { queue } = partition.regionScratch.columns;
     const {
         count: spanCount,
         columns: { area: areas, neighbours },
-    } = world.get(OpenSpans)!;
-    const { region: ids } = world.get(SpanRegions)!.columns;
-    const { spans: regionCounts, start: regionStarts } = world.get(RegionCounts)!.columns;
+    } = compact.openSpans;
+    const { region: ids } = partition.spanRegions.columns;
+    const { spans: regionCounts, start: regionStarts } = partition.regionCounts.columns;
     regionCounts.fill(0, 0, count);
     regionStarts.fill(0, 0, count);
     // Spans without a region have no outline.
@@ -122,7 +133,7 @@ function findConnections(world: World, regions: RegionColumns, count: number) {
         if (regionCounts[id] === 0) continue;
         const start = regionStarts[id] - 1;
         regions.area[id] = areas[start >> 2];
-        walkContour(world, ids, neighbours, start >> 2, start & 3, regions.connections[id]);
+        walkContour(log, ids, neighbours, start >> 2, start & 3, regions.connections[id]);
     }
 
     findFloors(cells, ids, queue, stacks, count, regions.floors, regions.overlaps);
@@ -130,7 +141,7 @@ function findConnections(world: World, regions: RegionColumns, count: number) {
 
 /**
  * Counts the spans of each region, and finds a span and a direction where each region ends: 1 plus 4 times the span plus
- * the direction, in `RegionCounts.start`.
+ * the direction, in `regionCounts.start`.
  */
 function scanRegions(regions: Uint16Array, neighbours: Int32Array, regionCounts: Int32Array, regionStarts: Int32Array, end: int) {
     // Spans next to each other mostly have the same region. Adding 1 to its count in memory for each of them would make
@@ -186,7 +197,14 @@ export function findStacks(
 }
 
 /** Collects the regions around the contour that starts at a span. */
-function walkContour(world: World, regions: Uint16Array, neighbours: Int32Array, start: int, startDir: int, contour: number[]) {
+function walkContour(
+    log: BuildLogger,
+    regions: Uint16Array,
+    neighbours: Int32Array,
+    start: int,
+    startDir: int,
+    contour: number[],
+) {
     // The walk never leaves the region of the span it starts at.
     const own = regions[start];
     const first = (start << 2) + startDir;
@@ -214,7 +232,7 @@ function walkContour(world: World, regions: Uint16Array, neighbours: Int32Array,
             dir = (dir + 1) & 3; // rotate clockwise
         } else {
             if (n === 0) {
-                buildLogActions(world).warn('walkContour: a neighbour is not connected');
+                log.warn('walkContour: a neighbour is not connected');
                 return;
             }
             i = n;
@@ -263,7 +281,7 @@ function findFloors(
 }
 
 /** Removes groups of connected regions that are too small. */
-function removeSmallRegions({ id, spanCount, isVisited, connections }: RegionColumns, count: number, minRegionArea: number) {
+function removeSmallRegions({ id, spanCount, isVisited, connections }: RegionColumns, count: number, minRegionArea: int) {
     const stack: number[] = [];
     const group: number[] = [];
     for (let start = 0; start < count; start++) {
@@ -295,7 +313,7 @@ function removeSmallRegions({ id, spanCount, isVisited, connections }: RegionCol
     }
 }
 
-function mergeSmallRegions(regions: RegionColumns, count: number, mergeRegionArea: number) {
+function mergeSmallRegions(regions: RegionColumns, count: number, mergeRegionArea: int) {
     // `members` has the regions that were merged into a region, and `referrers` the ones that have it as a neighbour or floor.
     // A merge only has to update those.
     const { id, spanCount, connections, floors, members, referrers } = regions;
@@ -352,8 +370,8 @@ function mergeSmallRegions(regions: RegionColumns, count: number, mergeRegionAre
 }
 
 /** Renumbers the regions without gaps, and gives the spans the new ids. */
-export function compressRegionIds(world: World, { id }: RegionColumns, count: number) {
-    const { spans: newIds, newId: regionIds } = world.get(RegionCounts)!.columns;
+export function compressRegionIds(partition: Partition, { id }: RegionColumns, count: number) {
+    const { spans: newIds, newId: regionIds } = partition.regionCounts.columns;
     newIds.fill(0, 0, count);
     let last = 0;
     for (let r = 0; r < count; r++) {
@@ -361,13 +379,13 @@ export function compressRegionIds(world: World, { id }: RegionColumns, count: nu
         if (newIds[id[r]] === 0) newIds[id[r]] = ++last;
         id[r] = newIds[id[r]];
     }
-    world.set(Partition, { maxRegions: last });
+    partition.maxRegions = last;
 
     for (let r = 0; r < count; r++) regionIds[r] = id[r];
     const {
         count: spanCount,
         columns: { region: regions },
-    } = world.get(SpanRegions)!;
+    } = partition.spanRegions;
     for (let i = 1; i < spanCount; i++) {
         const region = regions[i];
         if ((region & BORDER_REGION) === 0) regions[i] = regionIds[region];

@@ -1,23 +1,22 @@
-import type { World } from 'koota';
 import type { int } from '../shared/integers';
 import { next, previous, turn } from '../shared/planar';
-import { type ColumnsOf, reserve } from '../shared/tables';
-import { MergePolys, MergePolyVertices, Merges, MeshVertices } from './traits';
+import { reserve } from '../shared/rows';
+import type { PolyMesh } from './data';
 import { NO_VERTEX } from './vertices';
 
 const MIN_POLYS = 1024;
 
 /** Makes space to merge `count` triangles. */
-export function reservePolys(world: World, count: number, maxVertices: number) {
+export function reservePolys(polyMesh: PolyMesh, count: number, maxVertices: number) {
     const polys = Math.max(MIN_POLYS, count);
-    reserve(world.get(MergePolys)!, polys);
-    reserve(world.get(MergePolyVertices)!, polys * maxVertices);
-    reserve(world.get(Merges)!, polys * 2);
+    reserve(polyMesh.mergePolys, polys);
+    reserve(polyMesh.mergePolyVertices, polys * maxVertices);
+    reserve(polyMesh.merges, polys * 2);
 }
 
 export function setTriangle(
-    { vertexCount: counts }: ColumnsOf<typeof MergePolys>,
-    { vertex: polys }: ColumnsOf<typeof MergePolyVertices>,
+    { vertexCount: counts }: PolyMesh['mergePolys']['columns'],
+    { vertex: polys }: PolyMesh['mergePolyVertices']['columns'],
     poly: int,
     maxVertices: int,
     a: int,
@@ -36,14 +35,14 @@ export function setTriangle(
  * Merges triangles into larger convex polygons, along the longest shared edges first.
  *
  * Set the triangles, and call `mergePolys` with how many there are and the most vertices that a polygon can have. It returns the
- * number of `MergePolys` that are left. `onMerge(a, b)` is called when polygon `b` was merged into `a` and replaced by the last one.
+ * number of `mergePolys` that are left. `onMerge(a, b)` is called when polygon `b` was merged into `a` and replaced by the last one.
  */
-export function mergePolys(world: World, count: int, maxVertices: int, onMerge?: (a: number, b: number) => void): number {
-    const { vertexCount: counts } = world.get(MergePolys)!.columns;
-    const { vertex: polys, merged } = world.get(MergePolyVertices)!.columns;
-    const { position: vertices } = world.get(MeshVertices)!.columns;
-    // There can be more merges than there is space for. The table gets new arrays then, but its `columns` stay the same object.
-    const table = world.get(Merges)!;
+export function mergePolys(polyMesh: PolyMesh, count: int, maxVertices: int, onMerge?: (a: number, b: number) => void): number {
+    const { vertexCount: counts } = polyMesh.mergePolys.columns;
+    const { vertex: polys, merged } = polyMesh.mergePolyVertices.columns;
+    const { position: vertices } = polyMesh.meshVertices.columns;
+    // There can be more merges than there is space for. The rows get new arrays then, but its `columns` stay the same object.
+    const table = polyMesh.merges;
     const merges = table.columns;
     let mergeCount = 0;
 

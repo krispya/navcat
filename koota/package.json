@@ -14,7 +14,7 @@
         "typecheck": "tsc --noEmit"
     },
     "dependencies": {
-        "koota": "0.7.0-canary.b8afb79",
+        "koota": "0.7.0-canary.cde2e8b",
         "math": "^0.2.0"
     },
     "devDependencies": {

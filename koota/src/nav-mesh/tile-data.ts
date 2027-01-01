@@ -1,7 +1,6 @@
-import type { World } from 'koota';
 import type { Box3 } from 'math/shapes';
-import { BV_LIMIT, buildBvTree } from './bv-tree';
-import { BvItems } from './traits';
+import { resize } from '../shared/rows';
+import { BV_LIMIT, buildBvTree, bvItems } from './bv-tree';
 
 /** Marks an edge on the side of the tile. The low bits have the side: 0 is +x, 2 is +z, 4 is -x and 6 is -z. */
 export const EXTERNAL_EDGE = 0x40000000;
@@ -125,7 +124,7 @@ const EDGE_FROM = [2, 0, 1];
 const EDGE_TO = [0, 1, 2];
 
 /** Prepares a tile. This can be stored, or sent to another thread, and then be added to a nav mesh with `addTile`. */
-export function createTile(world: World, params: TileParams): TileData {
+export function createTile(params: TileParams): TileData {
     const { polys: source, detail, bounds, ...rest } = params;
     const { starts, indices, neis, vertices } = source;
     const polyCount = starts.length - 1;
@@ -171,9 +170,8 @@ export function createTile(world: World, params: TileParams): TileData {
     const polys = i32(polyCount * POLY);
     const portals = i32(portalCount * 3);
     const triangles = new Uint8Array(buffer, offset, detail.triangles.length);
-    const items = world.get(BvItems)!;
-    items.resize(polyCount);
-    const { bounds: boxes } = items.columns;
+    resize(bvItems, polyCount);
+    const { bounds: boxes } = bvItems.columns;
     // Usually the units of the bounding volumes are cells.
     const size = Math.max(bounds[3] - bounds[0], bounds[4] - bounds[1], bounds[5] - bounds[2]);
     const quantFactor = Math.min(1 / params.cellSize, (BV_LIMIT - 2) / size);
@@ -286,7 +284,7 @@ export function createTile(world: World, params: TileParams): TileData {
         portals,
         slabs,
         quantFactor,
-        bvTree: buildBvTree(world),
+        bvTree: buildBvTree(),
     };
 }
 

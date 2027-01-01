@@ -1,6 +1,5 @@
-import type { World } from 'koota';
 import type { int } from '../shared/integers';
-import { Contours, ContourVertices } from './traits';
+import type { ContourSet } from './data';
 
 /** Integers per vertex of a contour: x, y and z in voxels, and what is across the edge that starts there. */
 export const VERTEX = 4;
@@ -19,8 +18,8 @@ export function isBefore(vertices: Int32Array, a: int, b: int): boolean {
 }
 
 /** The vertices of a contour, as a view of the column. */
-export function getVertices(world: World, contour: number): Int32Array {
-    const { start, count } = world.get(Contours)!.columns;
-    const { point } = world.get(ContourVertices)!.columns;
+export function getVertices(contourSet: ContourSet, contour: number): Int32Array {
+    const { start, count } = contourSet.contours.columns;
+    const { point } = contourSet.contourVertices.columns;
     return point.subarray(start[contour] * VERTEX, (start[contour] + count[contour]) * VERTEX);
 }

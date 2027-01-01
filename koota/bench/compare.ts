@@ -11,23 +11,23 @@ import { bench, MEASURE, median, only, print, quick, WARMUP } from '../../rust/b
 import { createBoxes, createRandom, loadNavTest, type Scene } from '../../rust/tests/parity/scenes';
 import { ObstacleAvoidance, Separation } from '../src/avoidance/traits';
 import { buildLogActions } from '../src/build-log/actions';
-import { buildCompactHeightfield, erodeWalkableArea } from '../src/compact-heightfield/systems';
-import { buildContours } from '../src/contours/systems';
+import { buildCompactHeightfield, erodeWalkableArea } from '../src/compact-heightfield/steps';
+import { buildContours } from '../src/contours/steps';
 import { crowdActions } from '../src/crowd/actions';
 import { Motion } from '../src/crowd/traits';
-import { buildPolyMeshDetail } from '../src/detail-mesh/systems';
-import { DetailVertices } from '../src/detail-mesh/traits';
+import { buildPolyMeshDetail } from '../src/detail-mesh/steps';
 import { generateActions } from '../src/generate/actions';
+import { createBuild } from '../src/generate/build';
 import { polyMeshDetailToTileDetail, polyMeshToTilePolys } from '../src/generate/mesh-to-tile';
 import type { NavMeshOptions } from '../src/generate/traits';
-import { heightfieldActions } from '../src/heightfield/actions';
 import { calculateGridSize } from '../src/heightfield/grid';
+import { rasterizeTriangles, resetHeightfield } from '../src/heightfield/rasterize';
 import {
     filterLedgeSpans,
     filterLowHangingWalkableObstacles,
     filterWalkableLowHeightSpans,
     sortSpans,
-} from '../src/heightfield/systems';
+} from '../src/heightfield/steps';
 import { calculateMeshBounds, markWalkableTriangles } from '../src/input-mesh/triangles';
 import { navMeshActions } from '../src/nav-mesh/actions';
 import {
@@ -40,8 +40,7 @@ import {
 import { DEFAULT_FILTER } from '../src/nav-mesh/filter';
 import { createTile } from '../src/nav-mesh/tile-data';
 import { Nodes, NodesInUse } from '../src/nav-mesh/traits';
-import { buildPolyMesh } from '../src/poly-mesh/systems';
-import { PolyMesh } from '../src/poly-mesh/traits';
+import { buildPolyMesh } from '../src/poly-mesh/steps';
 import { queryActions } from '../src/query/actions';
 import { createWallSegments, findLocalNeighbourhood, getWallSegments } from '../src/query/neighbourhood';
 import { createNodePath, findNodePath } from '../src/query/node-path';
@@ -51,7 +50,7 @@ import { createRaycastResult, raycast } from '../src/query/raycast';
 import { createStraightPath, findStraightPath, type PathPoints } from '../src/query/straight-path';
 import { createSurfaceMove, moveAlongSurface } from '../src/query/surface';
 import { InProgress } from '../src/query/traits';
-import { buildDistanceField, buildLayerRegions, buildRegions, buildRegionsMonotone } from '../src/regions/systems';
+import { buildDistanceField, buildLayerRegions, buildRegions, buildRegionsMonotone } from '../src/regions/steps';
 import { updateCrowd } from '../src/schedule';
 import { createRefList } from '../src/shared/lists';
 import { createWorld } from '../src/world';
@@ -90,7 +89,8 @@ const benchSteps = (scene: string, { positions, indices }: Scene) => {
     if (!name.startsWith(only) && !only.startsWith(name)) return;
     const o = options;
     const world = createWorld();
-    const { createHeightfield, rasterizeTriangles } = heightfieldActions(world);
+    const log = buildLogActions(world);
+    const { heightfield, compact, partition, contourSet, polyMesh, detail } = createBuild();
     const { createNavMesh, addTile } = navMeshActions(world);
     const steps = new Map<string, number[]>();
     let check = 0;
@@ -109,43 +109,47 @@ const benchSteps = (scene: string, { positions, indices }: Scene) => {
             else steps.set(step, [ms]);
             return result;
         }
-        buildLogActions(world).clearLogs();
+        log.clearLogs();
         const b = calculateMeshBounds([0, 0, 0, 0, 0, 0], positions, indices);
         const [w, h] = calculateGridSize(b, o.cellSize);
         const areas = new Uint8Array(indices.length / 3);
         time('mark walkable triangles', () => markWalkableTriangles(positions, indices, areas, 45));
         time('rasterize triangles', () => {
-            createHeightfield(w, h, b, o.cellSize, o.cellHeight);
-            rasterizeTriangles(positions, indices, areas, 4);
+            resetHeightfield(heightfield, w, h, b, o.cellSize, o.cellHeight);
+            rasterizeTriangles(log, heightfield, positions, indices, areas, 4);
         });
         time('filter spans', () => {
-            sortSpans(world);
-            filterLowHangingWalkableObstacles(world, 4);
-            filterLedgeSpans(world, 2, 4);
-            filterWalkableLowHeightSpans(world, 2);
+            sortSpans(heightfield);
+            filterLowHangingWalkableObstacles(heightfield, 4);
+            filterLedgeSpans(heightfield, 2, 4);
+            filterWalkableLowHeightSpans(heightfield, 2);
         });
-        time('build compact heightfield', () => buildCompactHeightfield(world, 2, 4));
-        time('erode walkable area', () => erodeWalkableArea(world, 1));
-        time('regions: monotone', () => buildRegionsMonotone(world, 0, o.minRegionArea, o.mergeRegionArea));
-        time('regions: layers', () => buildLayerRegions(world, 0, o.minRegionArea));
-        time('build distance field', () => buildDistanceField(world));
-        time('regions: watershed', () => buildRegions(world, 0, o.minRegionArea, o.mergeRegionArea));
-        time('build contours', () => buildContours(world, o.maxSimplificationError, o.maxEdgeLength));
-        time('build poly mesh', () => buildPolyMesh(world, o.maxVerticesPerPoly));
-        time('build detail mesh', () => buildPolyMeshDetail(world, o.detailSampleDistance, o.detailSampleMaxError));
+        time('build compact heightfield', () => buildCompactHeightfield(log, heightfield, compact, 2, 4));
+        time('erode walkable area', () => erodeWalkableArea(compact, 1));
+        time('regions: monotone', () => buildRegionsMonotone(log, compact, partition, 0, o.minRegionArea, o.mergeRegionArea));
+        time('regions: layers', () => buildLayerRegions(log, compact, partition, 0, o.minRegionArea));
+        time('build distance field', () => buildDistanceField(compact, partition));
+        time('regions: watershed', () => buildRegions(log, compact, partition, 0, o.minRegionArea, o.mergeRegionArea));
+        time('build contours', () =>
+            buildContours(log, compact, partition, contourSet, o.maxSimplificationError, o.maxEdgeLength),
+        );
+        time('build poly mesh', () => buildPolyMesh(log, contourSet, polyMesh, o.maxVerticesPerPoly));
+        time('build detail mesh', () =>
+            buildPolyMeshDetail(log, compact, partition, polyMesh, detail, o.detailSampleDistance, o.detailSampleMaxError),
+        );
         // Rust drops the nav mesh of the run before after its last step, so clearing it isn't part of this one either.
         createNavMesh([b[0], b[1], b[2]], b[3] - b[0], b[5] - b[2]);
         time('build and add tile', () => {
-            const polys = polyMeshToTilePolys(world);
+            const polys = polyMeshToTilePolys(polyMesh);
             createNavMesh([b[0], b[1], b[2]], b[3] - b[0], b[5] - b[2]);
             addTile(
-                createTile(world, {
+                createTile({
                     x: 0,
                     y: 0,
                     layer: 0,
-                    bounds: world.get(PolyMesh)!.bounds,
+                    bounds: polyMesh.bounds,
                     polys,
-                    detail: polyMeshDetailToTileDetail(world, polys),
+                    detail: polyMeshDetailToTileDetail(detail, polys),
                     cellSize: o.cellSize,
                     cellHeight: o.cellHeight,
                     walkableHeight: o.walkableHeight,
@@ -153,7 +157,7 @@ const benchSteps = (scene: string, { positions, indices }: Scene) => {
                     walkableClimb: o.walkableClimb,
                 }),
             );
-            check = world.get(NodesInUse)!.count * 1e6 + world.get(DetailVertices)!.count;
+            check = world.get(NodesInUse)!.count * 1e6 + detail.detailVertices.count;
         });
     }
     for (const [step, times] of steps) print(name + step, median(times), check);

@@ -8,6 +8,7 @@ import { createWallSegments, findLocalNeighbourhood } from '../query/neighbourho
 import { createStraightPath, POINT_END, POINT_OFF_MESH } from '../query/straight-path';
 import { PathFilter } from '../query/traits';
 import { createRefList } from '../shared/lists';
+import { createRows, f64, i32, resize } from '../shared/rows';
 import { reserve } from '../shared/tables';
 import {
     areValid,
@@ -32,17 +33,14 @@ import {
     Crossing,
     Crowd,
     Following,
-    GridBodies,
     Idle,
     Locomotion,
     Lost,
     MAX_CORNERS,
     MAX_WALL_POLYS,
-    MAX_WALLS,
     Motion,
     Navigation,
     NearbyBodies,
-    NearestWalls,
     OffNavMesh,
     PathOptions,
     Requested,
@@ -53,7 +51,7 @@ import {
     Walking,
     Walls,
 } from './traits';
-import { findNearestWalls } from './walls';
+import { findNearestWalls, nearestWalls } from './walls';
 
 /** How many nodes of a corridor are checked for changes to the nav mesh. */
 const CHECK_LOOK_AHEAD = 10;
@@ -190,14 +188,21 @@ function byTurn(a: Entity, b: Entity): number {
 /** Leaves enough space for the slot in the key of an agent. */
 const SLOTS = 2 ** 21;
 
+/** A body in the grid that finds the ones near each other, sorted by cell. An update fills and reads them in one go. */
+const gridBodies = createRows({
+    cell: f64,
+    body: i32,
+    position: [f64, 3],
+    height: f64,
+});
+
 /** Copies the bodies, and finds the ones near each other with a grid. */
 export const findNeighbours = system((world) => {
     const { count, columns: bodies } = world.get(Bodies)!;
     if (count === 0) return;
     const { position, velocity, radius, height, queryRange, nearby: ranges } = bodies;
-    const grid = world.get(GridBodies)!;
-    grid.resize(count);
-    const { cell: cells, body: slots, position: gridPositions, height: gridHeights } = grid.columns;
+    resize(gridBodies, count);
+    const { cell: cells, body: slots, position: gridPositions, height: gridHeights } = gridBodies.columns;
     ranges.fill(0, 0, count * 2);
 
     let walkingCount = 0;
@@ -298,9 +303,6 @@ export const findNeighbours = system((world) => {
 /** Collects the walls around agents that moved away from where that was done before. */
 export const updateWalls = system((world) => {
     reserveMemory(world);
-    const nearest = world.get(NearestWalls)!;
-    nearest.resize(MAX_WALLS);
-    const { wall: nearestWalls } = nearest.columns;
     world
         .query(Walking, R(Motion), R(Agent), Walls, R(Corridor), R(PathFilter))
         .each((motion, { collisionQueryRange: range }, walls, { path }, filter) => {
@@ -319,7 +321,7 @@ export const updateWalls = system((world) => {
             const polyCount = Math.min(nearby.length, MAX_WALL_POLYS);
             for (let i = 0; i < polyCount; i++) polys.set(i, nearby.refs[i]);
             walls.polyCount = polyCount;
-            const count = findNearestWalls(world, nearby, found, nearest.columns, position, polyCount, range, filter);
+            const count = findNearestWalls(world, nearby, found, position, polyCount, range, filter);
             const { segments } = walls;
             for (let i = 0; i < count; i++) {
                 for (let j = 0; j < 6; j++) segments.set(i * 6 + j, found.positions[nearestWalls[i] * 6 + j]);

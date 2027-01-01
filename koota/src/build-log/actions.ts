@@ -5,8 +5,8 @@ import { BuildLog, BuildTime } from './traits';
 export const buildLogActions = createActions((world) => ({
     /** Forgets the logs and times of earlier builds. */
     clearLogs() {
-        world.query(BuildLog).destroyAll();
-        world.query(BuildTime).destroyAll();
+        world.query(BuildLog).destroy('all');
+        world.query(BuildTime).destroy('all');
     },
 
     warn(message: string) {
@@ -25,3 +25,6 @@ export const buildLogActions = createActions((world) => ({
         return result;
     },
 }));
+
+/** What a step of a build reports to. */
+export type BuildLogger = ReturnType<typeof buildLogActions>;

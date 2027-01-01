@@ -1,8 +1,7 @@
-import type { World } from 'koota';
 import type { Vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
+import { createRows, i32, resize } from '../shared/rows';
 import { DETAIL_EDGE_BOUNDARY, EXTERNAL_EDGE, type TileDetail, type TilePolys } from './tile-data';
-import { PolyEdges, VertexEdges } from './traits';
 
 export type Polygon = {
     /** indices in the list of vertices */
@@ -17,7 +16,6 @@ export type Polygon = {
  * With `portals`, edges on the sides of that box connect to neighbouring tiles.
  */
 export function polygonsToTilePolys(
-    world: World,
     vertices: readonly Vec3[],
     polygons: readonly Polygon[],
     portals: Box3 | null = null,
@@ -32,13 +30,28 @@ export function polygonsToTilePolys(
         vertices: positions,
         starts,
         indices,
-        neis: findPolyNeighbours(world, positions, vertices.length, starts, indices, portals),
+        neis: findPolyNeighbours(positions, vertices.length, starts, indices, portals),
         areas: Uint8Array.from(polygons, ({ area }) => area),
         flags: Int32Array.from(polygons, ({ flags }) => flags),
     };
 }
 
-// The numbers of a `PolyEdges`.
+/** Finds polygon edges by their lower vertex. There is one for every vertex. Every tile uses the same memory. */
+const vertexEdges = createRows({
+    /** 1 plus the first of `polyEdges` that goes from it to a higher one, or 0 */
+    first: i32,
+});
+
+/** An edge of a polygon while its neighbour is looked for. */
+const polyEdges = createRows({
+    /**
+     * The higher vertex, 1 plus the next edge from the same lower vertex or 0, the polygon, and whether its neighbour was
+     * found. They are next to each other because a search reads all of them of one edge after the other.
+     */
+    edge: [i32, 4],
+});
+
+// The numbers of an edge in `polyEdges`.
 const EDGE_END = 0;
 const EDGE_NEXT = 1;
 const EDGE_POLY = 2;
@@ -46,7 +59,6 @@ const EDGE_IS_MATCHED = 3;
 
 /** Finds what is across every polygon edge, see `TilePolys.neis`. */
 export function findPolyNeighbours(
-    world: World,
     vertices: Int32Array | Float64Array,
     vertexCount: number,
     starts: Int32Array,
@@ -57,11 +69,9 @@ export function findPolyNeighbours(
     const neis = new Int32Array(indices.length);
     // The edges that go from a lower vertex to a higher one, as a list per lower vertex. 0 is the end of a list, edges start
     // at 1.
-    const vertexEdges = world.get(VertexEdges)!;
-    const polyEdges = world.get(PolyEdges)!;
-    vertexEdges.resize(0);
-    vertexEdges.resize(vertexCount + 1);
-    polyEdges.resize(indices.length + 1);
+    resize(vertexEdges, 0);
+    resize(vertexEdges, vertexCount + 1);
+    resize(polyEdges, indices.length + 1);
     const { first: firstEdges } = vertexEdges.columns;
     const { edge: edges } = polyEdges.columns;
     // The start and end of a polygon are read once. V8 reads a value again after every write to another array, because the

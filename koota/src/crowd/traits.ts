@@ -25,15 +25,6 @@ export const Crowd = trait({
 /** Marks the path search for paths that are looked for right away, see `takeQuickSearch`. */
 export const QuickSearch = trait();
 
-/** The walls that are the nearest to an agent while they are collected, nearest first. There are `MAX_WALLS` of these. */
-export const NearestWalls = trait([
-    {
-        /** which of the walls that were found it is */
-        wall: i32(0),
-        distanceSqr: f64(0),
-    },
-]);
-
 // --- an agent and its body ---
 
 /** The size of an agent and how it moves. Distances and speeds are in world units and seconds. */
@@ -113,16 +104,6 @@ export const NearbyBodies = trait([
     {
         body: i32(0),
         distanceSqr: f64(0),
-    },
-]);
-
-/** A body in the grid that finds the ones near each other. They are sorted by cell. */
-export const GridBodies = trait([
-    {
-        cell: f64(0),
-        body: i32(0),
-        position: f64([0, 0, 0]),
-        height: f64(0),
     },
 ]);
 

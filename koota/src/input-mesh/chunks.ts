@@ -1,8 +1,8 @@
 // Triangles sorted into chunks that are near each other on the xz plane, for finding the triangles in a tile.
 
-import type { World } from 'koota';
-import { type SortColumns, sort } from '../shared/sort';
-import { Chunks, ChunkTriangles } from './traits';
+import { resize } from '../shared/rows';
+import { reserveSort, type SortColumns, sort } from '../shared/sort';
+import type { InputMesh } from './data';
 
 /** Numbers per triangle and per chunk in `bounds`. */
 export const RECT = 4;
@@ -14,18 +14,18 @@ export function countChunks(count: number, trianglesPerChunk: number): number {
 }
 
 /**
- * Writes the chunks for the triangles from `start` to `end` in `ChunkTriangles.order` from index `chunk`, and sorts them along the
+ * Writes the chunks for the triangles from `start` to `end` in `chunkTriangles.order` from index `chunk`, and sorts them along the
  * way. Returns the index after the last one.
  */
 export function subdivide(
-    world: World,
+    inputMesh: InputMesh,
     scratch: SortColumns,
     chunk: number,
     start: number,
     end: number,
     trianglesPerChunk: number,
 ): number {
-    const { bounds: rects, order } = world.get(ChunkTriangles)!.columns;
+    const { bounds: rects, order } = inputMesh.chunkTriangles.columns;
     let minX = Number.POSITIVE_INFINITY;
     let minZ = Number.POSITIVE_INFINITY;
     let maxX = Number.NEGATIVE_INFINITY;
@@ -37,7 +37,7 @@ export function subdivide(
         maxX = Math.max(maxX, rects[rect + 2]);
         maxZ = Math.max(maxZ, rects[rect + 3]);
     }
-    const { bounds, first, count, next } = world.get(Chunks)!.columns;
+    const { bounds, first, count, next } = inputMesh.chunks.columns;
     bounds[chunk * RECT] = minX;
     bounds[chunk * RECT + 1] = minZ;
     bounds[chunk * RECT + 2] = maxX;
@@ -49,28 +49,60 @@ export function subdivide(
         // The order of equal triangles has an effect on the result, so the sort has to be stable.
         sort(scratch, order, start, end, rects, RECT, maxZ - minZ > maxX - minX ? 1 : 0);
         const middle = start + ((end - start) >> 1);
-        after = subdivide(world, scratch, after, start, middle, trianglesPerChunk);
-        after = subdivide(world, scratch, after, middle, end, trianglesPerChunk);
+        after = subdivide(inputMesh, scratch, after, start, middle, trianglesPerChunk);
+        after = subdivide(inputMesh, scratch, after, middle, end, trianglesPerChunk);
     }
     next[chunk] = after;
     return after;
 }
 
+/**
+ * Sorts triangles into chunks of up to `trianglesPerChunk`. Afterwards `chunkTriangles.corners` has three vertices per triangle,
+ * one chunk after another.
+ */
+export function buildChunks(
+    inputMesh: InputMesh,
+    positions: ArrayLike<number>,
+    indices: ArrayLike<number>,
+    trianglesPerChunk = 256,
+) {
+    const count = Math.floor(indices.length / 3);
+    const triangles = inputMesh.chunkTriangles;
+    resize(triangles, count);
+    resize(inputMesh.chunks, count > 0 ? countChunks(count, trianglesPerChunk) : 0);
+    const scratch = reserveSort(count);
+    const { corners, bounds: rects, order } = triangles.columns;
+    for (let t = 0; t < count; t++) {
+        const a = indices[t * 3] * 3;
+        const b = indices[t * 3 + 1] * 3;
+        const c = indices[t * 3 + 2] * 3;
+        rects[t * RECT] = Math.min(positions[a], positions[b], positions[c]);
+        rects[t * RECT + 1] = Math.min(positions[a + 2], positions[b + 2], positions[c + 2]);
+        rects[t * RECT + 2] = Math.max(positions[a], positions[b], positions[c]);
+        rects[t * RECT + 3] = Math.max(positions[a + 2], positions[b + 2], positions[c + 2]);
+        order[t] = t;
+    }
+    if (count > 0) subdivide(inputMesh, scratch, 0, 0, count, trianglesPerChunk);
+    for (let i = 0; i < count; i++) {
+        for (let corner = 0; corner < 3; corner++) corners[i * 3 + corner] = indices[order[i] * 3 + corner];
+    }
+}
+
 /** Calls `f` with the triangles from `first` to `end`, for every chunk that touches a rectangle on the xz plane. */
 export function forEachChunkInRect(
-    world: World,
+    inputMesh: InputMesh,
     minX: number,
     minZ: number,
     maxX: number,
     maxZ: number,
     f: (first: number, end: number) => void,
 ) {
-    forEachChunk(world, f, (x0, z0, x1, z1) => minX <= x1 && maxX >= x0 && minZ <= z1 && maxZ >= z0);
+    forEachChunk(inputMesh, f, (x0, z0, x1, z1) => minX <= x1 && maxX >= x0 && minZ <= z1 && maxZ >= z0);
 }
 
 /** Like `forEachChunkInRect`, for the chunks that a segment from `p` to `q` goes through. */
 export function forEachChunkOnSegment(
-    world: World,
+    inputMesh: InputMesh,
     px: number,
     pz: number,
     qx: number,
@@ -79,7 +111,7 @@ export function forEachChunkOnSegment(
 ) {
     const dx = qx - px;
     const dz = qz - pz;
-    forEachChunk(world, f, (minX, minZ, maxX, maxZ) => {
+    forEachChunk(inputMesh, f, (minX, minZ, maxX, maxZ) => {
         let min = 0;
         let max = 1;
         if (Math.abs(dx) >= 1e-6) {
@@ -103,11 +135,11 @@ export function forEachChunkOnSegment(
 }
 
 function forEachChunk(
-    world: World,
+    inputMesh: InputMesh,
     f: (first: number, end: number) => void,
     overlaps: (minX: number, minZ: number, maxX: number, maxZ: number) => boolean,
 ) {
-    const chunks = world.get(Chunks)!;
+    const chunks = inputMesh.chunks;
     const { bounds, first, count, next } = chunks.columns;
     let chunk = 0;
     while (chunk < chunks.count) {

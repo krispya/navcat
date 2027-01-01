@@ -1,8 +1,9 @@
 import { Not, R, system } from 'koota';
 import { vec3 } from 'math';
 import { Agent, Bodies, Motion, NearbyBodies, Slot, Steered, Walking, Walls } from '../crowd/traits';
-import { AvoidedBodies, AvoidedWalls, Avoider, ObstacleAvoidance, Separation, VelocitySamples } from './traits';
-import { avoidBody, avoidWall, MAX_AVOIDED, reserveAvoidance, sampleAdaptive, startAvoidance } from './velocity-search';
+import { createAvoidance, MAX_AVOIDED } from './data';
+import { ObstacleAvoidance, Separation } from './traits';
+import { avoidBody, avoidWall, reserveAvoidance, sampleAdaptive, startAvoidance } from './velocity-search';
 
 /** Changes the velocity of agents to keep a distance from others. */
 export const separate = system((world) => {
@@ -50,19 +51,21 @@ export const separate = system((world) => {
         });
 });
 
+/** One agent looks for a velocity at a time, so every world uses this. */
+const avoidance = createAvoidance();
 const velocity = vec3.create();
 
 /** Changes the velocity of agents that would run into others or a wall. */
 export const avoidObstacles = system((world) => {
     if (world.query(ObstacleAvoidance).length === 0) return;
-    reserveAvoidance(world);
+    reserveAvoidance(avoidance);
     const all = world.get(Bodies)!.columns;
     const { nearby: ranges } = all;
     const { body: neighbours, distanceSqr: distancesSqr } = world.get(NearbyBodies)!.columns;
-    const avoider = world.get(Avoider)!;
-    const bodies = world.get(AvoidedBodies)!.columns;
-    const avoidedWalls = world.get(AvoidedWalls)!.columns;
-    const samples = world.get(VelocitySamples)!.columns;
+    const { avoider } = avoidance;
+    const bodies = avoidance.bodies.columns;
+    const avoidedWalls = avoidance.walls.columns;
+    const samples = avoidance.samples.columns;
     world
         .query(Walking, R(ObstacleAvoidance), R(Slot), R(Agent), R(Walls), Motion)
         .each((weights, { index: slot }, { maxSpeed }, { count, segments }, { position, newVelocity }) => {
@@ -97,8 +100,6 @@ export const avoidObstacles = system((world) => {
             );
             newVelocity.write(velocity);
         });
-    // Keeps the turns between samples for the next update.
-    world.set(Avoider, avoider);
 });
 
 /** Sorts the neighbours of an agent, nearest first. */

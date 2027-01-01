@@ -2,42 +2,43 @@ import { createActions, type World } from 'koota';
 import { vec3 } from 'math';
 import { type Box3, box3 } from 'math/shapes';
 import { buildLogActions } from '../build-log/actions';
-import { heightfieldActions } from '../heightfield/actions';
 import { calculateGridSize } from '../heightfield/grid';
-import { inputMeshActions } from '../input-mesh/actions';
-import { forEachChunkInRect } from '../input-mesh/chunks';
-import { ChunkTriangles } from '../input-mesh/traits';
-import { calculateMeshBounds } from '../input-mesh/triangles';
+import { rasterizeTriangles, resetHeightfield } from '../heightfield/rasterize';
+import { buildChunks, forEachChunkInRect } from '../input-mesh/chunks';
+import { calculateMeshBounds, markTriangles } from '../input-mesh/triangles';
 import { navMeshActions } from '../nav-mesh/actions';
 import type { TileData } from '../nav-mesh/tile-data';
 import { TileGrid } from '../nav-mesh/traits';
+import { createBuild } from './build';
 import { buildTile, toVoxels } from './build-tile';
 import { type NavMeshOptions, TiledBuild, TiledBuildOptions, type TiledNavMeshOptions } from './traits';
+
+/** The memory of the builds that the actions run. A build is done when its action returns, so every world uses the same one. */
+const build = createBuild();
+const { inputMesh, heightfield } = build;
 
 /** What to do with the geometry of a scene. */
 export const generateActions = createActions((world) => {
     const { createNavMesh, addTile, removeTile } = navMeshActions(world);
-    const { markTriangles, buildChunks } = inputMeshActions(world);
-    const { createHeightfield, rasterizeTriangles } = heightfieldActions(world);
-    const { clearLogs } = buildLogActions(world);
+    const log = buildLogActions(world);
+    const { clearLogs } = log;
 
     return {
         /**
          * Generates a nav mesh with a single tile. Fine for small scenes.
          *
-         * `positions` has 3 numbers per vertex, and `indices` has 3 vertices per triangle. The nav mesh becomes the one of the world. What
-         * each step made stays in the traits of its domain, until the next build in the same world uses that memory again.
+         * `positions` has 3 numbers per vertex, and `indices` has 3 vertices per triangle. The nav mesh becomes the one of the world.
          */
         generateSoloNavMesh(positions: ArrayLike<number>, indices: ArrayLike<number>, options: NavMeshOptions) {
             clearLogs();
             if (indices.length === 0) return createNavMesh(vec3.create(), 0, 0);
             const bounds = calculateMeshBounds(box3.create(), positions, indices);
             const [width, height] = calculateGridSize(bounds, options.cellSize);
-            createHeightfield(width, height, bounds, options.cellSize, options.cellHeight);
-            const areas = markTriangles(positions, indices, indices.length / 3, options.walkableSlopeAngle);
-            rasterizeTriangles(positions, indices, areas, toVoxels(options).climb);
+            resetHeightfield(heightfield, width, height, bounds, options.cellSize, options.cellHeight);
+            const areas = markTriangles(inputMesh, positions, indices, indices.length / 3, options.walkableSlopeAngle);
+            rasterizeTriangles(log, heightfield, positions, indices, areas, toVoxels(options).climb);
 
-            const tile = buildTile(world, 0, 0, 0, options);
+            const tile = buildTile(log, build, 0, 0, 0, options);
             const b = tile ? tile.bounds : bounds;
             createNavMesh(box3.min(vec3.create(), b), b[3] - b[0], b[5] - b[2]);
             if (tile) addTile(tile);
@@ -82,9 +83,15 @@ export const generateActions = createActions((world) => {
             const [y0, y1] = range(2, height);
             if (update && (x0 === x1 || y0 === y1)) return;
 
-            buildChunks(positions, indices);
-            const { corners } = world.get(ChunkTriangles)!.columns;
-            const areas = markTriangles(positions, corners, Math.floor(indices.length / 3), options.walkableSlopeAngle);
+            buildChunks(inputMesh, positions, indices);
+            const { corners } = inputMesh.chunkTriangles.columns;
+            const areas = markTriangles(
+                inputMesh,
+                positions,
+                corners,
+                Math.floor(indices.length / 3),
+                options.walkableSlopeAngle,
+            );
 
             // Finish all replacements before changing the live mesh, in case a tile fails to build.
             const pending: { x: number; y: number; tile: TileData | null }[] = [];
@@ -98,16 +105,18 @@ export const generateActions = createActions((world) => {
                         b[4],
                         b[2] + (y + 1) * size + border,
                     ];
-                    createHeightfield(cells, cells, bounds, cellSize, cellHeight);
-                    forEachChunkInRect(world, bounds[0], bounds[2], bounds[3], bounds[5], (first, end) => {
+                    resetHeightfield(heightfield, cells, cells, bounds, cellSize, cellHeight);
+                    forEachChunkInRect(inputMesh, bounds[0], bounds[2], bounds[3], bounds[5], (first, end) => {
                         rasterizeTriangles(
+                            log,
+                            heightfield,
                             positions,
                             corners.subarray(first * 3, end * 3),
                             areas.subarray(first, end),
                             voxels.climb,
                         );
                     });
-                    const tile = buildTile(world, borderSize, x, y, options);
+                    const tile = buildTile(log, build, borderSize, x, y, options);
                     if (update) pending.push({ x, y, tile });
                     else if (tile) addTile(tile);
                 }

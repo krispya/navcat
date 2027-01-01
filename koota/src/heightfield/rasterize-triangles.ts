@@ -1,10 +1,9 @@
-import type { World } from 'koota';
 import type { Vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
 import type { int } from '../shared/integers';
-import { reserve } from '../shared/tables';
+import { reserve } from '../shared/rows';
+import { type Heightfield, SPAN_MAX_HEIGHT } from './data';
 import { insertSpan, SPAN } from './spans';
-import { Cells, Heightfield, SlotPool, SolidSlots, SPAN_MAX_HEIGHT } from './traits';
 
 // A triangle that is clipped by up to 4 planes has at most 7 vertices, plus one for a vertex on the dividing line.
 const MAX_VERTICES = 8;
@@ -29,14 +28,13 @@ const INVERSE_CELL_HEIGHT = 4;
 
 /** Rasterizes an indexed triangle mesh. `areas` has the area of each triangle. */
 export function addMesh(
-    world: World,
+    heightfield: Heightfield,
     positions: ArrayLike<number>,
     indices: ArrayLike<number>,
     areas: Uint8Array,
     mergeThreshold: number,
 ) {
-    const heightfield = world.get(Heightfield)!;
-    const target = getTarget(world);
+    const target = getTarget(heightfield);
     for (let i = 0; i < areas.length; i++) {
         for (let corner = 0; corner < 3; corner++) {
             const v = indices[i * 3 + corner] * 3;
@@ -46,24 +44,22 @@ export function addMesh(
         }
         rasterize(target, heightfield, areas[i], mergeThreshold);
     }
-    world.set(SlotPool, target.pool);
 }
 
-export function addTriangle(world: World, a: Vec3, b: Vec3, c: Vec3, area: number, mergeThreshold: number) {
+export function addTriangle(heightfield: Heightfield, a: Vec3, b: Vec3, c: Vec3, area: number, mergeThreshold: number) {
     POLYGON.set(a, 0);
     POLYGON.set(b, 3);
     POLYGON.set(c, 6);
-    const target = getTarget(world);
-    rasterize(target, world.get(Heightfield)!, area, mergeThreshold);
-    world.set(SlotPool, target.pool);
+    const target = getTarget(heightfield);
+    rasterize(target, heightfield, area, mergeThreshold);
 }
 
-/** The slot table can grow while rasterizing. Read its span array after reserving each row. The pool is written back after it. */
-function getTarget(world: World) {
+/** The slots can grow while rasterizing. Read their span array after reserving each row. */
+function getTarget(heightfield: Heightfield) {
     return {
-        cells: world.get(Cells)!.columns.slot,
-        slots: world.get(SolidSlots)!,
-        pool: world.get(SlotPool)!,
+        cells: heightfield.cells.columns.slot,
+        slots: heightfield.solidSlots,
+        pool: heightfield.slotPool,
     };
 }
 

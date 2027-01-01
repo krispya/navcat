@@ -103,9 +103,9 @@ export const navMeshActions = createActions((world) => {
 function clearNavMesh(world: World) {
     const nodes = world.get(Nodes)!.columns;
     const tiles = world.get(Tiles)!.columns;
-    world.query(Node).destroyAll();
-    world.query(Tile).destroyAll();
-    world.query(Attachment).destroyAll();
+    world.query(Node).destroy('all');
+    world.query(Tile).destroy('all');
+    world.query(Attachment).destroy('all');
     nodes.entity.fill(NO_REF);
     tiles.entity.fill(NO_REF);
     world.set(NodesInUse, record(NodesInUse));

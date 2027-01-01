@@ -5,18 +5,20 @@ import { nodeRow } from '../nav-mesh/nodes';
 import { addWallSegments, type WallSegments } from '../query/neighbourhood';
 import { distanceToSegmentSqr } from '../shared/geometry';
 import type { RefList } from '../shared/lists';
-import type { ColumnsOf } from '../shared/tables';
-import { MAX_WALLS, type NearestWalls } from './traits';
+import { MAX_WALLS } from './traits';
+
+/** Which of the walls that were found are the nearest to an agent, nearest first, and how far they are. */
+export const nearestWalls = new Int32Array(MAX_WALLS);
+const wallDistances = new Float64Array(MAX_WALLS);
 
 /**
  * Finds the walls of the first `polyCount` polygons of `nearby` that are the nearest to a position, and puts all of their walls in
- * `found`. Returns how many there are, and their indices are in `NearestWalls`, which has to have `MAX_WALLS` rows.
+ * `found`. Returns how many there are, and their indices are in `nearestWalls`.
  */
 export function findNearestWalls(
     world: World,
     nearby: RefList,
     found: WallSegments,
-    { wall: nearestWalls, distanceSqr: wallDistances }: ColumnsOf<typeof NearestWalls>,
     position: Vec3,
     polyCount: number,
     range: number,

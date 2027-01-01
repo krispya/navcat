@@ -1,16 +1,15 @@
-import type { World } from 'koota';
-import { CompactHeightfield, OpenCells, OpenSpans } from '../compact-heightfield/traits';
+import type { CompactHeightfield } from '../compact-heightfield/data';
 import type { int } from '../shared/integers';
+import { BORDER_REGION, type Partition } from './data';
 import { addFloor, compressRegionIds, findStacks, type RegionColumns, resetRegions } from './merge';
-import { BORDER_REGION, Partition, RegionCounts, RegionScratch, SpanRegions } from './traits';
 
 /** Merges regions into layers that don't overlap, and removes the small ones. */
-export function mergeLayers(world: World, minRegionArea: number) {
-    const count = world.get(Partition)!.maxRegions + 1;
-    const regions = resetRegions(world, count);
+export function mergeLayers(compact: CompactHeightfield, partition: Partition, minRegionArea: int) {
+    const count = partition.maxRegions + 1;
+    const regions = resetRegions(partition, count);
     const { id, area, spanCount, touchesBorder, connections, floors } = regions;
     id.fill(0, 0, count);
-    findLayerConnections(world, regions, count);
+    findLayerConnections(compact, partition, regions, count);
 
     // Merge regions into layers, nearest first, as long as they don't overlap the rest of the layer.
     let nextLayer = 1;
@@ -35,25 +34,25 @@ export function mergeLayers(world: World, minRegionArea: number) {
     }
 
     // Remove small layers.
-    const { newId: isRemoved } = world.get(RegionCounts)!.columns;
+    const { newId: isRemoved } = partition.regionCounts.columns;
     isRemoved.fill(0, 0, nextLayer);
     for (let r = 0; r < count; r++) {
         if (spanCount[r] > 0 && spanCount[r] < minRegionArea && touchesBorder[r] === 0) isRemoved[id[r]] = 1;
     }
     for (let r = 0; r < count; r++) if (isRemoved[id[r]] !== 0) id[r] = 0;
-    compressRegionIds(world, regions, count);
+    compressRegionIds(partition, regions, count);
 }
 
 /** Finds the size, the neighbours and the floors of each region. */
-function findLayerConnections(world: World, regions: RegionColumns, count: number) {
-    const { width, height } = world.get(CompactHeightfield)!;
-    const { first: cells } = world.get(OpenCells)!.columns;
-    const { area: areas, neighbours } = world.get(OpenSpans)!.columns;
-    const { region: ids } = world.get(SpanRegions)!.columns;
-    const { queue } = world.get(RegionScratch)!.columns;
-    const { spans: regionCounts, start: regionStarts } = world.get(RegionCounts)!.columns;
+function findLayerConnections(compact: CompactHeightfield, partition: Partition, regions: RegionColumns, count: number) {
+    const { width, height } = compact;
+    const { first: cells } = compact.openCells.columns;
+    const { area: areas, neighbours } = compact.openSpans.columns;
+    const { region: ids } = partition.spanRegions.columns;
+    const { queue } = partition.regionScratch.columns;
+    const { spans: regionCounts, start: regionStarts } = partition.regionCounts.columns;
     const { connections, floors, touchesBorder } = regions;
-    const capacity = world.get(RegionScratch)!.count;
+    const capacity = partition.regionScratch.count;
     regionCounts.fill(0, 0, count);
     let edges = 0;
     let stacks = 0;
@@ -105,7 +104,7 @@ function findLayerConnections(world: World, regions: RegionColumns, count: numbe
 }
 
 /**
- * Counts the spans of each region and stores the last span of each in `RegionCounts.start`. Appends the spans that have another
+ * Counts the spans of each region and stores the last span of each in `regionCounts.start`. Appends the spans that have another
  * region next to them to the `count` ones at the start of `queue`. Returns the new count.
  */
 function findRegionEdges(

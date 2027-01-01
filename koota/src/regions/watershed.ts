@@ -1,9 +1,10 @@
-import type { World } from 'koota';
-import { OpenSpans } from '../compact-heightfield/traits';
-import { NULL_AREA } from '../input-mesh/traits';
+import type { BuildLogger } from '../build-log/actions';
+import type { CompactHeightfield } from '../compact-heightfield/data';
+import { NULL_AREA } from '../input-mesh/data';
 import type { int } from '../shared/integers';
+import { resize } from '../shared/rows';
+import { BORDER_REGION, type Partition } from './data';
 import { NO_LIMIT, overflow, paintBorders, TOO_MANY_REGIONS } from './partition';
-import { BORDER_REGION, DistanceLevels, Partition, RegionScratch, SpanRegions } from './traits';
 
 const EXPAND_ITERATIONS = 8;
 const MIN_LEVELS = 1024;
@@ -18,8 +19,8 @@ const REGION_MASK = 0xffff;
 const DISTANCE_SHIFT = 16;
 
 /** Assigns regions by growing them from the spans that are the furthest from a border, one level of distance after another. */
-export function floodLevels(world: World, borderSize: number) {
-    const { maxDistance } = world.get(Partition)!;
+export function floodLevels(log: BuildLogger, compact: CompactHeightfield, partition: Partition, borderSize: int) {
+    const { maxDistance } = partition;
 
     // Sort the spans without a region by level, which is half of their distance. The spans of a level are the ones from
     // `starts[level + 1]` to `starts[level]` at the start of `queue`, so that the highest level comes first.
@@ -27,21 +28,21 @@ export function floodLevels(world: World, borderSize: number) {
     // The first level includes the spans with the maximum distance.
     const lastLevel = Math.max(0, firstLevel);
     // There are few levels, so this makes space for more than needed.
-    const levels = world.get(DistanceLevels)!;
-    levels.resize(0);
-    levels.resize(Math.max(MIN_LEVELS, lastLevel + 2));
+    const levels = partition.distanceLevels;
+    resize(levels, 0);
+    resize(levels, Math.max(MIN_LEVELS, lastLevel + 2));
     const {
         count: spanCount,
         columns: { area: areas, neighbours },
-    } = world.get(OpenSpans)!;
-    const { region: regions, distance: distances } = world.get(SpanRegions)!.columns;
+    } = compact.openSpans;
+    const { region: regions, distance: distances } = partition.spanRegions.columns;
     const {
         count: capacity,
         columns: { label: labels, queue, changes, stack },
-    } = world.get(RegionScratch)!;
+    } = partition.regionScratch;
     const { start: starts, next } = levels.columns;
     labels.fill(0, 0, spanCount);
-    let nextRegion = paintBorders(world, borderSize, labels);
+    let nextRegion = paintBorders(compact, borderSize, labels);
     for (let i = 1; i < spanCount; i++) {
         if (areas[i] !== NULL_AREA && labels[i] === 0) starts[Math.min(lastLevel, distances[i] >> 1)]++;
     }
@@ -63,7 +64,7 @@ export function floodLevels(world: World, borderSize: number) {
         // Grow the existing regions before starting new ones.
         length = expandRegions(level > 0 ? EXPAND_ITERATIONS : NO_LIMIT, open, length);
         nextRegion = startRegions(open, length, level * 2, nextRegion);
-        if (nextRegion === TOO_MANY_REGIONS) throw overflow(world);
+        if (nextRegion === TOO_MANY_REGIONS) throw overflow(log);
         [open, leftover] = [leftover, open];
         leftoverLength = length;
     }
@@ -72,7 +73,8 @@ export function floodLevels(world: World, borderSize: number) {
     const length = addUnlabeled(open, 0, leftover, leftover + leftoverLength);
     expandRegions(NO_LIMIT, open, length);
     for (let i = 1; i < spanCount; i++) regions[i] = labels[i];
-    world.set(Partition, { borderSize, maxRegions: nextRegion });
+    partition.borderSize = borderSize;
+    partition.maxRegions = nextRegion;
 
     /**
      * Appends the spans from `start` to `end` of `queue` that have no label to the list at `target`, which has `length` spans.

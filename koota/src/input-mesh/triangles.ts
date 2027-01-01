@@ -1,6 +1,7 @@
 import type { Box3 } from 'math/shapes';
 import type { int } from '../shared/integers';
-import { NULL_AREA, WALKABLE_AREA } from './traits';
+import { resize } from '../shared/rows';
+import { type InputMesh, NULL_AREA, WALKABLE_AREA } from './data';
 
 /** The y of the normal of a triangle, which is the cosine of its slope. */
 function getSlope(positions: ArrayLike<number>, a: int, b: int, c: int): number {
@@ -52,6 +53,22 @@ export function clearUnwalkableTriangles(
         const slope = getSlope(positions, indices[i * 3] * 3, indices[i * 3 + 1] * 3, indices[i * 3 + 2] * 3);
         if (slope <= threshold) areas[i] = NULL_AREA;
     }
+}
+
+/** Finds out which of the first `count` triangles can be walked on. Returns the areas of all of them. */
+export function markTriangles(
+    inputMesh: InputMesh,
+    positions: ArrayLike<number>,
+    indices: ArrayLike<number>,
+    count: number,
+    walkableSlopeAngle: number,
+): Uint8Array {
+    const triangles = inputMesh.inputTriangles;
+    resize(triangles, count);
+    const areas = triangles.columns.area.subarray(0, count);
+    areas.fill(NULL_AREA);
+    markWalkableTriangles(positions, indices, areas, walkableSlopeAngle);
+    return areas;
 }
 
 /** The bounds of every vertex that a triangle uses. */

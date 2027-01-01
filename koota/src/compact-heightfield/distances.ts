@@ -1,4 +1,4 @@
-import { NULL_AREA } from '../input-mesh/traits';
+import { NULL_AREA } from '../input-mesh/data';
 import type { int } from '../shared/integers';
 
 /** Find distances to unwalkable spans and edges. Each straight step costs two and each diagonal step costs three. */

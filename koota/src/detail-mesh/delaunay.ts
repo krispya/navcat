@@ -1,8 +1,7 @@
-import type { TraitRecord, World } from 'koota';
-import { buildLogActions } from '../build-log/actions';
+import type { BuildLogger } from '../build-log/actions';
 import type { int } from '../shared/integers';
 import { previous } from '../shared/planar';
-import { type DetailDraft, DetailPoints, DraftEdges, DraftTriangles, OutlinePoints } from './traits';
+import type { DetailMesh } from './data';
 
 /** No triangle was found on this side of the edge yet. */
 const UNDEFINED = -1;
@@ -16,11 +15,11 @@ const NO_POINT = 0xff;
 export const EDGES_PER_POINT = 10;
 
 /** Delaunay triangulation on the xz plane that keeps the edges of the outline. */
-export function triangulatePoints(world: World, draft: TraitRecord<typeof DetailDraft>) {
-    const { position: points } = world.get(DetailPoints)!.columns;
-    const { point: outline } = world.get(OutlinePoints)!.columns;
-    const { a: starts, b: ends, left, right } = world.get(DraftEdges)!.columns;
-    const { corners: triangles } = world.get(DraftTriangles)!.columns;
+export function triangulatePoints(log: BuildLogger, detail: DetailMesh, draft: DetailMesh['detailDraft']) {
+    const { position: points } = detail.detailPoints.columns;
+    const { point: outline } = detail.outlinePoints.columns;
+    const { a: starts, b: ends, left, right } = detail.draftEdges.columns;
+    const { corners: triangles } = detail.draftTriangles.columns;
 
     const outlineCount = draft.outlineCount;
     draft.edgeCount = 0;
@@ -46,7 +45,7 @@ export function triangulatePoints(world: World, draft: TraitRecord<typeof Detail
             i++;
             continue;
         }
-        buildLogActions(world).warn(`Delaunay: triangle ${i} is incomplete`);
+        log.warn(`Delaunay: triangle ${i} is incomplete`);
         const last = --draft.triangleCount;
         triangles.copyWithin(i * 4, last * 4, last * 4 + 4);
     }
@@ -75,7 +74,7 @@ export function triangulatePoints(world: World, draft: TraitRecord<typeof Detail
 
     function addEdge(a: int, b: int, leftTriangle: int, rightTriangle: int) {
         if (draft.edgeCount >= draft.pointCount * EDGES_PER_POINT) {
-            buildLogActions(world).logError('Delaunay: too many edges');
+            log.logError('Delaunay: too many edges');
             return;
         }
         if (findEdge(a, b) !== -1) return;

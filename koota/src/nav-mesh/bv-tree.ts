@@ -1,6 +1,11 @@
-import type { World } from 'koota';
+import { createRows, f64, i32 } from '../shared/rows';
 import { reserveSort, type SortColumns, sort } from '../shared/sort';
-import { BvItems } from './traits';
+
+/** A box per polygon while the bounding volume tree of a tile is built. Every tile uses the same memory. */
+export const bvItems = createRows({
+    bounds: [f64, 6],
+    order: i32,
+});
 
 /**
  * Integers per node in `TileData.bvTree`. Bounds are whole numbers of 15 bits, with two of them in every integer: the minimum x
@@ -26,17 +31,17 @@ export function pack(low: number, high: number): number {
 }
 
 /**
- * Builds a bounding volume tree over the boxes in `BvItems`, in traversal order.
+ * Builds a bounding volume tree over the boxes in `bvItems`, in traversal order.
  *
  * Queries round their box to whole numbers, so rounding the bounds of the nodes doesn't change what overlaps.
  */
-export function buildBvTree(world: World): Int32Array {
-    const { count, columns } = world.get(BvItems)!;
+export function buildBvTree(): Int32Array {
+    const { count, columns } = bvItems;
     if (count === 0) return new Int32Array(0);
     const nodes = new Int32Array((count * 2 - 1) * BV);
     const { bounds, order } = columns;
     for (let i = 0; i < count; i++) order[i] = i;
-    const scratch = reserveSort(world, count);
+    const scratch = reserveSort(count);
     if (count === 1) writeLeaf(nodes, 0, bounds, 0);
     else subdivide(nodes, 0, bounds, order, 0, count, scratch);
     return nodes;

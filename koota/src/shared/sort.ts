@@ -1,18 +1,24 @@
-import type { World } from 'koota';
-import { type ColumnsOf, reserve } from './tables';
-import { SortItems } from './traits';
+import { createRows, f64, i32, reserve } from './rows';
 
 /** Runs up to one longer than this are sorted by insertion, before merging them. */
 const RUN = 6;
 
+/** What the sort keeps about the items it sorts. Every sort uses the same memory. */
+const items = createRows({
+    /** what to sort by */
+    key: f64,
+    /** the other side of a merge */
+    otherKey: f64,
+    other: i32,
+});
+
+export type SortColumns = typeof items.columns;
+
 /** Makes space to sort up to `count` items. */
-export function reserveSort(world: World, count: number) {
-    const items = world.get(SortItems)!;
+export function reserveSort(count: number): SortColumns {
     reserve(items, count);
     return items.columns;
 }
-
-export type SortColumns = ColumnsOf<typeof SortItems>;
 
 /** Stably sorts the items from `start` to `end` in `order` by one of the `size` numbers per item in `source`. */
 export function sort(

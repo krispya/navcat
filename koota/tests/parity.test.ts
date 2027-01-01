@@ -2,8 +2,8 @@
 
 import { test } from 'vitest';
 import { createBoxes, createRandom, loadNavTest } from '../../rust/tests/parity/scenes';
-import { compactHeightfieldActions } from '../src/compact-heightfield/actions';
-import { erodeAndMarkWalkableAreas, medianFilterWalkableArea } from '../src/compact-heightfield/systems';
+import { markBoxArea, markConvexPolyArea, markCylinderArea, markRotatedBoxArea } from '../src/compact-heightfield/areas';
+import { erodeAndMarkWalkableAreas, medianFilterWalkableArea } from '../src/compact-heightfield/steps';
 import { generateActions } from '../src/generate/actions';
 import type { NavMeshOptions } from '../src/generate/traits';
 import { mergePositionsAndIndices } from '../src/input-mesh/merge-positions';
@@ -60,13 +60,12 @@ test.for<[string, Partial<Options>]>([
 });
 
 test('nav-test-areas', () => {
-    const edit: Options['edit'] = (world, b) => {
-        const { markBoxArea, markCylinderArea, markConvexPolyArea, markRotatedBoxArea } = compactHeightfieldActions(world);
+    const edit: Options['edit'] = (compact, b) => {
         const x = (b[0] + b[3]) / 2;
         const y = b[1];
         const z = (b[2] + b[5]) / 2;
-        markBoxArea([x - 3, y, z - 4, x + 1, y + 2, z - 2], 2);
-        markCylinderArea([x + 3, y, z + 2], 1.7, 3, 3);
+        markBoxArea(compact, [x - 3, y, z - 4, x + 1, y + 2, z - 2], 2);
+        markCylinderArea(compact, [x + 3, y, z + 2], 1.7, 3, 3);
         const polygon = [
             [x - 2, 0, z + 1],
             [x, 0, z + 4],
@@ -74,18 +73,19 @@ test('nav-test-areas', () => {
             [x + 0.5, 0, z - 0.5],
         ] as const;
         markConvexPolyArea(
+            compact,
             polygon.map((v) => [...v]),
             y,
             y + 4,
             4,
         );
-        markRotatedBoxArea([x - 3, y + 1, z + 3], [1.5, 1, 0.5], 0, 5);
+        markRotatedBoxArea(compact, [x - 3, y + 1, z + 3], [1.5, 1, 0.5], 0, 5);
         const thresholds = [
             { area: 7, walkableRadiusVoxels: 5 },
             { area: 6, walkableRadiusVoxels: 3 },
         ];
-        erodeAndMarkWalkableAreas(world, 1, thresholds);
-        medianFilterWalkableArea(world);
+        erodeAndMarkWalkableAreas(compact, 1, thresholds);
+        medianFilterWalkableArea(compact);
     };
     check('nav-test-areas', (out) => {
         const world = nameNodes(createWorld());
@@ -103,7 +103,7 @@ test.for([1, 2, 3, 4, 5, 6])('boxes-%d', (seed) => {
         tileSize: isOdd ? 0 : 40,
         cellHeight: 0.1,
         height: 9,
-        editSolid: (world) => addShapes(world, rand),
+        editSolid: (log, heightfield) => addShapes(log, heightfield, rand),
     };
     check(`boxes-${seed}`, (out) => {
         const world = nameNodes(createWorld());

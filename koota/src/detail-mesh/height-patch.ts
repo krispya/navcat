@@ -1,11 +1,9 @@
-import type { TraitRecord, World } from 'koota';
-import { buildLogActions } from '../build-log/actions';
-import { OpenCells, OpenSpans } from '../compact-heightfield/traits';
-import { MeshPolyVertices, MeshVertices } from '../poly-mesh/traits';
-import { MULTIPLE_REGIONS, SpanRegions } from '../regions/traits';
+import type { BuildLogger } from '../build-log/actions';
+import type { CompactHeightfield } from '../compact-heightfield/data';
+import type { PolyMesh } from '../poly-mesh/data';
+import { MULTIPLE_REGIONS, type Partition } from '../regions/data';
 import type { int } from '../shared/integers';
-import type { ColumnsOf } from '../shared/tables';
-import { HeightPatch, HeightSeeds, PatchCells } from './traits';
+import type { DetailMesh } from './data';
 
 /** The way to the 4 neighbouring cells: -x, +z, +x, -z. */
 const DIR_X = [-1, 0, 1, 0];
@@ -29,19 +27,29 @@ const NEARBY = [
     [-1, 0],
 ];
 
-/** How far the neighbours of a cell are in `PatchCells`. */
+/** How far the neighbours of a cell are in `patchCells`. */
 const OFFSETS = [-1, 0, 1, 0];
 
 /** The heights around one polygon. */
-export function fillPatch(world: World, start: int, count: int, region: int, { gridWidth, gridHeight, borderSize }: PatchSource) {
-    const { first: cells } = world.get(OpenCells)!.columns;
-    const { y, neighbours } = world.get(OpenSpans)!.columns;
-    const { region: regions } = world.get(SpanRegions)!.columns;
-    const { position: vertices } = world.get(MeshVertices)!.columns;
-    const { vertex: polys } = world.get(MeshPolyVertices)!.columns;
-    const patch = world.get(HeightPatch)!;
-    const { height: heights } = world.get(PatchCells)!.columns;
-    const { cell: seedCells, span: seedSpans } = world.get(HeightSeeds)!.columns;
+export function fillPatch(
+    log: BuildLogger,
+    compact: CompactHeightfield,
+    partition: Partition,
+    polyMesh: PolyMesh,
+    detail: DetailMesh,
+    start: int,
+    count: int,
+    region: int,
+    { gridWidth, gridHeight, borderSize }: PatchSource,
+) {
+    const { first: cells } = compact.openCells.columns;
+    const { y, neighbours } = compact.openSpans.columns;
+    const { region: regions } = partition.spanRegions.columns;
+    const { position: vertices } = polyMesh.meshVertices.columns;
+    const { vertex: polys } = polyMesh.meshPolyVertices.columns;
+    const patch = detail.heightPatch;
+    const { height: heights } = detail.patchCells.columns;
+    const { cell: seedCells, span: seedSpans } = detail.heightSeeds.columns;
 
     let minX = gridWidth;
     let maxX = 0;
@@ -58,7 +66,6 @@ export function fillPatch(world: World, start: int, count: int, region: int, { g
     patch.z = Math.max(0, minZ - 1);
     patch.width = Math.min(gridWidth, maxX + 1) - patch.x;
     patch.height = Math.min(gridHeight, maxZ + 1) - patch.z;
-    world.set(HeightPatch, patch);
     OFFSETS[1] = patch.width + 2;
     OFFSETS[3] = -OFFSETS[1];
     reset();
@@ -88,7 +95,7 @@ export function fillPatch(world: World, start: int, count: int, region: int, { g
         const width = patch.width;
         const height = patch.height;
         const stride = width + 2;
-        // Where the row starts in `OpenCells` and in `PatchCells`. These, and where the cell is in both, count up with the
+        // Where the row starts in `openCells` and in `patchCells`. These, and where the cell is in both, count up with the
         // loops: that is less to do per cell than to work them out from x and z.
         let rowStart = patch.x + borderSize + (patch.z + borderSize) * gridWidth;
         let rowIndex = indexOf(patch, 0, 0);
@@ -190,7 +197,7 @@ export function fillPatch(world: World, start: int, count: int, region: int, { g
     function seedCenter(start: int, count: int, gridWidth: int, borderSize: int): number {
         let seeds = seedNearestSpan(start, count, gridWidth, borderSize);
         if (seeds === 0) {
-            buildLogActions(world).warn('buildPolyMeshDetail: no walkable space near a polygon');
+            log.warn('buildPolyMeshDetail: no walkable space near a polygon');
             return 0;
         }
 
@@ -211,7 +218,7 @@ export function fillPatch(world: World, start: int, count: int, region: int, { g
         let i = 0;
         while (true) {
             if (seeds === 0) {
-                buildLogActions(world).warn('buildPolyMeshDetail: found no way to the center of a polygon');
+                log.warn('buildPolyMeshDetail: found no way to the center of a polygon');
                 break;
             }
             seeds--;
@@ -267,12 +274,12 @@ export function fillPatch(world: World, start: int, count: int, region: int, { g
     }
 }
 
-/** The index of a cell in `PatchCells`. */
-function indexOf(patch: TraitRecord<typeof HeightPatch>, x: int, z: int): number {
+/** The index of a cell in `patchCells`. */
+function indexOf(patch: DetailMesh['heightPatch'], x: int, z: int): number {
     return x + 1 + (z + 1) * (patch.width + 2);
 }
 
-function contains(patch: TraitRecord<typeof HeightPatch>, x: int, z: int): boolean {
+function contains(patch: DetailMesh['heightPatch'], x: int, z: int): boolean {
     return x >= 0 && z >= 0 && x < patch.width && z < patch.height;
 }
 
@@ -281,8 +288,8 @@ function contains(patch: TraitRecord<typeof HeightPatch>, x: int, z: int): boole
  * preferred.
  */
 export function heightAt(
-    patch: TraitRecord<typeof HeightPatch>,
-    heights: ColumnsOf<typeof PatchCells>['height'],
+    patch: DetailMesh['heightPatch'],
+    heights: DetailMesh['patchCells']['columns']['height'],
     x: number,
     y: number,
     z: number,
@@ -298,8 +305,8 @@ export function heightAt(
 
 /** The height that is closest to `y` in the nearest ring of cells around a cell that has any. */
 function heightNearby(
-    patch: TraitRecord<typeof HeightPatch>,
-    heights: ColumnsOf<typeof PatchCells>['height'],
+    patch: DetailMesh['heightPatch'],
+    heights: DetailMesh['patchCells']['columns']['height'],
     cx: int,
     cz: int,
     y: number,

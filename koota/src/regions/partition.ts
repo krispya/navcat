@@ -1,35 +1,35 @@
 // What the ways to partition the walkable space have in common.
 
-import type { World } from 'koota';
-import { buildLogActions } from '../build-log/actions';
-import { CompactHeightfield, OpenCells, OpenSpans } from '../compact-heightfield/traits';
-import { NULL_AREA } from '../input-mesh/traits';
-import { reserve } from '../shared/tables';
-import { BORDER_REGION, MAX_REGIONS, RegionCounts, RegionScratch, SpanRegions } from './traits';
+import type { BuildLogger } from '../build-log/actions';
+import type { CompactHeightfield } from '../compact-heightfield/data';
+import { NULL_AREA } from '../input-mesh/data';
+import type { int } from '../shared/integers';
+import { reserve, resize } from '../shared/rows';
+import { BORDER_REGION, MAX_REGIONS, type Partition } from './data';
 
 export const NO_LIMIT = 0x7fffffff;
 export const TOO_MANY_REGIONS = -1;
 
-export function overflow(world: World): Error {
+export function overflow(log: BuildLogger): Error {
     const message = 'the heightfield has too many regions, use smaller tiles';
-    buildLogActions(world).logError(message);
+    log.logError(message);
     return new Error(message);
 }
 
 /** Makes space for the regions of the spans of this build. */
-export function reserveRegions(world: World) {
-    const { count } = world.get(OpenSpans)!;
-    world.get(SpanRegions)!.resize(count);
-    reserve(world.get(RegionScratch)!, count);
-    world.get(RegionCounts)!.resize(MAX_REGIONS);
+export function reserveRegions(compact: CompactHeightfield, partition: Partition) {
+    const { count } = compact.openSpans;
+    resize(partition.spanRegions, count);
+    reserve(partition.regionScratch, count);
+    resize(partition.regionCounts, MAX_REGIONS);
 }
 
 /** Assigns the outermost `borderSize` cells on each side to a region each. Returns the next region id. */
-export function paintBorders(world: World, borderSize: number, target: Int32Array | Uint16Array): number {
+export function paintBorders(compact: CompactHeightfield, borderSize: int, target: Int32Array | Uint16Array): number {
     if (borderSize === 0) return 1;
-    const { width, height } = world.get(CompactHeightfield)!;
-    const { first: cells } = world.get(OpenCells)!.columns;
-    const { area: areas } = world.get(OpenSpans)!.columns;
+    const { width, height } = compact;
+    const { first: cells } = compact.openCells.columns;
+    const { area: areas } = compact.openSpans.columns;
     const paint = (x0: number, x1: number, z0: number, z1: number, region: number) => {
         for (let z = z0; z < z1; z++) {
             for (let i = cells[x0 + z * width]; i < cells[x1 + z * width]; i++) {

@@ -1,31 +1,27 @@
-import { system } from 'koota';
-import { buildLogActions } from '../build-log/actions';
-import { ContourSet, Contours, ContourVertices } from '../contours/traits';
+import type { BuildLogger } from '../build-log/actions';
+import type { ContourSet } from '../contours/data';
 import { BORDER_VERTEX, VERTEX } from '../contours/vertices';
 import type { int } from '../shared/integers';
+import { resize } from '../shared/rows';
+import { step } from '../shared/step';
+import type { PolyMesh } from './data';
 import { mergePolys, reservePolys, setTriangle } from './poly-merger';
 import { canRemoveVertex, removeVertex } from './remove-vertex';
-import {
-    MergePolys,
-    MergePolyVertices,
-    MeshPolys,
-    MeshPolyVertices,
-    MeshVertices,
-    PolygonCorners,
-    PolygonTriangles,
-    PolyMesh,
-    VertexBuckets,
-} from './traits';
 import { addCorner, reserveCorners, triangulate } from './triangulator';
 
 /** Vertices this close along y are the same. */
 const Y_TOLERANCE = 2;
 
 /** Triangulates the contours, and merges the triangles into convex polygons. */
-export const buildPolyMesh = system((world, maxVerticesPerPoly: number) => {
+export const buildPolyMesh = step(function buildPolyMesh(
+    log: BuildLogger,
+    contourSet: ContourSet,
+    polyMesh: PolyMesh,
+    maxVerticesPerPoly: int,
+) {
     if (maxVerticesPerPoly < 3) throw new Error('polygons need at least 3 vertices');
-    const { bounds, width, height, cellSize, cellHeight, borderSize, maxError } = world.get(ContourSet)!;
-    const { count: contourCount, columns: contours } = world.get(Contours)!;
+    const { bounds, width, height, cellSize, cellHeight, borderSize, maxError } = contourSet;
+    const { count: contourCount, columns: contours } = contourSet.contours;
     const { start: starts, count: counts, region, area } = contours;
     let largest = 0;
     let capacity = 0;
@@ -34,27 +30,27 @@ export const buildPolyMesh = system((world, maxVerticesPerPoly: number) => {
         capacity += counts[contour];
     }
     const bucketCount = 1 << Math.max(4, 32 - Math.clz32(capacity));
-    const vertices = world.get(MeshVertices)!;
-    const buckets = world.get(VertexBuckets)!;
-    const polys = world.get(MeshPolys)!;
-    const polyVertices = world.get(MeshPolyVertices)!;
+    const vertices = polyMesh.meshVertices;
+    const buckets = polyMesh.vertexBuckets;
+    const polys = polyMesh.meshPolys;
+    const polyVertices = polyMesh.meshPolyVertices;
     // They start without what the last build left behind, and with space for the most that there can be.
-    for (const table of [vertices, buckets, polys]) table.resize(0);
-    vertices.resize(capacity);
-    buckets.resize(bucketCount);
-    polys.resize(capacity);
-    polyVertices.resize(capacity * maxVerticesPerPoly);
-    reserveCorners(world, largest);
-    reservePolys(world, largest, maxVerticesPerPoly);
+    for (const table of [vertices, buckets, polys]) resize(table, 0);
+    resize(vertices, capacity);
+    resize(buckets, bucketCount);
+    resize(polys, capacity);
+    resize(polyVertices, capacity * maxVerticesPerPoly);
+    reserveCorners(polyMesh, largest);
+    reservePolys(polyMesh, largest, maxVerticesPerPoly);
 
     const { position, next: chain, isOnBorder } = vertices.columns;
     const { first } = buckets.columns;
-    const { point } = world.get(ContourVertices)!.columns;
+    const { point } = contourSet.contourVertices.columns;
     const { vertex: corners } = polyVertices.columns;
-    const { corners: triangles } = world.get(PolygonTriangles)!.columns;
-    const polygon = world.get(PolygonCorners)!.columns;
-    const merge = world.get(MergePolys)!.columns;
-    const mergedVertices = world.get(MergePolyVertices)!.columns;
+    const { corners: triangles } = polyMesh.polygonTriangles.columns;
+    const polygon = polyMesh.polygonCorners.columns;
+    const merge = polyMesh.mergePolys.columns;
+    const mergedVertices = polyMesh.mergePolyVertices.columns;
     let vertexCount = 0;
     let polyCount = 0;
     for (let contour = 0; contour < contourCount; contour++) {
@@ -64,40 +60,39 @@ export const buildPolyMesh = system((world, maxVerticesPerPoly: number) => {
         const at = polyCount * maxVerticesPerPoly;
         vertexCount = addCorners(starts[contour] * VERTEX, count, at, bucketCount - 1, vertexCount);
         const triangleCount = triangulate(polygon, triangles, count);
-        if (triangleCount < count - 2) buildLogActions(world).warn(`buildPolyMesh: contour ${contour} overlaps itself`);
+        if (triangleCount < count - 2) log.warn(`buildPolyMesh: contour ${contour} overlaps itself`);
 
         setTriangles(triangleCount, maxVerticesPerPoly, at);
-        const merged = mergePolys(world, triangleCount, maxVerticesPerPoly);
+        const merged = mergePolys(polyMesh, triangleCount, maxVerticesPerPoly);
         // There are fewer polygons than corners, so there is space for these.
         for (let i = 0; i < merged * maxVerticesPerPoly; i++) corners[at + i] = mergedVertices.vertex[i];
         polys.columns.region.fill(region[contour], polyCount, polyCount + merged);
         polys.columns.area.fill(area[contour], polyCount, polyCount + merged);
         polyCount += merged;
     }
-    vertices.resize(vertexCount);
-    polys.resize(polyCount);
-    polyVertices.resize(polyCount * maxVerticesPerPoly);
+    resize(vertices, vertexCount);
+    resize(polys, polyCount);
+    resize(polyVertices, polyCount * maxVerticesPerPoly);
 
     // Remove the vertices between regions on the border of the tile.
     for (let vertex = 0; vertex < vertices.count; ) {
-        if (vertices.columns.isOnBorder[vertex] === 0 || !canRemoveVertex(world, maxVerticesPerPoly, vertex)) vertex++;
-        else removeVertex(world, maxVerticesPerPoly, vertex);
+        if (vertices.columns.isOnBorder[vertex] === 0 || !canRemoveVertex(polyMesh, maxVerticesPerPoly, vertex)) vertex++;
+        else removeVertex(log, polyMesh, maxVerticesPerPoly, vertex);
     }
 
-    world.set(PolyMesh, {
-        maxVerticesPerPoly,
-        bounds,
-        width,
-        height,
-        cellSize,
-        cellHeight,
-        borderSize,
-        maxEdgeError: maxError,
-    });
+    polyMesh.maxVerticesPerPoly = maxVerticesPerPoly;
+    // A tile keeps this box, so it gets its own
+    polyMesh.bounds = [bounds[0], bounds[1], bounds[2], bounds[3], bounds[4], bounds[5]];
+    polyMesh.width = width;
+    polyMesh.height = height;
+    polyMesh.cellSize = cellSize;
+    polyMesh.cellHeight = cellHeight;
+    polyMesh.borderSize = borderSize;
+    polyMesh.maxEdgeError = maxError;
 
     /**
-     * Gives the triangulation the `count` corners of the contour that starts at `start` in `ContourVertices.point`, and
-     * finds or adds their vertices, which go to `MeshPolyVertices` from `at` on. Returns the new number of vertices.
+     * Gives the triangulation the `count` corners of the contour that starts at `start` in `contourVertices.point`, and
+     * finds or adds their vertices, which go to `meshPolyVertices` from `at` on. Returns the new number of vertices.
      */
     function addCorners(start: int, count: int, at: int, bucketMask: int, vertexCount: int): number {
         for (let corner = 0; corner < count; corner++) {

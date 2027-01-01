@@ -7,10 +7,9 @@ import { canEnter } from '../nav-mesh/traversal';
 import { distanceToSegmentSqr, isFiniteVec3, polysOverlap } from '../shared/geometry';
 import type { int } from '../shared/integers';
 import { pushRef, type RefList, resized } from '../shared/lists';
-import type { ColumnsOf } from '../shared/tables';
-import { MAIN_SEARCH, reserveMemory } from './memory';
+import { MAIN_SEARCH, openings, reserveMemory } from './memory';
 import { addVisit, resetSearch, wasVisited } from './search';
-import { Openings, Searches, VisitSlots, Visits } from './traits';
+import { Searches, VisitSlots, Visits } from './traits';
 
 /** Parts of the outline of polygons, in memory that is reused from one query to the next. */
 export type WallSegments = {
@@ -56,7 +55,7 @@ function addPart(out: WallSegments, points: Float64Array, a: number, b: number, 
 
 /** Adds the walls around a polygon, see `getWallSegments`. */
 export function addWallSegments(world: World, out: WallSegments, index: int, filter: QueryFilter, includePortals: boolean) {
-    const openings = world.get(Openings)!.columns;
+    const { columns } = openings;
     const nodes = world.get(Nodes)!.columns;
     const { entity: refs } = nodes;
     const { corners: polys, neighbours: starts } = nodes;
@@ -64,7 +63,7 @@ export function addWallSegments(world: World, out: WallSegments, index: int, fil
     const { to: ends, edge: edges } = world.get(Links)!.columns;
     const { position: points } = world.get(Points)!.columns;
     const { node: neis } = world.get(Neighbours)!.columns;
-    const { min: mins, max: maxs, to: openingEnds } = openings;
+    const { min: mins, max: maxs, to: openingEnds } = columns;
     const { includeFlags, excludeFlags, passes } = filter;
     const first = polys[index * 2] * 3;
     const corners = polys[index * 2 + 1];
@@ -90,10 +89,10 @@ export function addWallSegments(world: World, out: WallSegments, index: int, fil
             const to = ends[link];
             if ((packed & 0xff) !== edge || polys[to * 2 + 1] === 0) continue;
             if (!canEnter(world, nodes, to, includeFlags, excludeFlags, passes)) continue;
-            insertOpening(openings, count++, (packed >>> 16) & 0xff, packed >>> 24, to);
+            insertOpening(columns, count++, (packed >>> 16) & 0xff, packed >>> 24, to);
         }
-        insertOpening(openings, count++, -1, 0, -1);
-        insertOpening(openings, count++, 255, 256, -1);
+        insertOpening(columns, count++, -1, 0, -1);
+        insertOpening(columns, count++, 255, 256, -1);
         for (let j = 1; j < count; j++) {
             const before = maxs[j - 1];
             const min = mins[j];
@@ -105,8 +104,8 @@ export function addWallSegments(world: World, out: WallSegments, index: int, fil
 }
 
 /** Adds a part of an edge to the `count` that are there. There has to be space for it. */
-function insertOpening(openings: ColumnsOf<typeof Openings>, count: int, min: int, max: int, to: int) {
-    const { min: mins, max: maxs, to: openingEnds } = openings;
+function insertOpening(columns: typeof openings.columns, count: int, min: int, max: int, to: int) {
+    const { min: mins, max: maxs, to: openingEnds } = columns;
     let place = 0;
     while (place < count && max > mins[place]) place++;
     // There are only a few, for which this is faster than `copyWithin`.

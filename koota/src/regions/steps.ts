@@ -1,22 +1,25 @@
-import { system } from 'koota';
+import type { BuildLogger } from '../build-log/actions';
+import type { CompactHeightfield } from '../compact-heightfield/data';
 import { spreadDistancesBackwards } from '../compact-heightfield/distances';
-import { OpenSpans, SpanScratch } from '../compact-heightfield/traits';
+import type { int } from '../shared/integers';
+import { resize } from '../shared/rows';
+import { step } from '../shared/step';
+import type { Partition } from './data';
 import { mergeLayers } from './layers';
 import { mergeAndFilterRegions } from './merge';
 import { reserveRegions } from './partition';
 import { sweepRows } from './sweep';
-import { Partition, SpanRegions } from './traits';
 import { floodLevels } from './watershed';
 
 /** Computes how far each span is from the border of its area, for `buildRegions`. */
-export const buildDistanceField = system((world) => {
+export const buildDistanceField = step(function buildDistanceField(compact: CompactHeightfield, partition: Partition) {
     const {
         count,
         columns: { area: areas, neighbours },
-    } = world.get(OpenSpans)!;
-    world.get(SpanRegions)!.resize(count);
-    const { distance: target } = world.get(SpanRegions)!.columns;
-    const { value: source } = world.get(SpanScratch)!.columns;
+    } = compact.openSpans;
+    resize(partition.spanRegions, count);
+    const { distance: target } = partition.spanRegions.columns;
+    const { value: source } = compact.spanScratch.columns;
     source[0] = 0xffff;
     let previous = 0xffff;
     for (let i = 1; i < count; i++) {
@@ -61,29 +64,49 @@ export const buildDistanceField = system((world) => {
             source[neighbours[d << 2]];
         target[i] = ((center + straight + diagonal + 5.5) * (1 / 9)) | 0;
     }
-    world.set(Partition, { maxDistance: max });
+    partition.maxDistance = max;
 });
 
 /** Partitions the walkable space into regions with watershed partitioning. */
-export const buildRegions = system((world, borderSize: number, minRegionArea: number, mergeRegionArea: number) => {
-    reserveRegions(world);
-    floodLevels(world, borderSize);
-    mergeAndFilterRegions(world, minRegionArea, mergeRegionArea);
+export const buildRegions = step(function buildRegions(
+    log: BuildLogger,
+    compact: CompactHeightfield,
+    partition: Partition,
+    borderSize: int,
+    minRegionArea: int,
+    mergeRegionArea: int,
+) {
+    reserveRegions(compact, partition);
+    floodLevels(log, compact, partition, borderSize);
+    mergeAndFilterRegions(log, compact, partition, minRegionArea, mergeRegionArea);
 });
 
 /**
  * Partitions the walkable space into regions with monotone partitioning. Faster than `buildRegions` and never creates
  * overlapping regions, but the regions can be long and thin.
  */
-export const buildRegionsMonotone = system((world, borderSize: number, minRegionArea: number, mergeRegionArea: number) => {
-    reserveRegions(world);
-    sweepRows(world, borderSize);
-    mergeAndFilterRegions(world, minRegionArea, mergeRegionArea);
+export const buildRegionsMonotone = step(function buildRegionsMonotone(
+    log: BuildLogger,
+    compact: CompactHeightfield,
+    partition: Partition,
+    borderSize: int,
+    minRegionArea: int,
+    mergeRegionArea: int,
+) {
+    reserveRegions(compact, partition);
+    sweepRows(log, compact, partition, borderSize);
+    mergeAndFilterRegions(log, compact, partition, minRegionArea, mergeRegionArea);
 });
 
 /** Partitions the walkable space into layers of regions that don't overlap. */
-export const buildLayerRegions = system((world, borderSize: number, minRegionArea: number) => {
-    reserveRegions(world);
-    sweepRows(world, borderSize);
-    mergeLayers(world, minRegionArea);
+export const buildLayerRegions = step(function buildLayerRegions(
+    log: BuildLogger,
+    compact: CompactHeightfield,
+    partition: Partition,
+    borderSize: int,
+    minRegionArea: int,
+) {
+    reserveRegions(compact, partition);
+    sweepRows(log, compact, partition, borderSize);
+    mergeLayers(compact, partition, minRegionArea);
 });

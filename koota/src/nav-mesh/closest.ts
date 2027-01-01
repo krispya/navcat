@@ -9,8 +9,8 @@ import { BV, BV_INDEX, BV_LIMIT, BV_MAX, BV_MIN, BV_Y, GUARD, pack } from './bv-
 import type { QueryFilter } from './filter';
 import { findLink, NO_REF, nodeRow, polyRow } from './nodes';
 import { DETAIL_EDGE_BOUNDARY } from './tile-data';
-import { collectTiles } from './tiles';
-import { BvNodes, Faces, FoundTiles, Links, Nodes, OutlineEdges, Points, Tiles } from './traits';
+import { collectTiles, foundTiles } from './tiles';
+import { BvNodes, Faces, Links, Nodes, OutlineEdges, Points, Tiles } from './traits';
 import { canEnter } from './traversal';
 
 /** Slack on the distance to the bounds of a polygon, so that a rounding error can't wrongly skip it. */
@@ -266,7 +266,7 @@ export function closestOnBoundary(world: World, out: Vec3, index: int, position:
 export function nearestPoly(world: World, out: Vec3, center: Vec3, halfExtents: Vec3, filter: QueryFilter): number {
     const { bounds: tileBounds, quantFactor, walkableClimb, bvNodes } = world.get(Tiles)!.columns;
     const { packed: tree } = world.get(BvNodes)!.columns;
-    const { tile: found } = world.get(FoundTiles)!.columns;
+    const { tile: found } = foundTiles.columns;
     const nodes = world.get(Nodes)!.columns;
     const polyPoints = world.get(Points)!.columns;
     const polyFaces = world.get(Faces)!.columns;
@@ -380,7 +380,7 @@ export function findNearestPoly(out: NearestPoly, world: World, center: Vec3, ha
 export function queryPolygons(out: RefList, world: World, bounds: Box3, filter: QueryFilter): number {
     const { bounds: tileBounds, quantFactor, bvNodes } = world.get(Tiles)!.columns;
     const { packed: tree } = world.get(BvNodes)!.columns;
-    const { tile: found } = world.get(FoundTiles)!.columns;
+    const { tile: found } = foundTiles.columns;
     const nodes = world.get(Nodes)!.columns;
     const { entity: refs } = nodes;
     const { includeFlags, excludeFlags, passes } = filter;
